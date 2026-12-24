@@ -1,0 +1,122 @@
+/* ── Compact macOS 26 Frosted Glass Command Bar ──────────────────────────── */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--surface-glass);
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--specular-top), 0 1px 0 rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(36px) saturate(1.85);
+  -webkit-backdrop-filter: blur(36px) saturate(1.85);
+}
+
+.topbar-left,
+.topbar-center,
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topbar-left { flex-shrink: 0; }
+.topbar-center { flex-shrink: 0; }
+.top-actions { margin-left: auto; flex-shrink: 0; }
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 660;
+  letter-spacing: -.025em;
+  white-space: nowrap;
+}
+
+.dd-app-mark { flex: none; display: block; }
+
+.product {
+  color: var(--accent);
+  padding-left: 4px;
+}
+
+.wordmark-compact {
+  gap: 0;
+  font-size: 15px;
+  font-weight: 720;
+  letter-spacing: -.02em;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-fast) var(--apple-ease);
+}
+
+.wordmark-compact:hover,
+.wordmark-compact:focus-visible {
+  background: var(--hover-wash);
+}
+
+.wordmark-compact .product {
+  padding-left: 0;
+}
+
+.layout-count-tooltip {
+  position: fixed;
+  z-index: 40;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+}
+
+.layout-count-tooltip::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0 100%;
+}
+
+.top-separator {
+  width: 1px;
+  height: 15px;
+  background: var(--border-default);
+  flex-shrink: 0;
+}
+
+.page-name {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  letter-spacing: -.01em;
+}
+
+.picker-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--border-default);
+}
+
+.picker-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px !important;
+  padding: 0 5px !important;
+}

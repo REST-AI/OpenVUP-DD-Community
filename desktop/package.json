@@ -1,0 +1,19 @@
+{
+  "name": "openvup-dd-desktop",
+  "private": true,
+  "packageManager": "pnpm@10.22.0",
+  "devEngines": {
+    "packageManager": { "name": "pnpm", "version": "10.22.0", "onFail": "error" }
+  },
+  "version": "0.4.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:forge": "bash scripts/build-forge.sh",
+    "check": "node prepare.mjs && node --test package.e2e.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

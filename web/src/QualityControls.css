@@ -1,0 +1,146 @@
+.quality-controls {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.quality-controls.is-hero-layout {
+  flex: 1 1 auto;
+  /* Let the tab scroll before the policy and profile overlap calibration. */
+  min-height: auto;
+  gap: 8px;
+}
+
+.quality-controls .quality-hero-zone {
+  min-height: 150px;
+}
+
+.quality-controls .quality-rooms.is-hero-list {
+  margin: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.quality-controls .quality-note {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.quality-sign-in { align-self: flex-start; margin-top: 6px; }
+
+.quality-reduction {
+  position: fixed;
+  z-index: 14;
+  inset-inline-start: 16px;
+  inset-block-end: 72px;
+  width: min(350px, calc(100% - 32px));
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-glass);
+  color: var(--text-primary);
+}
+
+.quality-reduction h2 { margin: 0; font-size: 14px; }
+.quality-reduction ul { margin: 8px 0 10px; max-height: 140px; overflow: auto; padding-inline-start: 20px; }
+.quality-reduction-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
+.quality-reduction-actions button:last-child { border-color: var(--accent-border); background: var(--accent-soft); }
+
+.quality-rooms {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.quality-room {
+  display: grid;
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-0);
+  min-width: 0;
+}
+
+.quality-room-top,
+.quality-room-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.quality-room-name,
+.quality-actual {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quality-room-name { color: var(--text-primary); font-size: 11.5px; font-weight: 520; }
+.quality-room .dd-choice { flex-shrink: 0; max-width: 120px; min-height: 25px; font-size: 11px; }
+.quality-room-meta { font-size: 10.5px; color: var(--text-muted); }
+.quality-actual { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.quality-reason { flex-shrink: 0; white-space: nowrap; }
+.quality-reason[data-tone="accent"] { color: var(--accent); }
+.quality-reason[data-tone="warn"] { color: var(--status-warn); }
+.quality-reason[data-tone="danger"] { color: var(--status-danger); }
+
+.quality-table-wrap {
+  margin-top: 6px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  scrollbar-width: thin;
+}
+
+.quality-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.quality-table th,
+.quality-table td {
+  padding: 4px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.quality-table th:first-child,
+.quality-table th:nth-child(2),
+.quality-table td:nth-child(2) { text-align: left; }
+
+.quality-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-weight: 560;
+}
+
+.quality-table tbody tr:last-child > * { border-bottom: 0; }
+.quality-table tbody tr.is-current { background: var(--accent-soft); }
+.quality-table tbody th { font-weight: 500; color: var(--text-primary); }
+.quality-table .is-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.quality-table .is-missing { color: var(--text-muted); }
+.quality-table td[data-pressure="healthy"] { color: var(--status-live); }
+.quality-table td[data-pressure="network"],
+.quality-table td[data-pressure="render"] { color: var(--status-warn); }
+.quality-table td[data-pressure="decode"] { color: var(--status-danger); }
+:root[data-theme="light"] .quality-table td[data-pressure="healthy"] { color: #15803d; }

@@ -1,0 +1,474 @@
+/* ── 3-Column Secondary Screen "DD 弹幕事件机" ────────────────────────────── */
+.studio-top-btn {
+  gap: 5px;
+}
+
+.studio-top-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+  font-weight: 580;
+}
+
+.studio-subscreen-link {
+  text-decoration: none;
+}
+
+.events-topbar-status {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+.top-actions .danmaku-custom-rooms {
+  position: relative;
+}
+
+.top-actions .danmaku-custom-rooms > .disclosure-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 520;
+}
+
+.top-actions .danmaku-custom-rooms > .disclosure-trigger::before {
+  content: none;
+}
+
+.top-actions .danmaku-custom-rooms > .disclosure-trigger:hover {
+  background: var(--hover-wash);
+  border-color: var(--border-strong);
+}
+
+.top-actions .danmaku-custom-rooms > .disclosure-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 45;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow: var(--shadow-dialog);
+}
+
+.top-actions .danmaku-custom-rooms form {
+  display: grid;
+  gap: 8px;
+}
+
+.top-actions .danmaku-custom-rooms label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.top-actions .danmaku-custom-rooms textarea {
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+  padding: 7px 8px;
+  width: min(290px, 72vw);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.top-actions .danmaku-custom-rooms form .add-button {
+  justify-self: start;
+}
+
+.dd-machine-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.danmaku-workspace.is-events-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  height: calc(100dvh - var(--topbar-height));
+  min-height: 440px;
+  overflow: hidden;
+}
+
+.dd-machine-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr) 326px;
+  gap: 10px;
+}
+
+.dd-machine-rooms,
+.dd-machine-center,
+.dd-machine-inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--surface-glass);
+  box-shadow: var(--shadow-glass), var(--specular-top);
+  backdrop-filter: blur(18px) saturate(1.08);
+  overflow: hidden;
+}
+
+.dd-main-studio-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(48, 209, 88, 0.28);
+  background: var(--status-live-soft);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.dd-main-studio-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dd-main-studio-label strong {
+  color: var(--status-live);
+}
+
+.dd-machine-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.dd-machine-col-head strong span {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.dd-follow-main-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.dd-matrix-all-btn {
+  margin: 8px 8px 4px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.dd-matrix-all-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.dd-matrix-all-btn em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+}
+
+.dd-matrix-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dd-matrix-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  transition: border-color var(--duration-fast) var(--apple-ease), background var(--duration-fast) var(--apple-ease);
+}
+
+.dd-matrix-item-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dd-matrix-item-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dd-mini-heatmap {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  padding: 1px 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+:root[data-theme="light"] .dd-mini-heatmap {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.dd-mini-heat-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 1.5px;
+  background: rgba(255, 255, 255, 0.10);
+  transition: height 160ms var(--apple-ease);
+}
+
+:root[data-theme="light"] .dd-mini-heat-bar {
+  background: rgba(0, 0, 0, 0.09);
+}
+
+.dd-mini-heat-bar.is-active {
+  background: color-mix(in srgb, var(--room-heat-color, var(--accent)) 68%, transparent);
+}
+
+.dd-mini-heat-bar.is-tier-B {
+  background: var(--accent);
+}
+
+.dd-mini-heat-bar.is-tier-A {
+  background: var(--status-warn);
+}
+
+.dd-mini-heat-bar.is-tier-S {
+  background: var(--status-danger);
+}
+
+.dd-matrix-pulse-tag {
+  flex: none;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-0);
+  color: var(--text-primary);
+}
+
+.dd-matrix-pulse-tag.is-tier-S {
+  border-color: rgba(255, 69, 58, 0.52);
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.dd-matrix-pulse-tag.is-tier-A {
+  border-color: rgba(255, 214, 10, 0.48);
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.dd-matrix-pulse-tag.is-tier-B {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.dd-matrix-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dd-matrix-item.is-main-studio {
+  border-color: rgba(48, 209, 88, 0.45);
+}
+
+.dd-matrix-item.has-pulse-S { border-color: rgba(255, 69, 58, 0.6); }
+.dd-matrix-item.has-pulse-A { border-color: rgba(255, 214, 10, 0.55); }
+
+.dd-matrix-room-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dd-matrix-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dd-matrix-dot.is-joined {
+  box-shadow: 0 0 0 2px rgba(48, 209, 88, 0.28);
+}
+
+.dd-matrix-dot.is-connecting,
+.dd-matrix-dot.is-retrying {
+  box-shadow: 0 0 0 2px rgba(255, 214, 10, 0.34);
+}
+
+.dd-matrix-dot.is-unavailable {
+  opacity: 0.45;
+}
+
+.dd-matrix-studio-btn.is-active {
+  border-color: rgba(48, 209, 88, 0.48);
+  background: var(--status-live-soft);
+  color: var(--status-live);
+}
+
+.dd-matrix-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dd-matrix-info strong {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dd-matrix-info small {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dd-main-focus-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.dd-main-focus-badge.is-studio {
+  background: var(--status-live-soft);
+  color: var(--status-live);
+}
+
+.dd-radar-swimlane {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.dd-radar-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--status-warn);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.dd-radar-cards {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+  scrollbar-width: thin;
+}
+
+.dd-radar-chip {
+  flex: none;
+  max-width: 260px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-0);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dd-radar-chip.is-tier-S { border-color: rgba(255, 69, 58, 0.55); }
+.dd-radar-chip.is-tier-A { border-color: rgba(255, 214, 10, 0.52); }
+
+.dd-radar-price {
+  font-weight: 680;
+  color: var(--status-warn);
+  font-variant-numeric: tabular-nums;
+}
+
+.dd-radar-chip.is-tier-S .dd-radar-price { color: var(--status-danger); }
+
+.dd-radar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}

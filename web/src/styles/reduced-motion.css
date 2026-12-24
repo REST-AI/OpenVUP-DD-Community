@@ -1,0 +1,103 @@
+/* ── Reduced Motion Safety (Clear Visual Targets & Focus Preserved) ──────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+  .pane-slot[data-preview="true"] .pane-content,
+  .pane-slot[data-held="true"] .pane-content,
+  .pane-slot[data-drop-target="true"] .pane-content {
+    transform: none !important;
+    scale: none !important;
+  }
+  .pane-slot[data-held="true"] .pane-content::after { animation: none; content: none; }
+  .pane-slot[data-held="true"] .tile { outline: 2px solid #d7e5ff; outline-offset: 2px; }
+  .pane-slot[data-drop-target="true"] .tile { outline: 2px dashed var(--status-drop); outline-offset: 2px; }
+  .feedback-spin, .danmaku-composer, .composer-wheel-strip, .composer-popover, .audio-indicator, .audio-indicator svg { animation: none; }
+  .tile-title-face { transform: none !important; }
+}
+
+.library-popover { width: min(430px, 100%); max-height: min(58dvh, 460px, var(--composer-available)); }
+.library-actions, .library-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.library-popover .wheel-field .dd-choice { width: 100%; height: 30px; }
+.library-emote-field { gap: 6px; }
+.library-emote-label { display: grid; gap: 5px; }
+.library-emote-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 1px 4px;
+  scrollbar-width: thin;
+}
+.library-emote-thumb {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  padding: 3px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.library-emote-thumb:hover { border-color: var(--accent-border); background: var(--press-wash); }
+.library-emote-thumb.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+.library-emote-thumb img { width: 30px; height: 30px; object-fit: contain; }
+.library-stop-btn { height: 28px; padding: 0 11px; font-size: 11.5px; }
+.library-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.library-hint, .library-pager { margin: 7px 0; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.library-guide-panel {
+  margin: 8px 0 4px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-0);
+  display: grid;
+  gap: 9px;
+}
+.library-guide-section {
+  display: grid;
+  gap: 4px;
+}
+.library-guide-section strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.library-guide-section p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.library-guide-section code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.library-template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.library-preview { border-top: 1px solid var(--border-default); }
+.library-pager > span { margin-right: auto; font-variant-numeric: tabular-nums; }
+.library-line { margin: 4px 0 12px; max-height: 6em; overflow: auto; overflow-wrap: anywhere; }
+.library-line img { max-height: 54px; max-width: 100%; }
+@media (max-width: 640px) {
+  .composer-tool-btn { width: 28px; padding: 0; }
+  .composer-tool-label { display: none; }
+}
+@media (max-width: 600px) {
+  .composer-bar { flex-wrap: wrap; }
+  .composer-input-wrap { min-width: 78px; }
+}
+@media (max-width: 960px), (orientation: portrait) and (max-width: 1120px) {
+  .danmaku-composer:has(.composer-popover) {
+    position: fixed;
+    z-index: 29;
+  }
+}

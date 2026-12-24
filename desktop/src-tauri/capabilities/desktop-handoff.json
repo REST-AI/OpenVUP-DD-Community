@@ -1,0 +1,8 @@
+{
+  "identifier": "desktop-handoff",
+  "description": "只允许工作台和独立弹幕墙用一次性票据打开本机弹幕机。",
+  "windows": ["main", "danmaku-wall"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:5341"] },
+  "permissions": ["allow-dd-open-danmaku"]
+}

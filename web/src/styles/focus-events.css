@@ -1,0 +1,322 @@
+/* ── DD Focus Dual-Mode (Wall ⇄ Studio), Pulse Badges, Spotlight & 3-Col Event Machine ── */
+
+.spotlight-top-btn,
+.marker-top-btn {
+  position: relative;
+  gap: 5px;
+}
+
+.spotlight-top-btn kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.spotlight-unread-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--status-danger);
+  color: #fff;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+
+.dd-marker-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(48, 209, 88, 0.42);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-glass);
+  color: var(--status-live);
+  font-size: 12px;
+  font-weight: 560;
+  pointer-events: none;
+}
+
+/* ── Room Tile Pulse HUD Badge ────────────────────────────────────────────── */
+.room-pulse-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  right: 8px;
+  z-index: 7;
+  max-width: min(320px, calc(100% - 16px));
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: var(--shadow-capsule);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.room-pulse-badge.is-tier-S {
+  border-color: rgba(255, 69, 58, 0.68);
+  box-shadow: 0 4px 16px rgba(255, 69, 58, 0.28), var(--shadow-sm);
+}
+
+.room-pulse-badge.is-tier-A {
+  border-color: rgba(255, 214, 10, 0.62);
+  box-shadow: 0 4px 14px rgba(255, 214, 10, 0.22), var(--shadow-sm);
+}
+
+.room-pulse-badge.is-tier-B {
+  border-color: var(--accent-border);
+}
+
+.room-pulse-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.room-pulse-trigger:hover {
+  background: var(--hover-wash);
+}
+
+.room-pulse-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-pulse-badge.is-tier-S .room-pulse-tag { color: var(--status-danger); }
+.room-pulse-badge.is-tier-A .room-pulse-tag { color: var(--status-warn); }
+.room-pulse-badge.is-tier-B .room-pulse-tag { color: var(--accent-hover); }
+
+.room-pulse-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.room-pulse-cta {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.room-pulse-dismiss {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.room-pulse-dismiss:hover {
+  background: var(--hover-wash);
+  color: var(--text-primary);
+}
+
+/* ── Semantic Tier Pills & Structured Event Cards ─────────────────────────── */
+.dd-tier-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dd-tier-pill.is-tier-S {
+  background: var(--status-danger-soft);
+  border-color: rgba(255, 69, 58, 0.45);
+  color: var(--status-danger);
+}
+
+.dd-tier-pill.is-tier-A {
+  background: var(--status-warn-soft);
+  border-color: rgba(255, 214, 10, 0.45);
+  color: var(--status-warn);
+}
+
+.dd-tier-pill.is-tier-B {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+}
+
+.dd-tier-pill.is-marker {
+  background: var(--status-live-soft);
+  border-color: rgba(48, 209, 88, 0.42);
+  color: var(--status-live);
+}
+
+.dd-event-card {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  transition: background var(--duration-fast) var(--apple-ease), border-color var(--duration-fast) var(--apple-ease);
+}
+
+.dd-event-card:hover {
+  border-color: var(--border-default);
+}
+
+.dd-event-card.is-tier-S {
+  border-left: 3px solid var(--status-danger);
+  background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-card));
+}
+
+.dd-event-card.is-tier-A {
+  border-left: 3px solid var(--status-warn);
+  background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-card));
+}
+
+.dd-event-card.is-tier-B {
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-card));
+}
+
+.dd-event-card.is-marker-card {
+  border-left: 3px solid var(--status-live);
+}
+
+.dd-event-card.is-anchor-highlight {
+  border-color: var(--status-live);
+  box-shadow: 0 0 0 1px rgba(48, 209, 88, 0.35);
+}
+
+.dd-event-card.is-retracted {
+  opacity: 0.58;
+}
+
+.dd-event-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.dd-event-head time {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dd-origin-pill {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-0);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dd-origin-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.dd-sender-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dd-sender-btn:not(:disabled):hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.dd-sender-btn:disabled {
+  cursor: default;
+}
+
+.dd-event-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dd-event-body {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.dd-gift-inline-icon {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  flex: none;
+}
+
+.dd-retracted-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-style: normal;
+  font-size: 10px;
+}

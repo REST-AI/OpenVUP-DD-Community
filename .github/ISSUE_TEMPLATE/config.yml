@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 通过表单反馈
+    url: https://vr287.com/openvup-app/DD/feedback
+    about: 反馈内容不会显示在公开 Issues 中。请勿提交密码或登录凭据。

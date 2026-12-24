@@ -1,0 +1,167 @@
+/* The system caption stays in place until the Windows host accepts attach. */
+.window-controls, .window-drag-space { display: none; }
+:root[data-dd-window] {
+  --caption-button: clamp(34px, 3.3vw, 46px);
+  --caption-width: calc(3 * var(--caption-button));
+}
+
+[data-dd-window] .topbar {
+  padding-right: calc(var(--caption-width) + 8px);
+  user-select: none;
+  overflow: visible;
+}
+[data-dd-window] .wordmark-compact {
+  flex: none;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  margin: 0;
+  padding-inline: 3px;
+  font-size: 15px;
+}
+[data-dd-window] .layout-picker { flex: none; white-space: nowrap; }
+[data-dd-window] .layout-picker > svg { display: block; flex: none; }
+[data-dd-window] .window-drag-space {
+  display: block;
+  align-self: stretch;
+  /* The secondary wall switches to a grid at 2400px. Give its empty
+     middle column a real width in both grid and flex layouts. */
+  flex: none;
+  width: clamp(40px, 5vw, 80px);
+}
+[data-dd-window] .topbar:not(.is-c1) .topbar-left { flex: 0 1 auto; }
+/* Give search the remaining space. Its placeholder must never push the grid
+   into the drag area or squeeze the two audio targets on top of each other. */
+[data-dd-window] .topbar.is-c1 .topbar-center {
+  flex: 1 0 30px;
+  container: dd-search / inline-size;
+}
+[data-dd-window] .topbar.is-c1 .c1-spotlight-pill { min-width: 30px; }
+[data-dd-window] .topbar.is-c1 .topbar-single-focus-pill { flex-shrink: 1; }
+[data-dd-window] .window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  height: calc(var(--topbar-height) - 1px);
+  width: var(--caption-width);
+  pointer-events: auto;
+  user-select: none;
+}
+.window-controls::before {
+  content: '';
+  position: absolute;
+  inset: 11px auto 11px 0;
+  border-left: 1px solid var(--border-default);
+  pointer-events: none;
+}
+.window-controls button {
+  display: grid;
+  place-items: center;
+  width: var(--caption-button);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  cursor: default;
+  background: transparent;
+  color: var(--text-primary);
+}
+.window-controls svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  fill: none;
+}
+.window-controls button:focus-visible { outline-offset: -3px; }
+.window-controls button:hover { background: var(--hover-wash); }
+.window-controls button:active { background: var(--press-wash); }
+.window-controls .window-close:hover { background: #c42b1c; color: white; }
+.window-controls .window-close:active { background: #a42316; }
+
+/* The SDK paints modal backdrops in the top layer, above any z-index. Keep
+   the three OS actions accessible while the rest of the workbench is inert. */
+[data-dd-window] .dialog-backdrop,
+[data-dd-window] .dialog::backdrop {
+  clip-path: polygon(0 0, calc(100% - var(--caption-width)) 0,
+    calc(100% - var(--caption-width)) var(--topbar-height), 100% var(--topbar-height), 100% 100%, 0 100%);
+}
+[data-dd-window] .dialog {
+  top: var(--topbar-height);
+  max-height: calc(100dvh - var(--topbar-height) - 24px);
+}
+
+@media (max-width: 1640px) {
+  [data-dd-window] .topbar.is-c1 { gap: 6px; }
+  [data-dd-window] .topbar.is-c1 :is(.topbar-left, .top-actions) { gap: 4px; }
+  [data-dd-window] .topbar.is-c1 .c1-spotlight-pill { max-width: 210px; }
+  [data-dd-window] .topbar.is-c1 .c1-mode-rail kbd { display: none; }
+  [data-dd-window] .topbar.is-c1[data-dual-focus] kbd { display: none; }
+}
+@media (max-width: 1300px) {
+  [data-dd-window] .topbar.is-c1 :is(.c1-rail-btn kbd, .c1-toggle-kbd, .dual-orientation button span) { display: none; }
+  /* Older hosts expose a direct sign-in button instead of an account picker. */
+  [data-dd-window] .topbar .desktop-account-trigger:not(.is-compact-avatar) {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  [data-dd-window] .topbar .desktop-account-trigger:not(.is-compact-avatar) > svg { display: block; }
+  [data-dd-window] .topbar .desktop-account-trigger:not(.is-compact-avatar) > span { display: none; }
+}
+@container dd-search (width < 175px) {
+  [data-dd-window] .topbar.is-c1 .c1-spotlight-pill {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+  [data-dd-window] .topbar.is-c1 :is(.c1-spotlight-left span, .c1-spotlight-right kbd) { display: none; }
+  [data-dd-window] .topbar.is-c1 .spotlight-unread-dot { position: absolute; top: -3px; right: -3px; }
+}
+@media (max-width: 1140px) {
+  /* Only the room/layout strip may scroll. Keep the menus and caption on screen. */
+  [data-dd-window] .topbar.is-c1 .topbar-left {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  [data-dd-window] .topbar.is-c1 .dual-focus { order: 0; flex: 0 1 auto; }
+  [data-dd-window] .dual-rooms .dual-room { gap: 3px; }
+  [data-dd-window] .dual-anchor { position: static; }
+  [data-dd-window] .dual-focus-menu { top: calc(100% + 4px); left: 8px; right: auto; }
+  [data-dd-window] .studio-inline-strip { min-width: 116px; }
+  [data-dd-window] .studio-switch-hint { display: none; }
+  [data-dd-window] .topbar.is-c1 .c1-rail-btn { padding-inline: 5px; }
+  [data-dd-window] .topbar.is-c1 .layout-picker button { min-width: 22px; padding: 0 4px; }
+}
+@media (max-width: 1080px) {
+  /* Keep the focus exit and both room names reachable in the narrow strip.
+     The adjacent menu also offers both orientation choices. */
+  [data-dd-window] .topbar-single-focus-pill :is(span, em),
+  [data-dd-window] .dual-orientation { display: none; }
+  [data-dd-window] .topbar.is-c1 .topbar-single-focus-pill { flex: none; padding-inline: 3px; }
+  [data-dd-window] .dual-focus { gap: 3px; }
+  /* Keep three CJK characters visible in each of the two 800px room targets. */
+  [data-dd-window] .topbar.is-c1 .dual-room { gap: 2px; padding-inline: 3px; }
+  [data-dd-window] .dual-room .dual-name { max-width: 4em; }
+}
+@media (max-width: 960px) {
+  [data-dd-window] .topbar.is-c1 { padding-left: 6px; gap: 3px; }
+  [data-dd-window] .topbar.is-c1 :is(.topbar-left, .top-actions) { gap: 3px; }
+  [data-dd-window] .topbar.is-c1 .c1-split-caret { padding-inline: 3px; }
+  [data-dd-window] .topbar.is-c1 .c1-split-main { padding-inline: 5px; }
+  [data-dd-window] .topbar.is-c1 .marker-top-btn svg { display: none; }
+  [data-dd-window] .studio-inline-strip .studio-room-pill { padding-inline: 5px; }
+  [data-dd-window] .topbar:not(.is-c1) :is(.events-topbar-status, .top-separator, .page-name) { display: none; }
+  [data-dd-window] .topbar:not(.is-c1) .top-actions .add-button { display: inline-flex; }
+  [data-dd-window] .danmaku-custom-rooms > .disclosure-panel { right: auto; left: 0; }
+}
+@media (max-width: 890px) {
+  /* Keep the grid, DD wordmark, room switcher and both export actions within 800px. */
+  [data-dd-window] .topbar.is-c1 .c1-split-main span,
+  [data-dd-window] .picker-divider { display: none; }
+  [data-dd-window] .topbar.is-c1 .c1-split-main { min-width: 26px; }
+  [data-dd-window] .topbar.is-c1 .layout-picker svg { margin-inline: 2px; }
+  [data-dd-window] .topbar.is-c1 .layout-segmented { gap: 1px; }
+}

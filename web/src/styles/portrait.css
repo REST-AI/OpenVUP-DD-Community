@@ -1,0 +1,172 @@
+/* ── Portrait & Narrow Viewports (Vertical Monitor / Split Screen) ───────── */
+@media (max-width: 960px), (orientation: portrait) and (max-width: 1120px) {
+  html {
+    scroll-padding-top: calc(var(--topbar-height) + 12px);
+    scroll-padding-bottom: 88px;
+  }
+
+  .pane-slot,
+  .tile,
+  .tile-toolbar button {
+    scroll-margin-top: calc(var(--topbar-height) + 12px);
+    scroll-margin-bottom: 88px;
+  }
+
+  .topbar {
+    height: var(--topbar-height);
+    flex-wrap: nowrap;
+    padding: 0 10px;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .topbar .add-button,
+  .topbar .sidebar-toggle,
+  .topbar .sample-anchor { display: none; }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 10px 84px;
+  }
+
+  /* Inspector becomes a clean matte-glass slide-over drawer so the wall stays full-width */
+  .controls {
+    position: fixed;
+    z-index: 28;
+    top: auto;
+    right: 10px;
+    bottom: 62px;
+    width: min(330px, calc(100vw - 20px));
+    height: auto;
+    max-height: min(72dvh, 620px);
+    transform-origin: bottom right;
+    box-shadow: var(--shadow-dialog), var(--specular-top);
+  }
+
+  .workspace.controls-hidden > .controls {
+    position: fixed;
+    z-index: 28;
+    top: auto;
+    right: 10px;
+    bottom: 62px;
+    width: min(330px, calc(100vw - 20px));
+    height: auto;
+    max-height: min(72dvh, 620px);
+    transform: translate3d(0, 14px, 0) scale(0.98);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .drawer-close { display: inline-flex; }
+
+  .portrait-dock {
+    position: fixed;
+    z-index: 25;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-glass-strong);
+    box-shadow: var(--shadow-glass), var(--specular-top);
+    backdrop-filter: blur(36px) saturate(1.85);
+    -webkit-backdrop-filter: blur(36px) saturate(1.85);
+  }
+
+  .portrait-dock .quiet-button { border-radius: var(--radius-pill); height: 32px; padding: 0 12px; }
+
+  /* Natural 16:9 aspect ratio tiles on portrait screens (no tall vertical letterbox towers!) */
+  .room-grid,
+  .room-grid.layout-auto,
+  .room-grid.layout-4,
+  .room-grid.layout-8,
+  .room-grid.layout-16 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: auto;
+    margin-inline: 0;
+    gap: 8px;
+  }
+
+  .room-grid.layout-32 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    height: auto;
+    margin-inline: 0;
+    gap: 5px;
+  }
+
+  .layout-auto > .pane-slot:only-child,
+  .room-grid.layout-1 {
+    grid-template-columns: minmax(0, 1fr);
+    grid-column: 1 / -1;
+  }
+
+  .pane-slot { position: relative; inset: auto; width: auto; height: auto; padding: 0; }
+  .tile-video { aspect-ratio: 16 / 9; flex: none; }
+  .room-grid.focused-wall.dual-columns .pane-slot[data-pinned="true"] { grid-column: span 1; }
+  .focus-stage-bar { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .focus-bar-chips { flex: 1 0 100%; }
+  .focus-bar-hint { display: none; }
+  .focus-reset-ratio-btn { display: none; }
+}
+
+@media (max-width: 1120px) {
+  .danmaku-workspace:not(.is-events-mode) {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 310px);
+  }
+  .danmaku-workspace:not(.is-events-mode) .danmaku-rooms {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .danmaku-workspace:not(.is-events-mode) .danmaku-rooms ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 4px;
+    max-height: 180px;
+  }
+  .danmaku-workspace:not(.is-events-mode) .danmaku-main {
+    min-height: min(520px, 68dvh);
+  }
+  .danmaku-workspace:not(.is-events-mode) .danmaku-side-rail {
+    max-height: min(620px, 72dvh);
+  }
+}
+
+@media (max-width: 760px) {
+  .top-separator, .page-name { display: none; }
+  .danmaku-workspace,
+  .danmaku-workspace.is-events-mode,
+  .danmaku-workspace:not(.is-events-mode) { height: auto; grid-template-columns: 1fr; padding: 10px; gap: 10px; }
+  .danmaku-workspace .danmaku-main { order: 1; min-height: 0; }
+  .danmaku-workspace .danmaku-side-rail { order: 2; max-height: none; }
+  .danmaku-workspace .danmaku-rooms { order: 3; grid-column: auto; }
+  .danmaku-timeline { min-height: 300px; max-height: 55dvh; }
+  .danmaku-flow-shell { min-height: min(390px, 58dvh); }
+  .danmaku-superchats { max-height: none; }
+  .danmaku-gifts { flex: none; min-height: 0; }
+  .danmaku-gifts-list { max-height: 280px; }
+  .danmaku-gift-actions { opacity: 1; pointer-events: auto; }
+  .danmaku-rooms ul { max-height: 240px; }
+  .danmaku-row { grid-template-columns: minmax(70px, 102px) minmax(0, 1fr) auto; gap: 7px; }
+}
+
+@media (max-width: 480px) {
+  .room-grid.layout-4:not(.focused-wall),
+  .room-grid.layout-8:not(.focused-wall),
+  .room-grid.layout-16:not(.focused-wall) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .room-grid.focused-wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .room-grid.layout-32 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -1,0 +1,83 @@
+/* Two pinned rooms replace the grid picker, sharing the existing 44px header. */
+.dual-focus,
+.dual-orientation,
+.dual-grid {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dual-focus { min-width: 0; }
+.dual-focus .dual-rooms { min-width: 0; flex-shrink: 1; }
+.dual-rooms [role="listitem"] { min-width: 0; }
+.dual-rooms .dual-room { max-width: 100%; gap: 6px; }
+.dual-room svg, .dual-room em, .dual-focus-menu svg { flex: none; }
+.dual-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dual-room .dual-name { max-width: clamp(70px, 8vw, 164px); }
+.dual-room em {
+  border-radius: 4px;
+  text-align: center;
+  width: 14px;
+  background: var(--c1-kbd-bg);
+  font: 600 10px/14px var(--font-mono);
+}
+.dual-room em::before { content: attr(data-index); }
+.dual-room[aria-pressed="true"], .dual-trigger[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+:root[data-theme="dark"] .dual-room[aria-pressed="true"] { color: #65b5ff; }
+
+.dual-orientation { gap: 2px; }
+.dual-orientation [data-checked], .dual-swap {
+  color: var(--text-primary);
+  background: var(--c1-thumb-bg);
+  box-shadow: var(--c1-thumb-shadow);
+}
+.dual-swap, .dual-exit { flex: none; height: 28px; }
+.dual-exit > svg { display: none; }
+.dual-anchor { position: relative; }
+.dual-trigger { padding-inline: 5px; }
+.dual-focus-menu {
+  width: 240px;
+  max-height: calc(100dvh - var(--topbar-height) - 16px);
+  overflow: auto;
+}
+.dual-focus-menu > * { flex: none; }
+.dual-focus-menu .c1-popover-item { justify-content: start; }
+.dual-check { color: var(--accent); margin-left: auto; }
+.dual-grid { gap: 1px; }
+.dual-grid .c1-rail-btn { flex: 1; }
+
+@media (max-width: 1320px) {
+  .topbar[data-dual-focus] kbd { display: none; }
+  .dual-orientation button span { display: none; }
+}
+@media (max-width: 1150px) {
+  .topbar[data-dual-focus] .c1-spotlight-pill {
+    min-width: 30px;
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .topbar[data-dual-focus] .c1-spotlight-left span { display: none; }
+}
+@media (max-width: 960px), (orientation: portrait) and (max-width: 1120px) {
+  /* Make the sticky header the containing block outside the scrolling left strip. */
+  .dual-anchor { position: static; }
+  .dual-focus-menu { top: calc(100% + 4px); left: min(26vw, 260px); right: auto; }
+  .dual-focus { flex: none; }
+  .dual-exit > span { display: none; }
+  .dual-exit > svg { display: block; }
+}
+@media (max-width: 800px) {
+  .dual-focus { order: -1; gap: 3px; }
+  .dual-room .dual-name { max-width: 52px; }
+  .dual-focus-menu { left: 8px; }
+}

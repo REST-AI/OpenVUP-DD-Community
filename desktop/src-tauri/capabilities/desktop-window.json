@@ -1,0 +1,9 @@
+{
+  "identifier": "desktop-window",
+  "description": "Windows 工作台和弹幕墙只能操作各自的窗口。",
+  "platforms": ["windows"],
+  "windows": ["main", "danmaku-wall"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:5341"] },
+  "permissions": ["allow-dd-window-action"]
+}

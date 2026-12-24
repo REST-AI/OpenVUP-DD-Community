@@ -1,0 +1,508 @@
+/* Fusion Liquid Glass Event Cards */
+.studio-glass-card {
+  flex-shrink: 0;
+  position: relative;
+  list-style: none;
+  border-radius: 14px;
+  padding: 11px 13px;
+  background: var(--si-card-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--si-card-top-spec), var(--si-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  transition: background 170ms cubic-bezier(0.2, 0, 0, 1), box-shadow 190ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.studio-glass-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--si-card-rim);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.studio-glass-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(220px circle at var(--mx, 20%) var(--my, 0%), var(--si-sheen), transparent 65%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+  z-index: 1;
+}
+
+.studio-glass-card:hover,
+.studio-glass-card:focus-within {
+  background: var(--si-card-bg-hover);
+  box-shadow: var(--si-card-top-spec), var(--si-card-shadow-hover);
+}
+
+.studio-glass-card:hover::before,
+.studio-glass-card:focus-within::before {
+  background: var(--si-card-rim-hover);
+}
+
+.studio-glass-card:hover::after {
+  opacity: 1;
+}
+
+.studio-prism-glint {
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.studio-glass-card.is-tier-S {
+  background: var(--si-ruby-whisper), var(--si-card-bg);
+}
+.studio-glass-card.is-tier-S:hover,
+.studio-glass-card.is-tier-S:focus-within {
+  background: var(--si-ruby-whisper), var(--si-card-bg-hover);
+}
+.studio-glass-card.is-tier-S .studio-prism-glint {
+  background: var(--si-ruby-prism);
+}
+
+.studio-glass-card.is-tier-A {
+  background: var(--si-gold-whisper), var(--si-card-bg);
+}
+.studio-glass-card.is-tier-A:hover,
+.studio-glass-card.is-tier-A:focus-within {
+  background: var(--si-gold-whisper), var(--si-card-bg-hover);
+}
+.studio-glass-card.is-tier-A .studio-prism-glint {
+  background: var(--si-gold-prism);
+}
+
+.studio-glass-card.is-tier-B {
+  background: var(--si-sapphire-whisper), var(--si-card-bg);
+}
+.studio-glass-card.is-tier-B:hover,
+.studio-glass-card.is-tier-B:focus-within {
+  background: var(--si-sapphire-whisper), var(--si-card-bg-hover);
+}
+.studio-glass-card.is-tier-B .studio-prism-glint {
+  background: var(--si-sapphire-prism);
+}
+
+.studio-glass-card.model-xs {
+  padding: 8px 13px;
+  border-radius: 12px;
+  gap: 0;
+  background: var(--si-subtle);
+  box-shadow: none;
+}
+
+.studio-glass-card.model-xs:hover,
+.studio-glass-card.model-xs:focus-within {
+  background: var(--si-hover);
+  box-shadow: var(--si-card-shadow);
+}
+
+.studio-glass-card.is-anchor-highlight {
+  box-shadow: inset 0 0 0 1px var(--si-ok-border), var(--si-card-shadow-hover);
+}
+
+.studio-glass-card.is-retracted {
+  opacity: 0.58;
+}
+
+.studio-card-head,
+.studio-card-body {
+  position: relative;
+  z-index: 2;
+}
+
+/* Row 1: Top-Left Circular Avatar + Name/ID + Hover UID + Badge | Top-Right Timestamp */
+.studio-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex: none;
+  border: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 640;
+  color: #fff;
+  outline: 1px solid var(--si-img-ring);
+  outline-offset: -1px;
+  overflow: hidden;
+  user-select: none;
+  transition: transform 120ms ease, outline-color 140ms ease;
+}
+
+.studio-avatar.is-compact {
+  width: 20px;
+  height: 20px;
+  font-size: 9.5px;
+}
+
+.studio-avatar.is-interactive {
+  cursor: pointer;
+}
+
+.studio-avatar.is-interactive:hover {
+  outline-color: rgba(255, 255, 255, 0.36);
+  transform: scale(1.05);
+}
+
+:root[data-theme="light"] .studio-avatar.is-interactive:hover {
+  outline-color: rgba(15, 23, 42, 0.28);
+}
+
+.studio-avatar.is-interactive:active {
+  transform: scale(0.95);
+}
+
+.studio-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.studio-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.studio-name-btn,
+.studio-name-static {
+  font-family: inherit;
+  font-size: 12.8px;
+  font-weight: 580;
+  letter-spacing: -0.014em;
+  color: var(--si-text-primary);
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.studio-name-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 2px 5px;
+  margin: -2px -5px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: background 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.studio-name-btn:hover {
+  background: var(--si-hover);
+}
+
+.studio-name-btn:active {
+  transform: scale(0.97);
+}
+
+.studio-name-btn.is-copied {
+  background: var(--si-ok-bg);
+  color: var(--si-ok-text);
+}
+
+.studio-name-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Hover-Revealed UID Tag */
+.studio-uid-tag {
+  flex: none;
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--si-text-sec);
+  border-radius: 5px;
+  background: var(--si-subtle);
+  box-shadow: inset 0 0 0 1px var(--si-divider);
+  opacity: 0;
+  max-width: 0;
+  padding: 1.5px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 150ms ease, max-width 170ms cubic-bezier(0.2, 0, 0, 1), padding 150ms ease;
+}
+
+.studio-glass-card:hover .studio-uid-tag,
+.studio-glass-card:focus-within .studio-uid-tag,
+.studio-uid-tag.is-copied {
+  opacity: 1;
+  max-width: 132px;
+  padding: 1.5px 6px;
+}
+
+.studio-uid-tag.is-copied {
+  background: var(--si-ok-bg);
+  color: var(--si-ok-text);
+  box-shadow: inset 0 0 0 1px var(--si-ok-border);
+}
+
+/* Precision 6px Rounded Semantic Badges (No Dots) */
+.studio-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6.5px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 580;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.studio-badge.is-ruby {
+  background: var(--si-ruby-bg);
+  color: var(--si-ruby-text);
+  box-shadow: inset 0 0 0 1px var(--si-ruby-border);
+}
+
+.studio-badge.is-gold {
+  background: var(--si-gold-bg);
+  color: var(--si-gold-text);
+  box-shadow: inset 0 0 0 1px var(--si-gold-border);
+}
+
+.studio-badge.is-sapphire {
+  background: var(--si-sapphire-bg);
+  color: var(--si-sapphire-text);
+  box-shadow: inset 0 0 0 1px var(--si-sapphire-border);
+}
+
+.studio-badge.is-neutral {
+  background: var(--si-subtle);
+  color: var(--si-text-sec);
+  box-shadow: inset 0 0 0 1px var(--si-divider);
+}
+
+/* Top-Right Uniform Timestamp */
+.studio-card-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 10.8px;
+  font-weight: 500;
+  color: var(--si-text-muted);
+  white-space: nowrap;
+  transition: color 140ms ease;
+}
+
+.studio-glass-card:hover .studio-card-time {
+  color: var(--si-text-sec);
+}
+
+/* Row 2: Body Aligned with Sender Name + Right Copy Button */
+.studio-card-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-left: 32px;
+}
+
+.studio-text-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  appearance: none;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 420;
+  line-height: 1.56;
+  color: var(--si-text-body);
+  padding: 2px 5px;
+  margin: -2px -5px;
+  border-radius: 6px;
+  cursor: pointer;
+  word-break: break-word;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.studio-glass-card.is-tier-S .studio-text-trigger {
+  font-size: 13.5px;
+  font-weight: 460;
+  color: var(--si-text-primary);
+}
+
+.studio-text-trigger:hover {
+  background: var(--si-subtle);
+  color: var(--si-text-primary);
+}
+
+.studio-text-trigger.is-copied {
+  background: var(--si-ok-bg);
+  color: var(--si-ok-text);
+}
+
+.studio-card-subline {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--si-text-sec);
+  line-height: 1.45;
+}
+
+.studio-retracted-text {
+  text-decoration: line-through;
+  color: var(--si-text-muted);
+}
+
+.studio-xs-action {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--si-text-sec);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.studio-xs-action:hover {
+  background: var(--si-subtle);
+  color: var(--si-text-primary);
+}
+
+.studio-xs-action.is-copied {
+  background: var(--si-ok-bg);
+  color: var(--si-ok-text);
+}
+
+.studio-card-right-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: -1px;
+}
+
+.studio-ctx-mini-btn {
+  border: none;
+  background: var(--si-subtle);
+  box-shadow: inset 0 0 0 1px var(--si-divider);
+  color: var(--si-text-sec);
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: 9.8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, background 130ms ease, color 130ms ease;
+}
+
+.studio-glass-card:hover .studio-ctx-mini-btn,
+.studio-glass-card:focus-within .studio-ctx-mini-btn {
+  opacity: 0.85;
+  pointer-events: auto;
+}
+
+.studio-ctx-mini-btn:hover {
+  opacity: 1;
+  background: var(--si-hover);
+  color: var(--si-text-primary);
+}
+
+.studio-copy-btn {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: none;
+  background: var(--si-subtle);
+  box-shadow: inset 0 0 0 1px var(--si-divider);
+  color: var(--si-text-sec);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 150ms ease, background 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
+}
+
+.studio-glass-card:hover .studio-copy-btn,
+.studio-glass-card:focus-within .studio-copy-btn,
+.studio-copy-btn.is-copied {
+  opacity: 1;
+}
+
+.studio-copy-btn:hover {
+  background: var(--si-hover);
+  color: var(--si-text-primary);
+}
+
+.studio-copy-btn:active {
+  transform: scale(0.93);
+}
+
+.studio-copy-btn.is-copied {
+  background: var(--si-ok-bg);
+  color: var(--si-ok-text);
+  box-shadow: inset 0 0 0 1px var(--si-ok-border);
+}
+
+.studio-copy-btn svg {
+  position: absolute;
+  transition: opacity 150ms ease, transform 170ms cubic-bezier(0.2, 0, 0, 1), filter 150ms ease;
+}
+
+.studio-copy-btn .ic-check {
+  opacity: 0;
+  transform: scale(0.5);
+  filter: blur(2px);
+}
+
+.studio-copy-btn.is-copied .ic-copy {
+  opacity: 0;
+  transform: scale(0.5);
+  filter: blur(2px);
+}
+
+.studio-copy-btn.is-copied .ic-check {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}

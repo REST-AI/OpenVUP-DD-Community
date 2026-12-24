@@ -1,0 +1,133 @@
+.danmaku-options { margin-top: 8px; color: var(--text-secondary); font-size: 11.5px; }
+/* An in-flow settings sheet shrinks the wall and discards messages in occupied tracks. */
+.danmaku-main:has(.danmaku-options > .disclosure-trigger[aria-expanded="true"]) { z-index: 2; }
+.danmaku-tools { position: relative; z-index: 3; }
+.danmaku-tools > .danmaku-options { margin-top: 0; }
+.danmaku-tools > .danmaku-options > .disclosure-panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  inset-inline-start: clamp(0px, 100% - 320px, 198px);
+  width: min(320px, 100%);
+  max-height: min(680px, max(150px, 100dvh - 234px));
+  padding: 4px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-dialog);
+}
+.danmaku-tools > .danmaku-options textarea { max-width: 100%; }
+.disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: start;
+}
+.disclosure-trigger::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 8px 0 2px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  transition: transform var(--duration-fast) var(--snappy-ease);
+}
+.disclosure-trigger[aria-expanded="true"]::before { transform: rotate(135deg); }
+.disclosure-trigger:hover { color: var(--text-primary); }
+.danmaku-options summary { width: fit-content; cursor: pointer; color: var(--text-secondary); }
+.danmaku-options summary:hover { color: var(--text-primary); }
+.danmaku-option-fields { display: grid; gap: 7px; margin-block: 8px; }
+.danmaku-options .danmaku-option-fields > label,
+.live-room-options .disclosure-panel > label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: inherit; }
+.danmaku-identity-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.danmaku-identity-controls .danmaku-checkbox { gap: 4px; white-space: nowrap; }
+.danmaku-checkbox {
+  position: relative;
+  min-height: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: inherit;
+}
+.danmaku-checkbox > label { cursor: pointer; user-select: none; }
+.danmaku-options .danmaku-option-fields .danmaku-checkbox > label { display: inline; font-size: inherit; }
+.danmaku-options input[type="range"] { width: 76px; margin-inline-start: auto; accent-color: var(--accent); }
+.danmaku-options output { min-width: 46px; text-align: end; font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 11px; }
+.danmaku-options .dd-choice:not([data-kind]) { max-width: 70%; }
+.danmaku-reset { align-self: flex-end; justify-self: end; }
+.danmaku-skip, .live-room-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.danmaku-skip .dd-number-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: inherit; }
+.danmaku-uid-editor {
+  display: grid;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.danmaku-uid-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.danmaku-uid-count {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.danmaku-uid-editor textarea {
+  width: 100%;
+  min-height: 46px;
+  resize: vertical;
+  color: var(--text-primary);
+  background: var(--surface-0);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  padding: 5px 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.danmaku-uid-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.danmaku-uid-notice {
+  margin: 0;
+  color: var(--status-warn);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.live-room-options .disclosure-panel > label { margin-block: 7px; }
+.live-room-options .disclosure-panel > label input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  background: var(--surface-0);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  padding: 4px 6px;
+}
+.live-watcher { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 0; }

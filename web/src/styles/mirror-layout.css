@@ -1,0 +1,48 @@
+/* ── Mirror Layout (镜像布局) ────────────────────────────────────────────────
+   Geometry only: tracks, docks and dividers swap sides. No scaleX(-1) and no
+   direction:rtl, so video, text and danmaku flight direction are untouched.
+   Applies wherever the inspector is a side column (not the narrow drawer). */
+@media (min-width: 961px) and (not ((orientation: portrait) and (max-width: 1120px))) {
+  .workspace[data-mirror-layout="true"]:not(.controls-hidden) {
+    grid-template-columns: var(--inspector-width) minmax(0, 1fr);
+  }
+
+  .workspace[data-mirror-layout="true"]:not(.controls-hidden) > .controls { grid-column: 1; grid-row: 1; }
+  .workspace[data-mirror-layout="true"]:not(.controls-hidden) > .wall { grid-column: 2; grid-row: 1; }
+
+  .workspace[data-mirror-layout="true"] > .wall { transform-origin: right top; }
+
+  .workspace[data-mirror-layout="true"].controls-hidden > .controls {
+    left: 12px;
+    right: auto;
+    transform: translate3d(calc(-100% - 12px), 0, 0);
+  }
+}
+
+@media (min-width: 961px) and (min-height: 600px) and (orientation: landscape) {
+  .room-grid[data-mirror="true"].focused-wall.focused-rail {
+    grid-template-columns: repeat(var(--rail-columns, 1), minmax(0, 1fr)) minmax(0, var(--stage-width));
+  }
+
+  .room-grid[data-mirror="true"].focused-rail .pane-slot[data-pinned="true"],
+  .room-grid[data-mirror="true"].focused-rail .focus-divider {
+    grid-column: calc(var(--rail-columns, 1) + 1) / span 1;
+  }
+
+  /* Main rail column stays adjacent to the stage. */
+  .room-grid[data-mirror="true"].focused-rail .pane-slot[data-rail="true"] {
+    grid-column: calc(var(--rail-columns, 1) + 1 - var(--rail-col, 1));
+  }
+
+  .room-grid[data-mirror="true"].focused-rail .focus-divider-stage {
+    margin-inline-start: -7px;
+  }
+
+  .room-grid[data-mirror="true"].focused-shelf .pane-slot[data-pinned="true"] {
+    margin-inline-start: calc(100% - var(--pane-x) - var(--pane-width));
+  }
+
+  .room-grid[data-mirror="true"].focused-shelf .focus-divider-split-col {
+    margin-inline-start: calc(100% - var(--dual-split, 50%) - 7px);
+  }
+}

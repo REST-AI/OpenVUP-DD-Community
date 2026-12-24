@@ -1,0 +1,320 @@
+import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
+import {
+  DDEventClientStore,
+  emptyDDEventClientSnapshot,
+  type DDEngineInitialPayload,
+  type DDEngineReplayPayload,
+  type DDEventClientSnapshot,
+} from './dd-event-client-store.ts'
+import type {
+  DDEnergyBucket,
+  DDEvent,
+  DDEventKind,
+  DDRoomStats,
+  DDTimelineMarker,
+  DDUidFootprint,
+  DDValueTier,
+} from './dd-events.ts'
+import { liveApi, type LiveUpdate } from './live-danmaku.ts'
+import { phaseLabel } from './live-feed-store.ts'
+
+export type DDSearchResponse = {
+  items: DDEvent[]
+  totalMatched: number
+  hasMore: boolean
+  nextBeforeSeq?: number
+}
+
+export type DDContextResponse = {
+  roomId: string
+  anchorAt: number
+  anchorSeq?: number
+  windowStartAt: number
+  windowEndAt: number
+  items: DDEvent[]
+}
+
+export function useDDEventEngine(
+  roomsKey: Accessor<string>,
+  highlightUids: Accessor<readonly string[]>,
+  enabled: Accessor<boolean>,
+  identity: Accessor<string | undefined>,
+) {
+  const store = new DDEventClientStore()
+  const [snapshot, setSnapshot] = createSignal<DDEventClientSnapshot>(emptyDDEventClientSnapshot())
+
+  const unsubscribeStore = store.subscribe(() => {
+    setSnapshot(store.getSnapshot())
+  })
+  onCleanup(unsubscribeStore)
+
+  const highlightKey = createMemo(() => [...new Set(highlightUids())].sort().join(','))
+
+  createEffect(
+    () => ({
+      key: roomsKey(),
+      uids: highlightKey(),
+      active: enabled(),
+      owner: identity(),
+    }),
+    ({ key, uids, active, owner }) => {
+      store.reset()
+      if (!active || !key || !owner) return
+      const ids = key.split(',').filter(Boolean)
+      if (!ids.length) return
+
+      let alive = true
+      let source: EventSource | undefined
+      let engineId: string | undefined
+      let reconnectTimer: number | undefined
+      let lastActivity = Date.now()
+
+      const buildUrl = () => {
+        const afterSeq = store.getSnapshot().latestSeq
+        const params = new URLSearchParams({ rooms: key })
+        if (afterSeq > 0) params.set('afterSeq', String(afterSeq))
+        if (engineId) params.set('engineId', engineId)
+        if (owner.startsWith('account:')) params.set('account', owner.slice('account:'.length))
+        if (uids) params.set('highlightUids', uids)
+        return `${liveApi}engine/stream?${params.toString()}`
+      }
+
+      const connect = () => {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = undefined
+        const current = new EventSource(buildUrl())
+        source = current
+        lastActivity = Date.now()
+
+        current.onopen = () => {
+          if (!alive || source !== current) return
+          lastActivity = Date.now()
+          store.setConnectionState(true, false)
+        }
+
+        current.onerror = () => {
+          if (!alive || source !== current) return
+          current.close()
+          store.setConnectionState(false, true)
+          reconnectTimer = window.setTimeout(connect, 4000)
+        }
+
+        current.addEventListener('pulse', () => {
+          if (alive && source === current) lastActivity = Date.now()
+        })
+
+        current.addEventListener('snapshot', event => {
+          if (!alive || source !== current) return
+          lastActivity = Date.now()
+          try {
+            const data = JSON.parse((event as MessageEvent).data) as DDEngineInitialPayload & { engineId?: string }
+            if (engineId && data.engineId && engineId !== data.engineId) store.reset()
+            engineId = data.engineId
+            store.applySnapshot(data)
+          } catch { /* Ignore malformed snapshot */ }
+        })
+
+        current.addEventListener('replay', event => {
+          if (!alive || source !== current) return
+          lastActivity = Date.now()
+          try {
+            const data = JSON.parse((event as MessageEvent).data) as DDEngineReplayPayload & { engineId?: string }
+            engineId = data.engineId
+            store.applyReplay(data)
+          } catch { /* Ignore malformed replay */ }
+        })
+
+        current.addEventListener('events', event => {
+          if (!alive || source !== current) return
+          lastActivity = Date.now()
+          try {
+            const items = JSON.parse((event as MessageEvent).data) as DDEvent[]
+            if (Array.isArray(items)) store.applyLiveEvents(items)
+          } catch { /* Ignore malformed batch */ }
+        })
+
+        current.addEventListener('energy', event => {
+          if (!alive || source !== current) return
+          lastActivity = Date.now()
+          try {
+            const bucket = JSON.parse((event as MessageEvent).data) as DDEnergyBucket
+            if (bucket && typeof bucket.roomId === 'string') store.applyEnergyBucket(bucket)
+          } catch { /* Ignore malformed energy bucket */ }
+        })
+
+        current.addEventListener('marker', event => {
+          if (!alive || source !== current) return
+          lastActivity = Date.now()
+          try {
+            const payload = JSON.parse((event as MessageEvent).data) as {
+              action: 'upsert' | 'delete'
+              marker: DDTimelineMarker | { id: string }
+            }
+            if (payload && payload.marker) store.applyMarkerChange(payload.action, payload.marker)
+          } catch { /* Ignore malformed marker event */ }
+        })
+
+        current.addEventListener('room', event => {
+          if (!alive || source !== current) return
+          try {
+            const update = JSON.parse((event as MessageEvent).data) as LiveUpdate
+            if (update && Object.hasOwn(phaseLabel, update.phase)) {
+              lastActivity = Date.now()
+              store.setRoomState(update)
+            }
+          } catch { /* Ignore malformed room status */ }
+        })
+      }
+
+      const checkConnection = () => {
+        store.pruneExpiredPulses()
+        if (!alive || document.hidden || !navigator.onLine) return
+        if (source && source.readyState !== EventSource.CLOSED && Date.now() - lastActivity < 45_000) return
+        source?.close()
+        store.setConnectionState(false, true)
+        connect()
+      }
+
+      connect()
+      const pulsePruner = window.setInterval(() => store.pruneExpiredPulses(), 2000)
+      const heartbeat = window.setInterval(checkConnection, 15_000)
+      document.addEventListener('visibilitychange', checkConnection)
+      window.addEventListener('online', checkConnection)
+
+      return () => {
+        alive = false
+        source?.close()
+        window.clearTimeout(reconnectTimer)
+        window.clearInterval(pulsePruner)
+        window.clearInterval(heartbeat)
+        document.removeEventListener('visibilitychange', checkConnection)
+        window.removeEventListener('online', checkConnection)
+      }
+    },
+  )
+
+  async function readEngine<T>(path: string, error: string, signal?: AbortSignal): Promise<T> {
+    const owner = identity()
+    if (!owner) throw new Error(error)
+    const response = await fetch(`${liveApi}engine/${path}`, {
+      headers: owner.startsWith('account:') ? { 'X-DD-Account': owner.slice('account:'.length) } : undefined,
+      signal: signal ?? AbortSignal.timeout(12_000),
+    })
+    if (!response.ok) throw new Error(error)
+    const result = await response.json() as T
+    if (identity() !== owner) throw new Error('当前账号已切换')
+    return result
+  }
+
+  async function searchEngine(params: {
+    q?: string
+    rooms?: readonly string[]
+    tiers?: readonly DDValueTier[]
+    kinds?: readonly DDEventKind[]
+    minAmount?: number
+    uid?: string
+    beforeSeq?: number
+    limit?: number
+    signal?: AbortSignal
+  }): Promise<DDSearchResponse> {
+    const query = new URLSearchParams()
+    if (params.q?.trim()) query.set('q', params.q.trim())
+    if (params.rooms?.length) query.set('rooms', params.rooms.join(','))
+    if (params.tiers?.length) query.set('tiers', params.tiers.join(','))
+    if (params.kinds?.length) query.set('kinds', params.kinds.join(','))
+    if (params.minAmount !== undefined) query.set('minAmount', String(params.minAmount))
+    if (params.uid) query.set('uid', params.uid)
+    if (params.beforeSeq !== undefined) query.set('beforeSeq', String(params.beforeSeq))
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const uids = highlightKey()
+    if (uids) query.set('highlightUids', uids)
+
+    return readEngine<DDSearchResponse>(`search?${query}`, '检索直播间事件失败', params.signal)
+  }
+
+  async function loadContextWindow(params: {
+    roomId: string
+    at?: number
+    seq?: number
+    windowMs?: number
+    signal?: AbortSignal
+  }): Promise<DDContextResponse> {
+    const query = new URLSearchParams({ roomId: params.roomId })
+    if (params.at !== undefined) query.set('at', String(Math.trunc(params.at)))
+    if (params.seq !== undefined) query.set('seq', String(params.seq))
+    query.set('windowMs', String(params.windowMs ?? 30_000))
+    const uids = highlightKey()
+    if (uids) query.set('highlightUids', uids)
+
+    return readEngine<DDContextResponse>(`context?${query}`, '读取时间轴上下文失败', params.signal)
+  }
+
+  async function loadRoomStats(roomId: string, signal?: AbortSignal): Promise<DDRoomStats | undefined> {
+    const before = store.getSnapshot().roomStatsByRoom[roomId]
+    const stats = await readEngine<DDRoomStats>(`room-stats?roomId=${encodeURIComponent(roomId)}`, '读取房间统计失败', signal)
+    if (!signal?.aborted && stats?.roomId === roomId && store.getSnapshot().roomStatsByRoom[roomId] === before) {
+      store.applyRoomStats(stats)
+    }
+    return stats
+  }
+
+  async function loadUidFootprint(uid: string, signal?: AbortSignal): Promise<DDUidFootprint | undefined> {
+    const query = new URLSearchParams()
+    const uids = highlightKey()
+    if (uids) query.set('highlightUids', uids)
+    const qs = query.toString()
+    const data = await readEngine<{ found: boolean; footprint?: DDUidFootprint }>(
+      `uid/${encodeURIComponent(uid)}${qs ? `?${qs}` : ''}`, '读取人员轨迹失败', signal,
+    )
+    return data.found ? data.footprint : undefined
+  }
+
+  async function createMarker(params: {
+    roomId: string
+    occurredAt?: number
+    label?: string
+    triggerSeq?: number
+  }): Promise<DDTimelineMarker | undefined> {
+    const owner = identity()
+    if (!owner) return undefined
+    const response = await fetch(`${liveApi}engine/markers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(owner.startsWith('account:') ? { 'X-DD-Account': owner.slice('account:'.length) } : {}),
+      },
+      body: JSON.stringify(params),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) return undefined
+    const body = await response.json() as { marker?: DDTimelineMarker }
+    if (identity() !== owner) return undefined
+    if (body.marker) store.applyMarkerChange('upsert', body.marker)
+    return body.marker
+  }
+
+  async function deleteMarker(id: string): Promise<boolean> {
+    const owner = identity()
+    if (!owner) return false
+    const response = await fetch(`${liveApi}engine/markers?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: owner.startsWith('account:') ? { 'X-DD-Account': owner.slice('account:'.length) } : undefined,
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok || !(await response.json() as { ok?: boolean }).ok || identity() !== owner) return false
+    store.applyMarkerChange('delete', { id })
+    return true
+  }
+
+  return {
+    snapshot,
+    acknowledgePulse: (roomId: string) => store.acknowledgePulse(roomId),
+    clearUnreadHighCount: () => store.clearUnreadHighCount(),
+    searchEngine,
+    loadContextWindow,
+    loadRoomStats,
+    loadUidFootprint,
+    createMarker,
+    deleteMarker,
+  }
+}

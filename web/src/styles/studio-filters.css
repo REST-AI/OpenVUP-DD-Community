@@ -1,0 +1,280 @@
+/* Focus Filter Tray — Scheme 1: 3x2 Machined Detent Grid + 4-Step Amount Rail */
+.studio-focus-tray {
+  padding: 10px 12px 11px;
+  border-bottom: 1px solid var(--si-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.studio-detent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--si-rail-bg);
+  box-shadow: var(--si-rail-inset);
+}
+
+.studio-detent-slot {
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: 7.5px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 540;
+  color: var(--si-text-sec);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  white-space: nowrap;
+  transition:
+    background 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms ease,
+    box-shadow 140ms cubic-bezier(0.2, 0, 0, 1),
+    transform 90ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.studio-detent-slot:not(:nth-child(3n))::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: 24%;
+  bottom: 24%;
+  width: 1px;
+  background: var(--si-tick);
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.studio-detent-slot:hover {
+  color: var(--si-text-primary);
+  background: var(--si-subtle);
+}
+
+.studio-detent-slot:active {
+  transform: scale(0.96);
+}
+
+.studio-detent-slot.is-active {
+  background: var(--si-thumb-bg);
+  color: var(--si-text-primary);
+  font-weight: 600;
+  box-shadow: var(--si-thumb-shadow);
+  z-index: 2;
+}
+
+.studio-detent-slot.is-active::after {
+  opacity: 0;
+}
+
+.studio-detent-slot::before {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 1.5px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: transparent;
+  transform: scaleX(0.35);
+  opacity: 0;
+  transition: transform 170ms cubic-bezier(0.22, 1.15, 0.36, 1), opacity 140ms ease;
+}
+
+.studio-detent-slot.is-active::before {
+  transform: scaleX(1);
+  opacity: 0.92;
+  background: var(--si-text-sec);
+}
+
+.studio-detent-slot.is-active[data-accent="ruby"]::before {
+  background: var(--si-ruby);
+}
+
+.studio-detent-slot.is-active[data-accent="gold"]::before {
+  background: var(--si-gold);
+}
+
+.studio-detent-slot.is-active[data-accent="sapphire"]::before {
+  background: var(--si-sapphire);
+}
+
+.studio-slot-count {
+  font-size: 10px;
+  font-weight: 550;
+  color: var(--si-text-muted);
+}
+
+.studio-detent-slot.is-active .studio-slot-count {
+  color: var(--si-text-sec);
+}
+
+.studio-focus-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.studio-amt-rail {
+  position: relative;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--si-rail-bg);
+  box-shadow: var(--si-rail-inset);
+}
+
+.studio-amt-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 4);
+  height: calc(100% - 4px);
+  border-radius: 6.5px;
+  background: var(--si-thumb-bg);
+  box-shadow: var(--si-thumb-shadow);
+  transition: transform 200ms cubic-bezier(0.22, 1.12, 0.36, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.studio-amt-slot {
+  position: relative;
+  z-index: 2;
+  border: none;
+  background: transparent;
+  padding: 4px 4px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 540;
+  color: var(--si-text-sec);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.studio-amt-slot:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 28%;
+  bottom: 28%;
+  width: 1px;
+  background: var(--si-tick);
+}
+
+.studio-amt-slot.is-active {
+  color: var(--si-text-primary);
+  font-weight: 600;
+}
+
+.studio-amt-slot.is-active::after {
+  opacity: 0;
+}
+
+.studio-copy-list-btn {
+  flex: none;
+  border: none;
+  background: var(--si-subtle);
+  box-shadow: inset 0 0 0 1px var(--si-divider);
+  color: var(--si-text-sec);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 560;
+  padding: 5.5px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 90ms ease;
+}
+
+.studio-copy-list-btn:hover:not(:disabled) {
+  background: var(--si-hover);
+  color: var(--si-text-primary);
+}
+
+.studio-copy-list-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.studio-copy-list-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.studio-copy-list-btn.is-copied {
+  background: var(--si-ok-bg);
+  color: var(--si-ok-text);
+  box-shadow: inset 0 0 0 1px var(--si-ok-border);
+}
+
+/* Context Window Banner */
+.studio-context-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--si-ok-border);
+  background: var(--si-ok-bg);
+  font-size: 11.5px;
+}
+
+.studio-context-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.studio-context-info strong {
+  color: var(--si-ok-text);
+  font-weight: 600;
+}
+
+.studio-context-info span {
+  color: var(--si-text-sec);
+  font-size: 10.5px;
+}
+
+.studio-context-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.studio-banner-btn {
+  border: none;
+  background: var(--si-subtle);
+  box-shadow: inset 0 0 0 1px var(--si-divider);
+  color: var(--si-text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.studio-banner-btn:hover {
+  background: var(--si-hover);
+}
+
+/* Event Stream Container */
+.studio-events-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

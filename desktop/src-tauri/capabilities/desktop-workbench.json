@@ -1,0 +1,23 @@
+{
+  "identifier": "desktop-workbench",
+  "description": "本机 DD 主窗口可管理 B 站授权、发送弹幕和回应当前的更新提示。",
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:5341"] },
+  "permissions": [
+    "allow-dd-update-snapshot",
+    "allow-dd-update-respond",
+    "allow-dd-clip-library",
+    "allow-dd-account-status",
+    "allow-dd-account-list",
+    "allow-dd-account-select",
+    "allow-dd-account-add",
+    "allow-dd-account-action",
+    "allow-dd-account-followings",
+    "allow-dd-account-emotes",
+    "allow-dd-account-danmaku-text-limit",
+    "allow-dd-account-playback",
+    "allow-dd-account-send-authorization",
+    "allow-dd-account-send"
+  ]
+}

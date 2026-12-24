@@ -1,0 +1,36 @@
+{
+  "name": "openvup-dd-web",
+  "private": true,
+  "packageManager": "pnpm@10.22.0",
+  "devEngines": {
+    "packageManager": { "name": "pnpm", "version": "10.22.0", "onFail": "error" }
+  },
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/*.test.ts",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@echogarden/fvad-wasm": "0.2.0",
+    "@lucide/solid": "1.77.0",
+    "@mediapipe/tasks-audio": "0.10.32",
+    "@solidjs/web": "2.0.4",
+    "@ui-sdk/core": "0.1.0-beta.17",
+    "@ui-sdk/solid": "0.1.0-beta.17",
+    "hls.js": "1.7.4",
+    "solid-js": "2.0.4",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@types/node": "26.6.6",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2",
+    "vite": "8.3.8"
+  }
+}

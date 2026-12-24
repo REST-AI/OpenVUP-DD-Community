@@ -1,0 +1,7 @@
+export type { StudioContextAnchor, StudioFilterTab } from './studio-shared.ts'
+export { StudioInlineRoomStrip, StudioTopBar } from './StudioTopBar.tsx'
+export { StudioTimelineBar } from './StudioTimelineBar.tsx'
+export { StudioInspectorPane } from './StudioInspectorPane.tsx'
+export { StudioReplayStage } from './StudioReplayStage.tsx'
+export { StudioClipScrubber } from './StudioClipScrubber.tsx'
+export { StudioClipInspectorTab } from './StudioClipInspectorTab.tsx'

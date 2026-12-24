@@ -1,0 +1,277 @@
+/* ── Zero-Remount Studio Mode Layout (Single Unified C1 Topbar — 2-Row Stage) ─ */
+.wall.is-studio-mode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(330px, 396px);
+  grid-template-rows: minmax(240px, 1fr) 68px;
+  gap: 8px;
+  height: calc(100dvh - var(--topbar-height) - 20px);
+  min-height: 460px;
+  transition: grid-template-rows 200ms var(--grab-ease);
+}
+
+.wall.is-studio-mode.is-studio-clip {
+  grid-template-rows: minmax(220px, 1fr) 136px;
+}
+
+.wall.is-studio-mode > .studio-timeline-bar,
+.wall.is-studio-mode > .studio-clip-scrubber {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.wall.is-studio-mode > .wall-notices {
+  grid-column: 1 / -1;
+}
+
+.wall.is-studio-mode > .video-wall-stage {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 0;
+  height: 100%;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+/* Zero-Remount Live PiP: persistently mounted PaneBoard live <video> morphs into top-right PiP during Clip sub-mode */
+.wall.is-studio-mode.is-studio-clip > .video-wall-stage[data-studio-live-pip="expanded"] > .room-grid.studio-board {
+  position: absolute !important;
+  top: 48px !important;
+  right: 12px !important;
+  left: auto !important;
+  bottom: auto !important;
+  width: 164px !important;
+  height: 92px !important;
+  min-height: 0 !important;
+  border-radius: 10px;
+  border: 1px solid rgba(48, 209, 88, 0.52);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.56);
+  z-index: 8;
+  pointer-events: none;
+}
+
+.wall.is-studio-mode.is-studio-clip > .video-wall-stage[data-studio-live-pip="expanded"] > .room-grid.studio-board .tile-bar,
+.wall.is-studio-mode.is-studio-clip > .video-wall-stage[data-studio-live-pip="expanded"] > .room-grid.studio-board .room-pulse-badge,
+.wall.is-studio-mode.is-studio-clip > .video-wall-stage[data-studio-live-pip="expanded"] > .room-grid.studio-board .tile-overlay {
+  display: none !important;
+}
+
+.wall.is-studio-mode.is-studio-clip > .video-wall-stage[data-studio-live-pip="collapsed"] > .room-grid.studio-board {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.wall.is-studio-mode > .studio-inspector {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+
+.room-grid.studio-board {
+  display: block !important;
+  position: relative;
+  width: 100%;
+  height: 100% !important;
+  min-height: 240px;
+  overflow: hidden;
+}
+
+.room-grid.studio-board > .pane-slot[data-studio-active="true"] {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  z-index: 3;
+}
+
+.room-grid.studio-board > .pane-slot[data-studio-active="true"] .pane-motion,
+.room-grid.studio-board > .pane-slot[data-studio-active="true"] .pane-content,
+.room-grid.studio-board > .pane-slot[data-studio-active="true"] .tile {
+  width: 100%;
+  height: 100%;
+}
+
+.room-grid.studio-board > .pane-slot[data-studio-active="true"] .tile {
+  display: flex;
+  flex-direction: column;
+}
+
+.room-grid.studio-board > .pane-slot[data-studio-active="true"] .tile-video {
+  flex: 1 1 auto;
+  aspect-ratio: auto !important;
+  min-height: 0;
+}
+
+.room-grid.studio-board > .pane-slot[data-studio-hidden="true"]:not([data-studio-hold]) {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  width: 1px !important;
+  height: 1px !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+}
+
+/* Studio Topbar */
+.studio-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-sm), var(--specular-top);
+}
+
+.studio-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.studio-mode-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-hover);
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.studio-room-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.studio-room-strip::-webkit-scrollbar { display: none; }
+
+.studio-room-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--apple-ease), border-color var(--duration-fast) var(--apple-ease), color var(--duration-fast) var(--apple-ease);
+}
+
+.studio-room-pill:hover {
+  background: var(--hover-wash);
+  color: var(--text-primary);
+}
+
+.studio-room-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.studio-room-pill.has-pulse-S { border-color: rgba(255, 69, 58, 0.6); }
+.studio-room-pill.has-pulse-A { border-color: rgba(255, 214, 10, 0.55); }
+
+.studio-room-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.studio-pill-alert {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 660;
+}
+.studio-pill-alert.is-tier-S { color: var(--status-danger); }
+.studio-pill-alert.is-tier-A { color: var(--status-warn); }
+.studio-pill-alert.is-tier-B { color: var(--accent-hover); }
+
+.studio-topbar-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-topbar kbd {
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-0);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.studio-switch-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.studio-count-chip {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--status-live-soft);
+  color: var(--status-live);
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 640;
+}
+
+/* Clip at the wall, not the smaller destination stage. Projected tiles
+   must not create a scrollbar and resize the grid mid-flight. */
+.wall[data-studio-motion] { overflow: clip; }
+.wall[data-studio-motion] > .video-wall-stage {
+  overflow: visible;
+  z-index: 7;
+}
+/* Retain the tinted backgrounds while moving. Sampling the live panes
+   behind all three glass surfaces each frame stalls software compositing. */
+.wall:is([data-studio-motion="enter"], [data-studio-motion="exit"])
+  > :is(.studio-inspector, .studio-timeline-bar, .focus-stage-bar) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.wall[data-studio-motion] .room-grid.studio-board { overflow: visible; }
+.wall[data-studio-motion] .pane-slot[data-studio-lead] { z-index: 12; }
+.wall[data-studio-motion] [data-studio-hold] {
+  position: absolute !important;
+  inset: var(--hold-y) auto auto var(--hold-x) !important;
+  width: var(--hold-w) !important;
+  height: var(--hold-h) !important;
+  min-height: 0 !important;
+  pointer-events: none !important;
+}
+.wall[data-studio-motion] .room-grid.studio-board > .pane-slot[data-studio-hold] {
+  padding: 0;
+  visibility: visible !important;
+  opacity: 1 !important;
+  z-index: 0;
+}

@@ -1,0 +1,263 @@
+/* ── Live Super Chat Stack (Apple Notification Stack Frosted Glass) ──────── */
+.sc-count-badge {
+  font-style: normal;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--status-warn);
+  color: #161205;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.video-wall-stage > .sc-stack {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 9;
+  width: min(332px, calc(100% - 24px));
+  pointer-events: none;
+}
+
+.danmaku-main > .sc-stack {
+  position: relative;
+  z-index: 4;
+  margin-bottom: 10px;
+}
+
+.danmaku-superchats > .sc-stack {
+  position: relative;
+  z-index: 2;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.danmaku-superchats > .sc-stack .sc-stack-cards {
+  max-height: min(34dvh, 260px);
+}
+
+.sc-stack-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  pointer-events: auto;
+}
+
+.sc-stack-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(28px) saturate(1.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-sm);
+}
+
+.sc-stack-title svg { color: var(--status-warn); }
+
+.sc-stack-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sc-stack-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(28px) saturate(1.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 540;
+}
+
+.sc-stack-btn:hover { background: var(--press-wash); border-color: var(--border-strong); }
+
+.sc-stack-cards {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: min(50dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 10px;
+  pointer-events: auto;
+  scrollbar-width: thin;
+}
+
+.sc-stack:not(.is-expanded) .sc-stack-cards {
+  overflow: visible;
+  padding-bottom: 14px;
+}
+
+.sc-stack-depth {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 22px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(24px);
+  pointer-events: none;
+}
+
+.sc-depth-1 { transform: translateY(-2px) scale(0.96); opacity: 0.72; z-index: 0; }
+.sc-depth-2 { transform: translateY(4px) scale(0.92); opacity: 0.44; z-index: -1; }
+
+.sc-card {
+  position: relative;
+  flex: none;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--sc-accent) 46%, rgba(255, 255, 255, 0.16));
+  background:
+    linear-gradient(135deg, var(--sc-surface) 0%, rgba(16, 17, 23, 0.72) 100%),
+    var(--surface-glass-strong);
+  backdrop-filter: blur(36px) saturate(1.9);
+  -webkit-backdrop-filter: blur(36px) saturate(1.9);
+  box-shadow: var(--shadow-glass), var(--specular-top);
+  color: #f8f9fc;
+  animation: sc-card-in 240ms var(--snappy-ease) both;
+}
+
+:root[data-theme="light"] .sc-card {
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--sc-accent) 18%, rgba(255, 255, 255, 0.88)) 0%, rgba(255, 255, 255, 0.86) 100%);
+  color: var(--text-primary);
+}
+
+@keyframes sc-card-in {
+  from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+.sc-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 5px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+}
+
+:root[data-theme="light"] .sc-card-head { border-bottom-color: rgba(0, 0, 0, 0.06); }
+
+.sc-card-room {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-weight: 640;
+  min-width: 0;
+  max-width: 115px;
+}
+
+.sc-card-room i { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.sc-card-room span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-card-room:hover:not(:disabled) { text-decoration: underline; }
+
+.sc-card-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.sc-card-sender {
+  color: rgba(240, 244, 255, 0.72);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+:root[data-theme="light"] .sc-card-sender { color: var(--text-secondary); }
+
+.sc-card-price {
+  color: var(--sc-accent);
+  font-size: 12.5px;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sc-card-timer {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: rgba(240, 244, 255, 0.65);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:root[data-theme="light"] .sc-card-timer { color: var(--text-muted); }
+
+.sc-card-dismiss {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.10);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.sc-card-dismiss:hover { background: rgba(255, 255, 255, 0.22); }
+
+.sc-card-body {
+  margin: 0;
+  padding: 7px 10px 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.sc-card-progress {
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.sc-card-progress > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--sc-accent);
+  transform-origin: left;
+  transition: transform 950ms linear;
+}
