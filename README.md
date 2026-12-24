@@ -4,7 +4,7 @@
 
 同时看多路 B 站直播，切换主听房间，回看和导出精彩片段。
 
-[下载 OpenVUP DD](https://openvup.app/apps/dd/downloads/) · [更新日志](CHANGELOG.md) · [提交反馈](https://vr287.com/openvup-app/DD/feedback)
+[下载 OpenVUP DD](https://openvup.app/apps/dd/downloads/) · [更新日志](CHANGELOG.md) · [提交反馈](https://openvup.app/feedback/#dd)
 
 ## 安装与升级
 
@@ -14,7 +14,10 @@ Windows 版需要 64 位系统。旧的 32 位客户端停在 0.3.5，不会自�
 
 ## 遇到问题
 
-在应用内打开「反馈」，可以直接描述断音、卡顿或回看问题。也可以使用[反馈表单](https://vr287.com/openvup-app/DD/feedback)。请注明版本、系统、复现步骤和发生时间。请勿上传登录凭据、Cookie、令牌或含有个人信息的日志。
+- [公开 Issues](https://github.com/REST-AI/OpenVUP-DD-Community/issues)适合可以用虚构数据复现的问题和功能建议。请先搜索相似报告。
+- DD 0.4.0 起，应用内提交成功后如有显示，请复制并私下保存进度码。同步后可在[官网查询进度](https://openvup.app/feedback/#progress)，补充信息或评价处理结果。普通回执编号不能用于查询。
+
+在应用内打开「反馈」，可以直接描述断音、卡顿或回看问题。也可以使用[反馈表单](https://openvup.app/feedback/#dd)。请注明版本、系统、复现步骤和发生时间。请勿上传登录凭据、Cookie、令牌或含有个人信息的日志。
 
 ## 从源码构建
 
