@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { copyText } from './clipboard.ts'
-import { setupForRoom, type DanmakuSetup, type RoomLabel } from './danmaku-setup.ts'
+import { highlightLimitNotice, maxHighlightUids, setupForRoom, type DanmakuSetup, type RoomLabel } from './danmaku-setup.ts'
 import { DanmakuEventBody } from './DanmakuEventBody.tsx'
 import {
   ddEventKindLabels,
@@ -43,6 +43,7 @@ export function UidFootprintPanel(props: {
     const uid = activeUid()
     return Boolean(uid && props.setup.highlightUids.includes(uid))
   })
+  const full = () => !isWatched() && props.setup.highlightUids.length >= maxHighlightUids
 
   createEffect(
     () => [activeUid(), reloadTick()] as const,
@@ -204,10 +205,12 @@ export function UidFootprintPanel(props: {
                     class={['danmaku-inline-btn uid-watch-btn', { 'is-active': isWatched() }]}
                     aria-pressed={isWatched() ? 'true' : 'false'}
                     data-testid="uid-toggle-watch-btn"
+                    disabled={full()}
+                    title={full() ? highlightLimitNotice : undefined}
                     onClick={() => props.onToggleHighlightUid(uid())}
                   >
                     <Star size={11} filled={isWatched()} aria-hidden="true" />
-                    <span>{isWatched() ? '已盯防高亮' : '设为盯防'}</span>
+                    <span>{isWatched() ? '已盯防高亮' : full() ? '名单已满' : '设为盯防'}</span>
                   </button>
                   <a
                     class="danmaku-inline-btn"

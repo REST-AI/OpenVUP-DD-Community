@@ -1,6 +1,6 @@
 [package]
 name = "openvup-dd"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 publish = false
 
@@ -13,7 +13,7 @@ openvup-pulse = { path = "../../vendor/pulse/services/danmaku-core" }
 open = "5"
 md-5 = "0.10"
 uuid = { version = "1", features = ["v4"] }
-reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "form", "native-tls"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "form", "native-tls", "socks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "=2.12.7", features = [] }
@@ -26,6 +26,9 @@ tokio = { version = "1", features = ["macros", "sync", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+system-configuration = "0.7"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAlert", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSView"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSDate"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore", "block2"] }
@@ -33,6 +36,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebV
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_UI_WindowsAndMessaging"] }
 winreg = "=0.56.0"
 
 [features]

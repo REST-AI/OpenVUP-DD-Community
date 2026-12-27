@@ -1,11 +1,13 @@
 import { ChoiceSelect, roomChoice } from './ChoiceSelect.tsx'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
 import { copyText } from './clipboard.ts'
 import type { RoomLabels } from './DanmakuFlow.tsx'
 import type { DanmakuSetup } from './danmaku-setup.ts'
 import { Check, Copy } from './icons.tsx'
-import { superChatPrice, type SuperChat } from './live-danmaku.ts'
+import type { SuperChat } from './live-danmaku.ts'
+import { handleCardPointerMove } from './studio-motion.ts'
+import { SuperChatIdentity, superChatCardClass } from './SuperChatIdentity.tsx'
 import { Modal } from './Modal.tsx'
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -61,17 +63,20 @@ function SuperChatBody(props: {
     )),
   )
 
+  let copyTimer: number | undefined
+  onCleanup(() => window.clearTimeout(copyTimer))
+
   async function handleCopy(key: string, value: string) {
     if (await copyText(value)) {
       setCopiedKey(key)
-      window.setTimeout(() => setCopiedKey(prev => (prev === key ? '' : prev)), 1500)
+      window.clearTimeout(copyTimer)
+      copyTimer = window.setTimeout(() => setCopiedKey(''), 1250)
     }
   }
 
   return (
     <>
       <ChoiceSelect
-        label="查看范围"
         kind="room"
         ariaLabel="醒目留言范围"
         value={filter()}
@@ -79,63 +84,50 @@ function SuperChatBody(props: {
         onChange={value => select(value)}
       />
       <Show when={visible().length === 0}>
-        <p role="status">暂未收到醒目留言</p>
+        <p class="superchat-empty" role="status">暂未收到醒目留言</p>
       </Show>
       <ol class="superchat-list" aria-label="已收到的醒目留言">
         <For each={visible()} keyed={message => message.id}>
           {message => {
             const room = createMemo(() => props.labels.get(message().roomId))
-            const tier = createMemo(() =>
-              message().amount >= 500 ? 'tier-high' : message().amount >= 100 ? 'tier-mid' : 'tier-base',
-            )
             const textCopyKey = () => `sc-text:${message().id}`
             const uidCopyKey = () => `sc-uid:${message().id}`
             return (
-              <li class={tier()}>
+              <li class={superChatCardClass(message().amount)} onPointerMove={handleCardPointerMove}>
+                <span class="studio-prism-glint" aria-hidden="true" />
                 <div class="superchat-meta">
-                  <strong class="dd-room-label" style={{ '--dd-room-color': room()?.color }}>{room()?.name}</strong>
-                  <Show when={message().sender}>
-                    {sender => <em class="superchat-sender">{sender()}</em>}
-                  </Show>
-                  <Show when={message().senderUid}>
-                    {uid => (
-                      <button
-                        type="button"
-                        class={['danmaku-inline-btn', { 'is-copied': copiedKey() === uidCopyKey() }]}
-                        title={`复制 UID ${uid()}`}
-                        onClick={() => void handleCopy(uidCopyKey(), uid())}
-                      >
-                        <Show when={copiedKey() === uidCopyKey()} fallback={<Copy size={10} aria-hidden="true" />}>
-                          <Check size={10} aria-hidden="true" />
-                        </Show>
-                        <span>{copiedKey() === uidCopyKey() ? '已复制 UID' : `UID ${uid()}`}</span>
-                      </button>
-                    )}
-                  </Show>
-                  <span>{superChatPrice(message().amount)}</span>
-                  <time datetime={new Date(message().occurredAt).toISOString()}>
-                    {timeFormat.format(message().occurredAt)}
-                  </time>
-                </div>
-                <div class="superchat-body-row">
-                  <p>{message().text}</p>
-                  <button
-                    type="button"
-                    class={['danmaku-inline-btn', { 'is-copied': copiedKey() === textCopyKey() }]}
-                    aria-label={`复制醒目留言：${message().text}`}
-                    onClick={() => void handleCopy(textCopyKey(), message().text)}
+                  <SuperChatIdentity
+                    message={message()}
+                    roomName={room()?.name}
+                    onCopyUid={uid => void handleCopy(uidCopyKey(), uid)}
+                    uidCopied={copiedKey() === uidCopyKey()}
                   >
-                    <Show when={copiedKey() === textCopyKey()} fallback={<Copy size={10} aria-hidden="true" />}>
-                      <Check size={10} aria-hidden="true" />
-                    </Show>
-                    <span>{copiedKey() === textCopyKey() ? '已复制' : '复制'}</span>
-                  </button>
+                    <time datetime={new Date(message().occurredAt).toISOString()}>
+                      {timeFormat.format(message().occurredAt)}
+                    </time>
+                  </SuperChatIdentity>
                 </div>
+                <button
+                  type="button"
+                  class={['superchat-text', { 'is-copied': copiedKey() === textCopyKey() }]}
+                  aria-label={`复制醒目留言：${message().text}`}
+                  onClick={() => void handleCopy(textCopyKey(), message().text)}
+                >
+                  <span>{message().text}</span>
+                  <span class="sc-text-icon" aria-hidden="true">
+                    <Show when={copiedKey() === textCopyKey()} fallback={<Copy size={13} />}>
+                      <Check size={14} />
+                    </Show>
+                  </span>
+                </button>
               </li>
             )
           }}
         </For>
       </ol>
+      <span class="sr-only" role="status">
+        {copiedKey() ? (copiedKey().startsWith('sc-uid:') ? '已复制 UID' : '已复制留言') : ''}
+      </span>
     </>
   )
 }

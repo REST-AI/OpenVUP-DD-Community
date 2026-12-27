@@ -1,3 +1,4 @@
+import { receiptKind, ReceiptIcon } from './ComposerFlight.tsx'
 import { NumberField } from './NumberField.tsx'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 import { BookOpen, Check, Play, Repeat, Send, Smile, Square, X } from './icons.tsx'
@@ -39,7 +40,7 @@ export function DanmakuComposer(props: ComposerProps) {
   const {
     manualTargetId, setManualTargetId, missingTarget, draft, setDraft, text, libraryDraftRoom, setLibraryDraftRoom, selectedEmote,
     setSelectedEmote, tab, setTab, emotesLoading, setEmoteRefreshTick, sending, setSending, status,
-    setStatus, nowTick, composerLifetime, antiDupId, followFocusId, canManualSend,
+    setStatus, wheelJobs, setWheelJobs, nowTick, composerLifetime, antiDupId, followFocusId, canManualSend,
     desktopBlockReason, autoTargetBiliId, targetBiliId, targetRoom, catalog, focusId,
     updateWheelConfig, wheelRaw, wheelMode, wheelInterval, wheelJitter, wheelMaxCount,
     wheelAntiDup, wheelFollowFocus, wheelLines, runningWheelJobs, hasRunningWheel,
@@ -49,17 +50,21 @@ export function DanmakuComposer(props: ComposerProps) {
     desktopExpectedAccountUid,
   } = state
 
+  function rawRoomName(id?: string) {
+    return props.rooms.find(room => room.biliId === id)?.name
+  }
+
   function roomName(id?: string) {
-    const name = props.rooms.find(room => room.biliId === id)?.name
+    const name = rawRoomName(id)
     return name && props.rooms.some(room => room.biliId !== id && room.name === name)
       ? `${name} ${id}` : name
   }
 
-  const notice = createMemo(() => {
+  const notice = createMemo<ReturnType<typeof status>>(() => {
     const receipt = status()
     if (!missingTarget()) return receipt
     const message = sending() ? '固定的房间已移除，正在等待回执。' : '固定的房间已移除，草稿已保留。请重新选房。'
-    return { tone: 'error', text: receipt ? `${receipt.text} ${message}` : message }
+    return { tone: 'error', kind: receipt?.kind, text: receipt ? `${receipt.text} ${message}` : message }
   })
   const targets = createMemo(() => {
     const automatic = props.rooms.find(room => room.biliId === autoTargetBiliId())
@@ -97,11 +102,21 @@ export function DanmakuComposer(props: ComposerProps) {
   let wheelToggleRef: HTMLButtonElement | undefined
   let libraryToggleRef: HTMLButtonElement | undefined
 
-  // Account for a wrapping input bar without measuring every frame.
-  createEffect(() => props.open && props.rooms.length > 0, open => {
+  const wheelAlerts = createMemo(() => Object.values(wheelJobs()).filter(job => job.alert))
+  const closedNotice = createMemo(() => !props.open && status()?.tone === 'error' ? status() : null)
+  const showStrip = createMemo(() => !props.open && Boolean(hasRunningWheel() || closedNotice() || wheelAlerts().length))
+
+  // Both the input and the collapsed job list can wrap above the room toolbar.
+  function activePanel() {
+    if (!props.rooms.length) return
+    if (props.open) return 'composer'
+    if (showStrip()) return 'strip'
+  }
+
+  createEffect(activePanel, mode => {
     const panel = panelRef
     const wall = panel?.parentElement
-    if (!open || !panel || !wall) return
+    if (!mode || !panel || !wall) return
     const observer = new ResizeObserver(() => {
       wall.style.setProperty('--composer-height', panel.offsetHeight + 'px')
     })
@@ -154,6 +169,7 @@ export function DanmakuComposer(props: ComposerProps) {
     }
 
     sendInFlight = true
+    setStatus(null)
     setSending(true)
     try {
       const sendPayload = intendedAccountUid ? { ...resolved.payload, accountUid: intendedAccountUid } : resolved.payload
@@ -181,10 +197,11 @@ export function DanmakuComposer(props: ComposerProps) {
         onCancelled: reason => ({ ok: false, code: 'unavailable', error: reason }),
       }).catch(() => unknownSendFailure)
       if (composerLifetime.signal.aborted) return
+      const kind = receiptKind(result)
       if (result.ok) {
-        props.onDanmakuSent?.({ roomId: currentBiliId, messageId: result.messageId, text: resolved.payload.text })
+        props.onDanmakuSent?.({ source: 'manual', roomId: currentBiliId, messageId: result.messageId, text: resolved.payload.text })
         const tag = resolved.switchedToRoomEmote ? '（已自动匹配房间专属表情）' : resolved.fallbackToText ? '（已降级为文本发送）' : ''
-        setStatus({ tone: 'ok', text: `已发往「${currentRoomName}」${tag}` })
+        setStatus({ tone: 'ok', kind, text: `已发往「${currentRoomName}」${tag}` })
         // A late receipt still belongs to this exact draft, even after a room change.
         if (!directEmote && untrack(draft) === submittedDraft) {
           setLibraryDraftRoom(undefined)
@@ -197,7 +214,7 @@ export function DanmakuComposer(props: ComposerProps) {
           ? (result.error.includes('直播间核对') ? result.error : `请到直播间核对后再发。原因：${result.error}`)
           : result.error
         const unconfirmed = result.delivery === 'unknown'
-        setStatus({ tone: 'error', text: unconfirmed ? `「${currentRoomName}」${message}` : message, unconfirmed })
+        setStatus({ tone: 'error', kind, text: `「${currentRoomName}」${message}`, unconfirmed })
       }
     } finally {
       setWaiting(undefined)
@@ -247,14 +264,19 @@ export function DanmakuComposer(props: ComposerProps) {
   }
 
   function roomNameForJob(job: WheelJobView): string {
+    if (job.nextAt === undefined && job.lastTarget) return job.lastTarget
     const effectiveId = job.followFocus ? focusId() : job.jobRoomId
     return roomName(effectiveId)
       ?? roomName(job.jobRoomId)
       ?? job.jobRoomId
   }
 
-  function wheelJobLabel(job: WheelJobView) {
-    const owner = roomName(job.jobRoomId) ?? `${job.jobRoomId}（已移除）`
+  const multipleWheels = createMemo(() => runningWheelJobs().length > 1)
+
+  function wheelJobLabel(job: WheelJobView, separateId = false) {
+    const owner = separateId
+      ? rawRoomName(job.jobRoomId) ?? '已移除'
+      : roomName(job.jobRoomId) ?? `${job.jobRoomId}（已移除）`
     return job.followFocus && job.jobRoomId !== focusId() ? `${owner} · 跟随 ${roomNameForJob(job)}` : owner
   }
 
@@ -277,52 +299,90 @@ export function DanmakuComposer(props: ComposerProps) {
   return (
     <Show when={props.rooms.length > 0}>
       <Switch>
-        <Match when={!props.open && hasRunningWheel()}>
-          <div class="composer-wheel-strip" data-testid="danmaku-composer-collapsed" data-agent-hidden="">
-            <div class="wheel-live-pill" role="status" data-testid="wheel-running-pill">
-              <i aria-hidden="true" />
-              <Show
-                when={runningWheelJobs().length === 1}
-                fallback={(
-                  <span>
-                    独轮车运行中（{runningWheelJobs().length} 个房间） · 累计已发 {totalWheelSentCount()} 条
-                  </span>
-                )}
-              >
-                <span>
-                  独轮车运行中 · {roomNameForJob(runningWheelJobs()[0])} · {wheelPhaseForJob(runningWheelJobs()[0])} · 已发 {runningWheelJobs()[0].sentCount} 条
-                </span>
-              </Show>
-              <Show when={runningWheelJobs().length > 1}>
-                <For each={runningWheelJobs()} keyed={job => job.jobRoomId}>
+        <Match when={showStrip()}>
+          <div
+            ref={el => { panelRef = el }}
+            class="composer-wheel-strip"
+            data-testid="danmaku-composer-collapsed"
+            data-agent-hidden=""
+          >
+            <Show when={closedNotice() || wheelAlerts().length}>
+              <div class="composer-alerts">
+                <Show when={closedNotice()}>
+                  {message => (
+                    <div class="composer-alert" role="status">
+                      {message().text}
+                      <button type="button" class="quiet-button" onClick={() => props.onOpenChange(true)}>查看草稿</button>
+                      <button type="button" class="icon-button" aria-label="关闭发送提示" onClick={() => setStatus(null)}><X size={13} /></button>
+                    </div>
+                  )}
+                </Show>
+                <For each={wheelAlerts()} keyed={job => job.jobRoomId}>
                   {job => (
-                    <button
-                      type="button"
-                      class="quiet-button compact-btn"
-                      aria-label={`停止 ${roomNameForJob(job())} 独轮车`}
-                      onClick={() => stopWheelJob(job().jobRoomId, '已手动停止独轮车。')}
-                    >
-                      停 {roomNameForJob(job())}
-                    </button>
+                    <div class="composer-alert" role="status" data-testid="wheel-alert">
+                      独轮车已停止 · {job().alert}
+                      <button type="button" class="icon-button" aria-label="关闭独轮车提示" onClick={() => {
+                        const id = job().jobRoomId
+                        setWheelJobs(previous => ({ ...previous, [id]: { ...previous[id], alert: undefined } }))
+                      }}><X size={13} /></button>
+                    </div>
                   )}
                 </For>
-              </Show>
-              <button
-                type="button"
-                class="quiet-button compact-btn"
-                onClick={() => { setTab('wheel'); props.onOpenChange(true) }}
-              >
-                展开面板
-              </button>
-              <button
-                type="button"
-                class="wheel-stop-mini"
-                aria-label={runningWheelJobs().length > 1 ? '停止全部独轮车' : '停止独轮车'}
-                onClick={() => stopAllWheelJobs('已手动停止独轮车。')}
-              >
-                <Square size={10} />{runningWheelJobs().length > 1 ? '全停' : '停'}
-              </button>
-            </div>
+              </div>
+            </Show>
+            <Show when={hasRunningWheel()}>
+              <div class="wheel-live-pill" role="status" data-testid="wheel-running-pill">
+                <i aria-hidden="true" />
+                <Show
+                  when={runningWheelJobs().length === 1}
+                  fallback={(
+                    <span>
+                      独轮车运行中（{runningWheelJobs().length} 个房间） · 累计已发 {totalWheelSentCount()} 条
+                    </span>
+                  )}
+                >
+                  <span title={wheelJobLabel(runningWheelJobs()[0])}>
+                    独轮车运行中 · {roomNameForJob(runningWheelJobs()[0])} · {wheelPhaseForJob(runningWheelJobs()[0])} · 已发 {runningWheelJobs()[0].sentCount} 条
+                    <Show when={runningWheelJobs()[0].followFocus && runningWheelJobs()[0].nextAt && runningWheelJobs()[0].lastTarget}>
+                      {last => <> · 上条发往{last()}</>}
+                    </Show>
+                  </span>
+                </Show>
+                <button
+                  type="button"
+                  class="quiet-button compact-btn"
+                  onClick={() => { setTab('wheel'); props.onOpenChange(true) }}
+                >
+                  展开面板
+                </button>
+                <button
+                  type="button"
+                  class="wheel-stop-mini"
+                  aria-label={multipleWheels() ? '停止全部独轮车' : '停止独轮车'}
+                  onClick={() => stopAllWheelJobs('已手动停止独轮车。')}
+                >
+                  <Square size={10} />{multipleWheels() ? '全停' : '停'}
+                </button>
+                <Show when={multipleWheels()}>
+                  <div class="wheel-room-stops">
+                    <For each={runningWheelJobs()} keyed={job => job.jobRoomId}>
+                      {job => (
+                        <button
+                          type="button"
+                          class="quiet-button compact-btn"
+                          aria-label={`停止 ${wheelJobLabel(job())} 独轮车`}
+                          title={wheelJobLabel(job())}
+                          onClick={() => stopWheelJob(job().jobRoomId, '已手动停止独轮车。')}
+                        >
+                          停 <span>{rawRoomName(job().jobRoomId) ?? '已移除'}</span>
+                          <bdi>{job().jobRoomId}</bdi>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            </Show>
           </div>
         </Match>
 
@@ -512,15 +572,20 @@ export function DanmakuComposer(props: ComposerProps) {
                           <button
                             type="button"
                             class="quiet-button compact-btn"
+                            title={wheelJobLabel(job())}
                             disabled={!props.rooms.some(room => room.biliId === job().jobRoomId)}
                             onClick={() => setManualTargetId(job().jobRoomId)}
                           >
-                            {wheelJobLabel(job())} · 已发 {job().sentCount} · {wheelPhaseForJob(job())}
+                            <Show when={multipleWheels()}>
+                              <bdi>{job().jobRoomId}</bdi>
+                            </Show>
+                            <span class="wheel-job-name">{wheelJobLabel(job(), multipleWheels())}</span>
+                            <span>· 已发 {job().sentCount} · {wheelPhaseForJob(job())}</span>
                           </button>
                           <button
                             type="button"
                             class="wheel-stop-mini"
-                            aria-label={`停止 ${roomNameForJob(job())} 独轮车`}
+                            aria-label={`停止 ${wheelJobLabel(job())} 独轮车`}
                             onClick={() => stopWheelJob(job().jobRoomId, '已手动停止独轮车。')}
                           >
                             <Square size={10} />停
@@ -726,7 +791,7 @@ export function DanmakuComposer(props: ComposerProps) {
                     : '独轮车定时打call'}
                 >
                   <Repeat size={15} />
-                  <Show when={runningWheelJobs().length > 1}>
+                  <Show when={multipleWheels()}>
                     <span class="composer-tool-label">{runningWheelJobs().length}</span>
                   </Show>
                 </Toggle>
@@ -784,7 +849,7 @@ export function DanmakuComposer(props: ComposerProps) {
                 disabled={!targetBiliId() || !canManualSend() || sending() || !text().trim() || draftTooLong()}
                 title={desktopBlockReason()}
               >
-                <Send size={13} />{sending() ? '发送中' : '发送'}
+                <Send size={13} strokeWidth={1.8} />{sending() ? '发送中' : '发送'}
               </button>
 
               <button
@@ -808,7 +873,11 @@ export function DanmakuComposer(props: ComposerProps) {
               </Show>
             )}>
               {current => (
-                <p class={`composer-status is-${current().tone}`} role="status" data-testid="composer-status">
+                <p class={`composer-status is-${current().tone}`} role="status" data-testid="composer-status"
+                  data-result={current().kind}>
+                  <Show when={current().kind}>
+                    <span aria-hidden="true"><ReceiptIcon kind={current().kind} /></span>
+                  </Show>
                   {current().text}
                 </p>
               )}

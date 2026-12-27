@@ -23,6 +23,7 @@ export type Room = {
   fixture?: boolean
   bili?: LiveChannel
   autoJoinOrder?: number
+  restoringPlayback?: boolean
   playbackSession?: string
   publicPlayback?: Pick<LiveChannel, 'live' | 'playback' | 'currentQn' | 'qualityOptions' | 'hasQualityChoices'>
 }
@@ -48,7 +49,7 @@ type Props = {
   playbackSessionKey?: string
   discoverQualities?: (id: string, signal: AbortSignal) => Promise<BiliQuality[] | undefined>
   originalProbePending?: boolean
-  refreshChannel: (id: string, signal: AbortSignal, renewal: PlaybackRenewal) => Promise<string | undefined>
+  refreshChannel: (id: string, signal: AbortSignal, renewal: PlaybackRenewal, stillNeeded: () => boolean) => Promise<string | undefined>
   danmakuRole?: DanmakuPaneRole
   onDanmakuTarget?: (roomId: string, element: HTMLDivElement | null) => void
   captionSnapshot?: RoomCaptionSnapshot
@@ -80,6 +81,11 @@ function shallowTupleEqual<T extends readonly unknown[]>(a: T, b: T): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false
   return true
+}
+
+function presentedFrames(video: HTMLVideoElement) {
+  const quality = video.getVideoPlaybackQuality?.()
+  return quality && quality.totalVideoFrames - quality.droppedVideoFrames
 }
 
 export function RoomTile(props: Props) {
@@ -140,10 +146,14 @@ export function RoomTile(props: Props) {
   let prevAudible: boolean | undefined = untrack(() => props.audible)
   let snapshotCurrent: MediaSnapshot = initial
   let playIntent = true
-  let refreshRequest: AbortController | null = null
+  let refreshRequest: {
+    controller: AbortController
+    manual: boolean
+    started: boolean
+    stillNeeded: (tick?: number) => boolean
+  } | null = null
   const health = new PlaybackHealth()
   const [recoveryHint, setRecoveryHint] = createSignal('')
-  let manualRefresh = false
   let stage: HTMLDivElement | undefined
   let video: HTMLVideoElement | undefined
   let session: RoomMedia | null = null
@@ -325,11 +335,22 @@ export function RoomTile(props: Props) {
     }
   })
 
-  function cancelRefresh() {
-    refreshRequest?.abort()
+  function finishRefresh() {
+    if (refreshRequest?.started) health.attempted(Date.now(), refreshRequest.manual)
     refreshRequest = null
-    props.recovery.requests.cancel(props.room.id)
     setRecovering(false)
+  }
+
+  function cancelRefresh(recovery = props.recovery, roomId = props.room.id) {
+    refreshRequest?.controller.abort()
+    finishRefresh()
+    recovery.requests.cancel(roomId)
+  }
+
+  function cancelAutomaticRefresh() {
+    if (refreshRequest && !refreshRequest.manual) cancelRefresh()
+    setRecoveryHint('')
+    setRetryError('')
   }
 
   function retry(manual = false) {
@@ -343,26 +364,49 @@ export function RoomTile(props: Props) {
       setAttempt(value => value + 1)
       return
     }
-    if (refreshRequest) return
+    if (refreshRequest) {
+      // A queued automatic lookup hasn't shown a spinner yet. A user click
+      // takes ownership of that slot instead of enqueueing another request.
+      if (manual) {
+        refreshRequest.manual = true
+        setRecovering(true)
+      }
+      return
+    }
     const controller = new AbortController()
-    refreshRequest = controller
-    manualRefresh = manual
-    setRecovering(true)
+    const request = { controller, manual, started: false, stillNeeded }
+    // A frozen picture can recover without a waiting/playing event. Check
+    // both clocks before spending a queue slot and before applying the URL.
+    let stalled = !manual && video && snapshotCurrent.state === 'playing'
+      ? { frames: presentedFrames(video), time: video.currentTime, at: Date.now() } : undefined
+    function stillNeeded(tick?: number): boolean {
+      if (request.manual) return true
+      if (document.hidden || !navigator.onLine || !playIntent) return false
+      if (!video || !stalled || snapshotCurrent.state !== 'playing' || video.paused || video.seeking) return true
+      const current = { frames: presentedFrames(video), time: video.currentTime, at: tick ?? Date.now() }
+      // A single stray frame or a trickle of media still warrants recovery.
+      const progressing = current.frames !== undefined && stalled.frames !== undefined && current.frames - stalled.frames >= 2
+        && current.time > stalled.time && (current.time - stalled.time) * 1000 >= (current.at - stalled.at) * .5
+      // Advance on health ticks only. A slow lookup must not average recent
+      // playback against the entire freeze, or reset the sample at each await.
+      if (tick !== undefined) stalled = current
+      return !progressing
+    }
+    refreshRequest = request
+    if (manual) setRecovering(true)
     setRecoveryHint('')
     setRetryError('')
     props.recovery.requests.request(roomId, done => {
-      if (controller.signal.aborted || (!manual && (document.hidden || !navigator.onLine || !playIntent))) {
-        if (controller === refreshRequest) {
-          refreshRequest = null
-          setRecovering(false)
-        }
+      if (controller.signal.aborted || !stillNeeded()) {
+        if (request === refreshRequest) finishRefresh()
         done()
         return
       }
-      health.attempted(Date.now(), manual)
+      request.started = true
+      setRecovering(true)
       const avoidHost = playbackHost(currentUrl)
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-      void props.refreshChannel(currentBiliId, signal, { avoidHost, qn }).then(url => {
+      void props.refreshChannel(currentBiliId, signal, { avoidHost, qn }, stillNeeded).then(url => {
         if (!signal.aborted && url && url === roomUrl) {
           setVerified(undefined)
           setAttempt(value => value + 1)
@@ -370,10 +414,7 @@ export function RoomTile(props: Props) {
       }).catch(() => {
         if (!controller.signal.aborted) setRetryError('暂时无法获取新的直播地址。')
       }).finally(() => {
-        if (refreshRequest === controller) {
-          refreshRequest = null
-          setRecovering(false)
-        }
+        if (refreshRequest === request) finishRefresh()
         done()
       })
     })
@@ -383,12 +424,7 @@ export function RoomTile(props: Props) {
     () => [props.recovery, props.room.id, props.playbackSessionKey] as const,
     { equals: shallowTupleEqual },
   )
-  createEffect(recoveryCleanupDeps, ([recovery, roomId]) => () => {
-    refreshRequest?.abort()
-    refreshRequest = null
-    recovery.requests.cancel(roomId)
-    setRecovering(false)
-  })
+  createEffect(recoveryCleanupDeps, ([recovery, roomId]) => () => cancelRefresh(recovery, roomId))
 
   onSettled(() => {
     const element = stage
@@ -452,7 +488,12 @@ export function RoomTile(props: Props) {
     playingSource = undefined
     if (!url) return
     const player = new RoomMedia(element, url, next => {
-      if (next.state === 'playing') playingSource = url
+      if (next.state === 'playing') {
+        playingSource = url
+        // A pending URL can arrive before the next one-second health check.
+        // Ignore level/stats updates which merely retain the playing state.
+        if (snapshotCurrent.state !== 'playing') cancelAutomaticRefresh()
+      }
       snapshotCurrent = next
       setSnapshot(next)
       if (pending && (next.activeLevel === pending.index || next.state === 'error')) {
@@ -494,19 +535,16 @@ export function RoomTile(props: Props) {
       }
       // A visible but unfocused WebView can stop presenting video while
       // audio keeps playing. Still check the media clock and real errors.
-      const quality = document.hasFocus() && untrack(() => props.selected || props.expanded)
-        ? element.getVideoPlaybackQuality?.() : undefined
+      const checkFrames = document.hasFocus() && untrack(() => props.selected || props.expanded)
       const action = health.sample(now, {
         time: element.currentTime,
-        presented: quality && quality.totalVideoFrames - quality.droppedVideoFrames,
+        presented: checkFrames ? presentedFrames(element) : undefined,
         paused: element.paused,
         started: player.hasStartedPlayback,
         failed: snapshotCurrent.state === 'error',
       })
-      if (action === 'healthy') {
-        if (refreshRequest && !manualRefresh) cancelRefresh()
-        setRecoveryHint('')
-        setRetryError('')
+      if (action === 'healthy' || refreshRequest?.stillNeeded(now) === false) {
+        cancelAutomaticRefresh()
       } else if (!refreshRequest) {
         if (action === 'resume') {
           setRecoveryHint('正在恢复播放')
@@ -514,7 +552,7 @@ export function RoomTile(props: Props) {
         } else if (action === 'refresh') retry()
         else if (action === 'backoff') setRecoveryHint(`连接不稳定 · ${health.remaining(now)} 秒后重试`)
       }
-    })
+    }, cancelAutomaticRefresh)
   })
 
   const directorUpdateDeps = createMemo(() => {
@@ -601,9 +639,13 @@ export function RoomTile(props: Props) {
     const timer = window.setTimeout(() => queue.request(roomId, done => {
       const player = session
       if (!player || target === requested) return done()
+      // Only stagger initial downloads. Two stalled first fragments must not
+      // block the next room for a full quality switch. Releasing the slot
+      // leaves the slow download running and does not trigger a retry.
+      const initialLoad = requested === null
       requested = target
       setTargetLevel(target)
-      const timeout = window.setTimeout(complete, 8000)
+      const timeout = window.setTimeout(complete, initialLoad ? 1_500 : 8_000)
       function complete() {
         window.clearTimeout(timeout)
         pending = null

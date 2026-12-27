@@ -1,3 +1,4 @@
+import type { OwnReceipt } from './danmaku-entry.ts'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
@@ -5,8 +6,8 @@ import { X } from './icons.tsx'
 import { DanmakuFlow, type RoomLabels } from './DanmakuFlow.tsx'
 import { liveApi, type LiveUpdate } from './live-danmaku.ts'
 import type { DanmakuSetup } from './danmaku-setup.ts'
-import { useLiveFeed } from './use-live-feed.ts'
-import { mergeRoomHistories, type AudienceByRoom } from './live-feed-store.ts'
+import { emptyFeed, useLiveFeed } from './use-live-feed.ts'
+import { mergeRoomHistories, type Feed, type AudienceByRoom } from './live-feed-store.ts'
 import { SuperChatPanel } from './SuperChatPanel.tsx'
 import { SuperChatStack } from './SuperChatStack.tsx'
 import type { RoomHistory } from './support-library.ts'
@@ -16,6 +17,8 @@ function sameItems<T>(left: readonly T[], right: readonly T[]): boolean {
 }
 
 export function LiveOverlay(props: {
+  identity?: string
+  onUidFeed?: (feed: Feed) => void
   historyRef?: { current: RoomHistory }
   labels: RoomLabels
   settings: DanmakuSetup
@@ -35,11 +38,13 @@ export function LiveOverlay(props: {
   onCountsChange?: (counts: Record<string, number>) => void
   onStatesChange?: (states: Record<string, LiveUpdate>) => void
   onAudienceChange?: (audience: AudienceByRoom) => void
-  ownMessageIds?: ReadonlySet<string>
+  ownReceipts?: ReadonlyMap<string, OwnReceipt>
 }) {
   const key = createMemo(() => [...props.labels.keys()].sort().join(','))
   const flowInstanceKey = createMemo(() => `k:${key()}`)
-  const snapshot = useLiveFeed(key)
+  const snapshot = useLiveFeed(key, () => props.identity)
+  createEffect(() => snapshot().feed, feed => props.onUidFeed?.(feed))
+  createEffect(() => props.onUidFeed, observe => () => observe?.(emptyFeed))
   const groupScope = createMemo(() => props.collaborationRoomIds && [...props.collaborationRoomIds].sort().join(','))
   const groupSuperChats = createMemo(() => {
     const roomIds = props.collaborationRoomIds
@@ -143,7 +148,7 @@ export function LiveOverlay(props: {
             settings={props.settings}
             paused={props.paused}
             skipRequest={props.skipRequest}
-            ownMessageIds={props.ownMessageIds}
+            ownReceipts={props.ownReceipts}
             overlay
           />
         </Show>

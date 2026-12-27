@@ -9,7 +9,7 @@ import type { Panels } from './use-panels.ts'
 export function useAccountSession(panels: Panels) {
   const { showAdd, showSources } = panels
 
-  const { setup, access, update: updateSetup, saveError } = useDanmakuSetup()
+  const { setup, access, update: updateSetup, receiveHighlightUids, saveError } = useDanmakuSetup()
   const liveAccess = createMemo(() => {
     const current = access()
     return current.mode === 'local' ? 'local' : current.user?.id
@@ -109,7 +109,7 @@ export function useAccountSession(panels: Panels) {
   )
 
   return {
-    setup, access, updateSetup, saveError, liveAccess, eventIdentity, desktopAccount,
+    setup, access, updateSetup, receiveHighlightUids, saveError, liveAccess, eventIdentity, desktopAccount,
     accountPickerOpen, accountPickerMode, accountRefs, openAccountPicker, authorizeDesktopAccount,
     closeAccountPicker, followings, syncFollowings, followingsSyncing, followingsSyncedAt,
     dismissedDesktopNotice, setDismissedDesktopNotice,

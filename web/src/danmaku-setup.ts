@@ -18,6 +18,8 @@ export const fonts = {
 } as const
 export type Font = keyof typeof fonts
 export type RoomStyle = { color: string; font: Font }
+export const minDanmakuSize = 1
+export const maxDanmakuSize = 34
 export const areas = [100, 75, 50, 25, 10] as const
 export const densities = { normal: '正常', more: '较多', overlap: '重叠' } as const
 export const outlines = { ink: '重墨', stroke: '描边', shadow: '45° 投影' } as const
@@ -77,7 +79,7 @@ function parsePresentation(input: Record<string, unknown>): Partial<DanmakuPrese
   }
   const area = areas.find(area => area === input.area)
   const fields = {
-    size: integer('size', 16, 34), speed: integer('speed', 45, 200), opacity: integer('opacity', 0, 100), area,
+    size: integer('size', minDanmakuSize, maxDanmakuSize), speed: integer('speed', 45, 200), opacity: integer('opacity', 0, 100), area,
     density: choice(densities, 'density'), outline: choice(outlines, 'outline'),
     font: input.font === 'room' ? 'room' as const : choice(fonts, 'font'),
     showSender: boolean('showSender'), showMedal: boolean('showMedal'), superChatInline: boolean('superChatInline'),
@@ -102,6 +104,18 @@ export function presentationPatch(
     ...setup.roomOverrides,
     [roomId]: { ...setup.roomOverrides[roomId], ...patch },
   } }
+}
+
+export const maxHighlightUids = 1024
+export const highlightLimitNotice = `高亮名单最多同步 ${maxHighlightUids} 人，请减少后再添加。`
+
+// Older versions could save oversized lists. Read them intact and allow
+// removing entries, but never grow or silently truncate them on a write.
+export function canReplaceHighlightUids(previous: readonly string[], next: readonly string[]) {
+  if (next.length <= maxHighlightUids) return true
+  if (next.length >= previous.length) return next.join(',') === previous.join(',')
+  const existing = new Set(previous)
+  return next.every(uid => existing.has(uid))
 }
 
 export function normalizeHighlightUids(value: unknown): string[] {
@@ -194,6 +208,41 @@ export function parseSetup(value: unknown): DanmakuSetup {
     autoJoin: ids(input.autoJoin, 5000), autoJoinReviewed: input.autoJoinReviewed === true,
     quickJoinFollowOnly: input.quickJoinFollowOnly === true,
   }
+}
+
+export const perRoomFields = ['roomOverrides', 'styles', 'watched', 'roomAudioContent'] as const
+type PerRoomSettings = Pick<DanmakuSetup, typeof perRoomFields[number]>
+
+// A slider produces a complete dictionary from this window's render. Replay
+// only its changed leaves onto the latest settings, including explicit resets.
+export function mergeRoomEdits(
+  latest: DanmakuSetup, previous: PerRoomSettings, next: DanmakuSetup, fields: readonly string[],
+): DanmakuSetup {
+  const merged = { ...next }
+  for (const key of perRoomFields) {
+    if (!fields.includes(key)) continue
+    const result: Record<string, unknown> = { ...latest[key] }
+    for (const id of new Set([...Object.keys(previous[key]), ...Object.keys(next[key])])) {
+      const before = previous[key][id]
+      const after = next[key][id]
+      if (before === after) continue
+      if (key === 'roomOverrides' || key === 'styles') {
+        const oldValues = record(before)
+        const newValues = record(after)
+        const changes = { ...record(result[id]) }
+        for (const name of new Set([...Object.keys(oldValues), ...Object.keys(newValues)])) {
+          if (oldValues[name] === newValues[name]) continue
+          if (Object.hasOwn(newValues, name)) changes[name] = newValues[name]
+          else delete changes[name]
+        }
+        if (Object.keys(changes).length) result[id] = changes
+        else delete result[id]
+      } else if (after === undefined) delete result[id]
+      else result[id] = after
+    }
+    Object.assign(merged, { [key]: result })
+  }
+  return parseSetup(merged)
 }
 
 const mergeInterval = 2500

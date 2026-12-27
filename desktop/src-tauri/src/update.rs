@@ -106,7 +106,9 @@ pub fn check_at_launch(app: AppHandle) {
             .updater_builder()
             .pubkey(key)
             .timeout(Duration::from_secs(8))
-            .configure_client(|client| client.redirect(reqwest::redirect::Policy::none()));
+            .configure_client(|client| {
+                crate::network::update_client(client).redirect(reqwest::redirect::Policy::none())
+            });
         // NSIS exits the process after a successful launch. Leave DD visible on failure.
         #[cfg(windows)]
         let builder = builder
@@ -305,7 +307,7 @@ fn valid_size(received: u64, total: Option<u64>) -> bool {
 async fn download(update: &Update, progress: &Progress<'_>) -> Result<Vec<u8>, Failure> {
     // Enforce the limit even for chunked transfers. Tauri verifies the complete
     // bytes and signed version here, then verifies the same bytes again on install.
-    let response = reqwest::Client::builder()
+    let response = crate::network::update_client(reqwest::Client::builder())
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))

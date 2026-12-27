@@ -1,9 +1,7 @@
 use super::*;
+use crate::network::RoomClient;
 use md5::{Digest, Md5};
-use reqwest::{
-    blocking::Client,
-    header::{HeaderValue, COOKIE, ORIGIN, REFERER, USER_AGENT},
-};
+use reqwest::header::{HeaderValue, COOKIE, ORIGIN, REFERER, USER_AGENT};
 use std::{io::Read, sync::atomic::AtomicBool};
 
 #[path = "account_room_queries.rs"]
@@ -125,7 +123,7 @@ fn headers(
 const MAX_ROOM_DATA: u64 = 1024 * 1024;
 
 fn read(
-    client: &Client,
+    client: &RoomClient,
     endpoint: Url,
     cookies: HeaderValue,
     active: &(dyn Fn() -> bool + Sync),
@@ -147,17 +145,24 @@ fn read(
             json!({"endpoint":path,"room":room,"generation":generation,"http":http,"code":code}),
         )
     };
+    #[cfg(any(windows, target_os = "macos"))]
+    let host = endpoint.host_str().unwrap_or_default().to_owned();
     let response = client
+        .http
         .get(endpoint)
         .header(USER_AGENT, UA)
         .header(COOKIE, cookies)
         .header(ORIGIN, LIVE_ORIGIN)
         .header(REFERER, "https://live.bilibili.com/")
-        .send()
-        .map_err(|_| {
-            trace(None, None);
-            Fault::Unavailable
-        })?;
+        .send();
+    #[cfg(any(windows, target_os = "macos"))]
+    if active() {
+        client.observe(&host, &response);
+    }
+    let response = response.map_err(|_| {
+        trace(None, None);
+        Fault::Unavailable
+    })?;
     let status = response.status();
     if !status.is_success() {
         trace(Some(status.as_u16()), None);
@@ -190,6 +195,9 @@ fn read(
     trace(Some(status.as_u16()), body["code"].as_i64());
     match body["code"].as_i64() {
         Some(0) if body["data"].is_object() || body["data"].is_array() => Ok(body["data"].take()),
+        Some(-101) if path == "/x/web-interface/nav" && body["data"]["isLogin"] == true => {
+            Err(Fault::InvalidResponse)
+        }
         Some(-101) => Err(Fault::Expired),
         Some(-352 | -412 | -509 | -799) => Err(Fault::Limited),
         _ => Err(Fault::Rejected),
@@ -299,12 +307,133 @@ pub(super) fn verified_room_result<T>(
     }
 }
 
+// Match the hidden WebView's nav contract. Never treat a missing login
+// field, a malformed UID, or an ambiguous numeric ID as an account match.
+fn room_identity(data: &Value) -> Result<Identity, Fault> {
+    match data["isLogin"].as_bool() {
+        Some(true) => {}
+        Some(false) => return Err(Fault::Expired),
+        None => return Err(Fault::InvalidResponse),
+    }
+    if data["mid"]
+        .as_u64()
+        .is_some_and(|mid| mid > 9_007_199_254_740_991)
+    {
+        return Err(Fault::InvalidResponse);
+    }
+    let uid = decimal(&data["mid"], 20).ok_or(Fault::InvalidResponse)?;
+    let name = data["uname"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or(Fault::InvalidResponse)?;
+    Ok(Identity {
+        uid,
+        name: name.chars().take(64).collect(),
+        avatar: None,
+    })
+}
+
+// A new, blank WebView can briefly have an empty cookie store. Wait only
+// for local cookie availability, never retry the authenticated HTTP request.
+fn recovery_identity(
+    uid: &str,
+    fresh: bool,
+    active: &impl Fn() -> bool,
+    mut cookies: impl FnMut() -> Result<Vec<(String, String)>, Fault>,
+    wait: impl Fn(Duration),
+    request: impl FnOnce(HeaderValue) -> Result<Value, Fault>,
+) -> Result<Identity, Fault> {
+    let mut delays = [50, 150, 300].into_iter();
+    let header = loop {
+        if !active() {
+            return Err(Fault::Cancelled);
+        }
+        let jar = cookies()?;
+        if fresh && cookie_field(&jar, "SESSDATA")?.is_none() {
+            if let Some(delay) = delays.next() {
+                wait(Duration::from_millis(delay));
+                continue;
+            }
+        }
+        break headers(&jar, uid, None)?;
+    };
+    if !active() {
+        return Err(Fault::Cancelled);
+    }
+    let found = room_identity(&request(header)?)?;
+    if found.uid != uid {
+        return Err(Fault::AccountChanged);
+    }
+    Ok(found)
+}
+
+// A native check must not certify this window for a send or a WebView
+// operation. Re-read the current profile's cookies on every nav.
+pub(super) fn native_identity(
+    client: &RoomClient,
+    probe: &web::Probe,
+    uid: &str,
+    opening: bool,
+    active: &(impl Fn() -> bool + Sync),
+    generation: u64,
+) -> Result<Identity, Fault> {
+    probe.retire();
+    let endpoint = url(
+        API,
+        "/x/web-interface/nav",
+        &[("_", &epoch_millis().to_string())],
+    );
+    recovery_identity(
+        uid,
+        opening,
+        active,
+        || probe.cookies_for_request(endpoint.clone()),
+        thread::sleep,
+        |cookies| read(client, endpoint.clone(), cookies, active, generation),
+    )
+}
+
+// Use the same lease and revision checks before and after the operation,
+// including when the shared proxy prevents WebView navigation.
+fn checked_room_batch<P, T>(
+    profile: &mut P,
+    reused: bool,
+    active: &impl Fn() -> bool,
+    mut verify: impl FnMut(&mut P) -> Result<(), Fault>,
+    operation: impl FnOnce(&P) -> Result<T, Fault>,
+) -> Result<T, Fault> {
+    if !active() {
+        return Err(Fault::Cancelled);
+    }
+    if !reused {
+        verify(profile)?;
+    }
+    if !active() {
+        return Err(Fault::Cancelled);
+    }
+    let result = operation(profile);
+    if !active() {
+        return Err(Fault::Cancelled);
+    }
+    let result = verified_room_result(result, || verify(profile));
+    if result.is_ok() && !active() {
+        return Err(Fault::Cancelled);
+    }
+    result
+}
+
 fn with_room_identity<T>(
     app: &AppHandle,
     generation: u64,
     canceled: &AtomicBool,
     queries: usize,
-    operation: impl FnOnce(&web::Probe, &str, &Client, &(dyn Fn() -> bool + Sync)) -> Result<T, Fault>,
+    operation: impl FnOnce(
+        &web::Probe,
+        &str,
+        &RoomClient,
+        &(dyn Fn() -> bool + Sync),
+    ) -> Result<T, Fault>,
 ) -> Result<T, Fault> {
     let (op, root, uid) = room_read(app)?;
     let active = || {
@@ -321,28 +450,45 @@ fn with_room_identity<T>(
             "reused":profile.reusable(),"queries":queries,
         }),
     );
-    // A new WebView may not yet expose profile cookies on about:blank.
-    if !profile.reusable() {
-        confirm_room_read(&mut profile, generation, &uid, &active, Some(canceled))?;
-    }
-    let client = Client::builder()
-        .timeout(Duration::from_secs(8))
-        .connect_timeout(Duration::from_secs(4))
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .build()
-        .map_err(|_| Fault::Unavailable)?;
-    let result = operation(&profile, &uid, &client, &active);
-    if !active() {
-        return Err(Fault::Cancelled);
-    }
-    let result = verified_room_result(result, || {
-        confirm_room_read(&mut profile, generation, &uid, &active, Some(canceled))
-    });
-    if result.is_ok() && !active() {
-        return Err(Fault::Cancelled);
-    }
-    result
+    let client = RoomClient::new().map_err(|_| Fault::Unavailable)?;
+    let reused = profile.reusable();
+    let mut fresh = !reused;
+    checked_room_batch(
+        &mut profile,
+        reused,
+        &active,
+        |lease| {
+            let native = client.verify_nav_natively();
+            let opening = std::mem::take(&mut fresh);
+            let result = lease
+                .verify_with(&uid, &active, Some(canceled), |probe| {
+                    if !native {
+                        let response = identity(probe, &active);
+                        if active() {
+                            match &response {
+                                Ok(_) | Err(Fault::Expired | Fault::Limited | Fault::Rejected) => {
+                                    client.observe_webview_nav(true);
+                                }
+                                Err(Fault::Unavailable | Fault::InvalidResponse) => {
+                                    client.observe_webview_nav(false);
+                                }
+                                _ => {}
+                            }
+                        }
+                        return response;
+                    }
+                    native_identity(&client, probe, &uid, opening, &active, generation)
+                })
+                .map(|_| ());
+            crate::diagnostics::record(
+                "account.identity",
+                json!({"generation":generation,"probe":lease.id,
+                    "result":result.as_ref().err().map(|f|format!("{f:?}")).unwrap_or_else(||"match".into())}),
+            );
+            result
+        },
+        |profile| operation(profile, &uid, &client, &active),
+    )
 }
 
 fn issue(
@@ -411,6 +557,177 @@ fn fault_code(fault: Fault) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_nav_requires_login_an_unambiguous_uid_and_a_name() {
+        for invalid in [
+            json!({"isLogin":true,"mid":0,"uname":"测试"}),
+            json!({"isLogin":true,"mid":9007199254740993_u64,"uname":"测试"}),
+            json!({"isLogin":true,"mid":"42","uname":"  "}),
+            json!({"isLogin":true,"mid":"0042","uname":"测试"}),
+            json!({"mid":42,"uname":"测试"}),
+        ] {
+            assert!(matches!(
+                room_identity(&invalid),
+                Err(Fault::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            room_identity(&json!({"isLogin":false})),
+            Err(Fault::Expired)
+        ));
+        for mid in [json!("42"), json!(42)] {
+            let found = room_identity(&json!({"isLogin":true,"mid":mid,"uname":" 测试 "})).unwrap();
+            assert_eq!(found.uid, "42");
+            assert_eq!(found.name, "测试");
+        }
+    }
+
+    #[test]
+    fn recovered_nav_waits_for_local_cookies_and_sends_only_once() {
+        let mut polls = 0;
+        let mut sends = 0;
+        let found = recovery_identity(
+            "42",
+            true,
+            &|| true,
+            || {
+                polls += 1;
+                if polls == 1 {
+                    return Ok(vec![]);
+                }
+                Ok(vec![
+                    ("SESSDATA".into(), "fixture".into()),
+                    ("DedeUserID".into(), "42".into()),
+                    ("bili_jct".into(), "never-forward".into()),
+                ])
+            },
+            |_| {},
+            |header| {
+                sends += 1;
+                assert!(header.is_sensitive());
+                assert_eq!(header.to_str().unwrap(), "SESSDATA=fixture; DedeUserID=42");
+                Ok(json!({"isLogin":true,"mid":42,"uname":"测试"}))
+            },
+        )
+        .unwrap();
+        assert_eq!(found.uid, "42");
+        assert_eq!((polls, sends), (2, 1));
+    }
+
+    #[test]
+    fn recovered_nav_rejects_cancellation_missing_session_and_identity_changes() {
+        let jar = || {
+            Ok(vec![
+                ("SESSDATA".into(), "fixture".into()),
+                ("DedeUserID".into(), "42".into()),
+            ])
+        };
+        assert!(matches!(
+            recovery_identity("43", true, &|| true, jar, |_| panic!(), |_| panic!()),
+            Err(Fault::AccountChanged)
+        ));
+        assert!(matches!(
+            recovery_identity(
+                "42",
+                false,
+                &|| true,
+                jar,
+                |_| panic!(),
+                |_| Ok(json!({"isLogin":true,"mid":43,"uname":"另一个账号"}))
+            ),
+            Err(Fault::AccountChanged)
+        ));
+        assert!(matches!(
+            recovery_identity("42", true, &|| true, || Ok(vec![]), |_| {}, |_| panic!()),
+            Err(Fault::Expired)
+        ));
+        let active = std::cell::Cell::new(true);
+        assert!(matches!(
+            recovery_identity(
+                "42",
+                true,
+                &|| active.get(),
+                || Ok(vec![]),
+                |_| active.set(false),
+                |_| panic!()
+            ),
+            Err(Fault::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn shared_proxy_outage_still_requires_a_verified_room_batch() {
+        for reused in [false, true] {
+            for approved in [false, true] {
+                let mut checks = 0;
+                let mut called = false;
+                let result = checked_room_batch(
+                    &mut checks,
+                    reused,
+                    &|| true,
+                    |n| {
+                        *n += 1;
+                        if approved {
+                            Ok(())
+                        } else {
+                            Err(Fault::Unavailable)
+                        }
+                    },
+                    |_| {
+                        called = true;
+                        Ok(42)
+                    },
+                );
+                assert_eq!(called, reused || approved);
+                assert_eq!(
+                    result,
+                    if approved {
+                        Ok(42)
+                    } else {
+                        Err(Fault::Unavailable)
+                    }
+                );
+                assert_eq!(checks, if approved && !reused { 2 } else { 1 });
+            }
+        }
+    }
+
+    #[test]
+    fn changed_or_revoked_session_discards_the_successful_native_read() {
+        for reused in [false, true] {
+            for fault in [Fault::Expired, Fault::AccountChanged, Fault::Unavailable] {
+                let done = std::cell::Cell::new(false);
+                assert_eq!(
+                    checked_room_batch(
+                        &mut (),
+                        reused,
+                        &|| true,
+                        |_| if done.get() { Err(fault) } else { Ok(()) },
+                        |_| {
+                            done.set(true);
+                            Ok(42)
+                        },
+                    ),
+                    Err(fault)
+                );
+            }
+            let active = std::cell::Cell::new(true);
+            assert_eq!(
+                checked_room_batch(
+                    &mut (),
+                    reused,
+                    &|| active.get(),
+                    |_| Ok(()),
+                    |_| {
+                        active.set(false);
+                        Ok(42)
+                    }
+                ),
+                Err(Fault::Cancelled)
+            );
+        }
+    }
+
     #[test]
     fn a_room_rejection_only_expires_an_independently_rejected_identity() {
         for room in [Fault::Expired, Fault::AccountChanged] {

@@ -99,7 +99,7 @@ export function App() {
     applePlatform, studioAnchor, setStudioAnchor, studioInspectedUid, setStudioInspectedUid,
     markerToast, localMarkers, setLocalMarkers, dialogRefs, superChatOpen, setSuperChatOpen,
     superChatStackVisible, setActiveSuperChatCount, composerHistory, composerOpen, setComposerOpen,
-    composerFollowMode, wheelRunning, setWheelRunning,
+    composerFollowMode, setWheelRunning,
   } = panels
   const { showControls, controlsRefs, setControlsOpen } = controlsMotion
   const { mixer } = mediaSession
@@ -108,7 +108,7 @@ export function App() {
     setDismissedDesktopNotice,
   } = accountSession
   const {
-    liveError, ownMessageIds, pausing, skipRequest, danmakuSurfaces, liveLabels, ddEngine,
+    liveError, ownReceipts, pausing, skipRequest, danmakuSurfaces, liveLabels, ddEngine,
     composerRooms,
   } = liveRooms
   const {
@@ -184,7 +184,6 @@ export function App() {
             + (studioRoom() ? ' is-studio-mode' : '')
             + (studioClipActive() ? ' is-studio-clip' : '')
             + (liveAccess() && composerRooms().length > 0 && composerOpen() ? ' has-composer-open' : '')
-            + (liveAccess() && composerRooms().length > 0 && !composerOpen() && wheelRunning() ? ' has-wheel-strip' : '')
           }
           data-workspace-mode={studioRoom() ? 'studio' : 'wall'}
           data-studio-submode={studioRoom() ? clipper.subMode() : undefined}
@@ -544,6 +543,8 @@ export function App() {
                 <Show when={liveAccess() && liveLabels().size > 0}>
                   <LiveOverlay
                     historyRef={composerHistory}
+                    identity={accountSession.eventIdentity()}
+                    onUidFeed={ddEngine.uidBank.observe}
                     labels={liveLabels()}
                     settings={setup()}
                     paused={pausing()}
@@ -561,7 +562,7 @@ export function App() {
                     onCountsChange={handleDanmakuCounts}
                     onStatesChange={handleDanmakuStates}
                     onAudienceChange={handleDanmakuAudience}
-                    ownMessageIds={ownMessageIds()}
+                    ownReceipts={ownReceipts()}
                     focusSurfaces={danmakuLayout() === 'shared' ? undefined : danmakuSurfaces()}
                     singleRoomId={danmakuRoom()?.bili?.id}
                     collaborationFocusId={overlayGroup()?.room.bili?.id}

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
 import { copyText } from './clipboard.ts'
-import { setupForRoom, type DanmakuSetup, type RoomLabel } from './danmaku-setup.ts'
+import { highlightLimitNotice, maxHighlightUids, setupForRoom, type DanmakuSetup, type RoomLabel } from './danmaku-setup.ts'
 import { DanmakuEventBody } from './DanmakuEventBody.tsx'
 import {
   ddEventKindLabels,
@@ -302,6 +302,7 @@ function SpotlightBody(props: {
                   <Show when={item.kind === 'uid' ? item : undefined}>
                     {uidItem => {
                       const watched = () => props.setup.highlightUids.includes(uidItem().uid)
+                      const full = () => !watched() && props.setup.highlightUids.length >= maxHighlightUids
                       return (
                         <div class="spotlight-uid-row">
                           <div class="spotlight-uid-main">
@@ -332,13 +333,15 @@ function SpotlightBody(props: {
                             <button
                               type="button"
                               class={['danmaku-inline-btn', { 'is-active': watched() }]}
+                              disabled={full()}
+                              title={full() ? highlightLimitNotice : undefined}
                               onClick={event => {
                                 event.stopPropagation()
                                 props.onToggleHighlightUid(uidItem().uid)
                               }}
                             >
                               <Star size={10} filled={watched()} aria-hidden="true" />
-                              <span>{watched() ? '已盯防' : '盯防'}</span>
+                              <span>{watched() ? '已盯防' : full() ? '名单已满' : '盯防'}</span>
                             </button>
                           </div>
                         </div>

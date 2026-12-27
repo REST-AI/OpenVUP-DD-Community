@@ -1,5 +1,6 @@
 import { createEffect, createMemo } from 'solid-js'
 import type { AudienceByRoom } from '../live-feed-store.ts'
+import type { ComposerProps } from '../composer-types.ts'
 import type { LiveUpdate } from '../live-danmaku.ts'
 import type { AccountSession } from './use-account-session.ts'
 import type { LiveRooms } from './use-live-rooms.ts'
@@ -11,7 +12,7 @@ export function useDanmakuFeed(
   wallFocus: WallFocus,
 ) {
   const { liveAccess } = accountSession
-  const { setDanmakuStates, setDanmakuAudience, setOwnMessageIds, liveLabels } = liveRooms
+  const { setDanmakuStates, setDanmakuAudience, setOwnReceipts, liveLabels } = liveRooms
   const { collaborationFocus } = wallFocus
 
   const danmakuWallHref = createMemo(() => {
@@ -43,14 +44,14 @@ export function useDanmakuFeed(
     setDanmakuAudience(audience)
   }
 
-  function handleDanmakuSent({ roomId, messageId }: { roomId: string; messageId?: string; text: string }) {
+  const handleDanmakuSent: NonNullable<ComposerProps['onDanmakuSent']> = ({ roomId, messageId, source }) => {
     if (!messageId) return
     const entry = `${roomId}:${messageId}`
-    setOwnMessageIds(previous => {
+    setOwnReceipts(previous => {
       if (previous.has(entry)) return previous
-      const next = new Set(previous)
-      next.add(entry)
-      while (next.size > 120) next.delete(next.values().next().value!)
+      const next = new Map(previous)
+      next.set(entry, { source, receivedAt: performance.now() })
+      while (next.size > 120) next.delete(next.keys().next().value!)
       return next
     })
   }

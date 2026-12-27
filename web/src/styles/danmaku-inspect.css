@@ -121,14 +121,3 @@
   align-items: center;
   gap: 6px;
 }
-.superchat-body-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
-}
-.superchat-body-row p {
-  margin: 0;
-  flex: 1;
-}

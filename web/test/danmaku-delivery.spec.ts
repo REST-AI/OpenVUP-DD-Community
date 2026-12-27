@@ -16,7 +16,7 @@ type BridgeSendPayload = {
 
 type BridgeSendReply =
   | { ok: true; messageId?: string; cooldownMs?: number }
-  | { ok: false; code?: SendDanmakuErrorCode; error?: string; retryAfterMs?: number }
+  | { ok: false; code?: SendDanmakuErrorCode | 'new-code'; delivery?: 'unknown'; error?: string; retryAfterMs?: number }
   | { queued: true }
   | null
 
@@ -50,11 +50,16 @@ async function trackServerDanmakuPosts(page: Page) {
   return posts
 }
 
-async function openComposer(page: Page, feedBody = 'retry: 60000\n\n', channels: (typeof rooms[number] & { playback?: string })[] = rooms) {
+async function openComposer(
+  page: Page,
+  feedBody = 'retry: 60000\n\n',
+  channels: (typeof rooms[number] & { playback?: string })[] = rooms,
+  packs: unknown[] = [],
+) {
   await page.route('https://**/*', route => route.abort())
   await page.route('**/api/dd/live/channels*', route => route.fulfill({ json: { rooms: channels } }))
   await page.route('**/api/dd/live/feed?*', route => route.fulfill({ contentType: 'text/event-stream', body: feedBody }))
-  await page.route('**/api/dd/live/emotes?*', route => route.fulfill({ json: { maxLength: 20, packs: [] } }))
+  await page.route('**/api/dd/live/emotes?*', route => route.fulfill({ json: { maxLength: 20, packs } }))
   await page.goto('/?samples=3')
   const compact = (page.viewportSize()?.width ?? 1280) <= 960
   if (compact) await page.getByRole('navigation', { name: '快捷控制' }).getByRole('button', { name: '观看控制', exact: true }).click()
@@ -200,6 +205,7 @@ for (const outcome of ['confirmed', 'unconfirmed'] as const) {
     await page.getByRole('article', { name: '测试二台', exact: true }).hover()
     await page.getByRole('button', { name: '移除 测试二台', exact: true }).click()
     await expect(status).toContainText('等待回执')
+    await expect(page.getByTestId('composer-flight')).toHaveCount(0)
     finish()
     if (outcome === 'confirmed') {
       await expect(status).toContainText('已发往「测试二台」')
@@ -268,6 +274,343 @@ test('room picker keeps the pinned action and full room ID within a short viewpo
   expect(posts).toHaveLength(0)
 })
 
+// Release real-time events only after the test has observed the bridge receipt.
+// The local event ID deliberately differs from the platform's messageId.
+async function controlCommentFeed(page: Page, crossPane: boolean) {
+  await page.addInitScript(shared => {
+    localStorage.setItem('openvup-dd:danmaku-setup', JSON.stringify({ crossPane: shared }))
+    class Feed extends EventTarget {
+      onopen?: (event: Event) => void
+      constructor(url: string) {
+        super()
+        if (url.includes('/live/feed')) {
+          const stream = window as Window & { comments?: EventTarget }
+          stream.comments = this
+        }
+        queueMicrotask(() => this.onopen?.(new Event('open')))
+      }
+      close() {}
+    }
+    Object.defineProperty(window, 'EventSource', { value: Feed })
+  }, crossPane)
+  return (messages: { roomId: string; messageId: string; text: string }[]) => page.evaluate(batch => {
+    const feed = (window as Window & { comments?: EventTarget }).comments
+    if (!feed) throw new Error('Missing comment feed')
+    const data = batch.map(m => ({ ...m, id: 'local-' + m.roomId + '-' + m.messageId, occurredAt: Date.now() }))
+    feed.dispatchEvent(new MessageEvent('danmaku-batch', { data: JSON.stringify(data) }))
+  }, messages)
+}
+
+for (const mode of ['pair', 'shared', 'grid'] as const) {
+  test(`send flight meets the live lane once in a ${mode} layout`, async ({ page }) => {
+    const channels = mode === 'grid' ? pickerRooms : rooms
+    const emit = await controlCommentFeed(page, mode !== 'grid')
+    const sent: BridgeSendPayload[] = []
+    const posts = await trackServerDanmakuPosts(page)
+    await installMockBridge(page, payload => {
+      sent.push(payload)
+      return { ok: true, messageId: String(8000 + sent.length) }
+    })
+    const composer = await openComposer(page, undefined, channels)
+    const layers = page.getByTestId('video-danmaku-layer')
+    if (mode === 'pair') {
+      for (const room of rooms) {
+        await page.getByTestId('sidebar-sources-section').getByRole('button', { name: '加入主焦点 ' + room.name, exact: true }).click()
+      }
+    }
+    await expect(layers).toHaveCount(mode === 'shared' ? 1 : channels.length)
+    const target = composer.getByRole('combobox', { name: '目标直播间' })
+    const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+    const send = composer.getByRole('button', { name: '发送', exact: true })
+    const paths = await page.evaluateHandle(() => {
+      const samples: { room: string; start: number[]; end: number[] }[] = []
+      document.addEventListener('animationstart', event => {
+        if (event.animationName !== 'composer-fly') return
+        const plane = event.target as SVGElement
+        const motion = plane.getAnimations()[0]
+        const time = motion.currentTime
+        const [start, end] = [0, 200].map(ms => {
+          motion.currentTime = ms
+          const r = plane.getBoundingClientRect()
+          return [r.left + r.width / 2, r.top + r.height / 2]
+        })
+        motion.currentTime = time
+        samples.push({ room: plane.dataset.roomId!, start, end })
+      })
+      return samples
+    })
+    const selected = mode === 'grid' ? [channels[10]] : mode === 'pair' ? rooms : [rooms[0]]
+    for (const room of selected) {
+      await choose(target, room.id)
+      await draft.fill(room.title)
+      if (sent.length) await draft.press('Enter')
+      else await send.click()
+      await expect(composer.getByTestId('composer-status')).toHaveAttribute('data-result', 'sent')
+      await expect(draft).toBeEmpty()
+      const icon = (await send.locator('svg').boundingBox())!
+      expect(await paths.evaluate(list => list.length)).toBe(sent.length - 1)
+      const messageId = String(8000 + sent.length)
+      const echo = { roomId: room.id, messageId, text: room.title }
+      const others = mode === 'grid'
+        ? channels.filter(r => r !== room).map(r => ({ ...echo, roomId: r.id }))
+        : [{ ...echo, messageId: '7' + messageId, text: '本房先到' }]
+      if (mode === 'shared') {
+        others.push({ ...echo, roomId: rooms[1].id }, { ...echo, messageId: '9' + messageId, text: '另一条' })
+      }
+      await emit([...others, echo])
+      const own = layers.locator('[data-entry="manual"][data-room="' + room.id + '"]')
+      await expect(own).toHaveCount(1)
+      await expect.poll(() => paths.evaluate(list => list.length)).toBe(sent.length)
+      const sample = (await paths.evaluate(list => list.at(-1)))!
+      expect(sample.room).toBe(room.id)
+      expect(Math.abs(sample.start[0] - icon.x - icon.width / 2)).toBeLessThan(2)
+      expect(Math.abs(sample.start[1] - icon.y - icon.height / 2)).toBeLessThan(2)
+      const entry = await own.evaluate(node => {
+        const bounds = node.parentElement!.getBoundingClientRect()
+        const row = node.getBoundingClientRect()
+        return {
+          x: bounds.right, y: row.top + row.height / 2, lane: Number(node.getAttribute('data-lane')),
+          delay: node.getAnimations()[0].effect!.getTiming().delay,
+          layer: node.closest('[data-focused-room]')?.getAttribute('data-focused-room'),
+        }
+      })
+      expect(entry.layer).toBe(mode === 'shared' ? undefined : room.id)
+      if (mode !== 'grid') expect(entry.lane).toBeGreaterThan(0)
+      expect(entry.delay).toBe(200)
+      expect(Math.abs(sample.end[0] - entry.x)).toBeLessThan(2)
+      expect(Math.abs(sample.end[1] - entry.y)).toBeLessThan(2)
+      await expect(page.getByTestId('composer-flight')).toHaveCount(0)
+    }
+    await expect(layers.locator('[data-own="true"]')).toHaveCount(selected.length)
+    expect(sent.map(item => [item.roomId, item.text])).toEqual(selected.map(room => [room.id, room.title]))
+    expect(posts).toEqual([])
+  })
+}
+
+test('send flight respects the mirrored primary surface and does not borrow it for a small rail', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    localStorage.setItem('openvup-dd:theme', 'light')
+    localStorage.setItem('openvup-dd:mirror-layout', '1')
+  })
+  const emit = await controlCommentFeed(page, true)
+  const sent: string[] = []
+  await installMockBridge(page, payload => {
+    sent.push(payload.roomId)
+    return { ok: true, messageId: String(420 + sent.length) }
+  })
+  const composer = await openComposer(page, undefined, pickerRooms.slice(0, 4))
+  const [main, side] = pickerRooms
+  await page.getByTestId('sidebar-sources-section').getByRole('button', { name: '加入主焦点 ' + main.name, exact: true }).click()
+  const layer = page.getByTestId('video-danmaku-layer')
+  await expect(layer).toHaveCount(1)
+  await expect(layer).toHaveAttribute('data-focused-room', main.id)
+  const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  const target = composer.getByRole('combobox', { name: '目标直播间' })
+  for (const room of [side, main]) {
+    await choose(target, room.id)
+    await input.fill(room.name)
+    await input.press('Enter')
+    await expect(input).toBeEmpty()
+    await expect(composer.getByTestId('composer-status')).toContainText(room.name)
+    await emit([{ roomId: room.id, text: room.name, messageId: String(420 + sent.length) }])
+  }
+  const own = layer.locator('[data-own="true"]')
+  await expect(own).toHaveCount(1)
+  await expect(own).toHaveAttribute('data-room', main.id)
+  await expect(own).toHaveAttribute('data-entry', 'manual')
+  const left = (await page.getByRole('article', { name: side.name, exact: true }).boundingBox())!
+  const right = (await layer.boundingBox())!
+  expect(right.x).toBeGreaterThan(left.x)
+  expect(sent).toEqual([side.id, main.id])
+})
+
+test('send flight keeps a collapsed wheel local to its own echo and preserves a stopped warning', async ({ page }) => {
+  const emit = await controlCommentFeed(page, false)
+  const sent: BridgeSendPayload[] = []
+  const posts = await trackServerDanmakuPosts(page)
+  let finish!: () => void
+  await installMockBridge(page, async payload => {
+    sent.push(payload)
+    await new Promise<void>(resolve => { finish = resolve })
+    return sent.length === 1 ? { ok: true, messageId: '3008' } : { ok: false, delivery: 'unknown', code: 'unavailable' }
+  })
+  const composer = await openComposer(page, undefined, rooms.slice(0, 1))
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  const wheel = composer.getByTestId('wheel-panel')
+  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('再来一首')
+  const run = async (n: number) => {
+    await wheel.getByRole('button', { name: '启动独轮车' }).click()
+    await expect.poll(() => sent.length).toBe(n)
+    await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+    await expect(page.getByTestId('wheel-running-pill')).toBeVisible()
+    finish()
+  }
+  await run(1)
+  await expect(page.getByTestId('wheel-running-pill')).toContainText('已发 1 条')
+  await emit([{ roomId: '1001', messageId: '3008', text: '再来一首' }])
+  const line = page.getByTestId('video-danmaku-layer').locator('[data-own="true"]')
+  await expect(line).toHaveAttribute('data-entry', 'wheel')
+  await expect(line).toHaveCSS('animation-name', 'wheel-entry')
+  await expect(page.getByTestId('composer-flight')).toHaveCount(0)
+  await page.getByRole('button', { name: '停止独轮车', exact: true }).click()
+  await page.getByRole('button', { name: '打开发送弹幕面板' }).click()
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  await run(2)
+  const alert = page.getByTestId('wheel-alert')
+  await expect(alert).toContainText('测试一台 1001')
+  await expect(alert).toContainText('直播间核对')
+  await alert.getByRole('button', { name: '关闭独轮车提示' }).click()
+  await expect(alert).toHaveCount(0)
+  expect(sent.map(payload => payload.roomId)).toEqual(['1001', '1001'])
+  expect(posts).toEqual([])
+})
+
+test('send flight animates each bridge result without losing rejected drafts or retrying', async ({ page }) => {
+  const posts = await trackServerDanmakuPosts(page)
+  const sent: BridgeSendPayload[] = []
+  const cases = [
+    ['unauthorized', 'rejected'], ['bili-signed-out', 'rejected'], ['permission', 'rejected'],
+    ['muted', 'rejected'], ['too-long', 'rejected'], ['invalid', 'rejected'],
+    ['rate-limited', 'limited'], ['unavailable', 'unknown'], ['new-code', 'unknown'],
+    ['queued', 'unknown'], ['conflict', 'unknown'], ['ok', 'sent'],
+  ] as const
+  await installMockBridge(page, payload => {
+    sent.push(payload)
+    const code = cases[sent.length - 1][0]
+    if (code === 'ok') return { ok: true }
+    if (code === 'queued') return { queued: true }
+    if (code === 'conflict') return { ok: false, code: 'rate-limited', delivery: 'unknown' }
+    return { ok: false, code }
+  })
+  const composer = await openComposer(page)
+  const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  const status = composer.getByTestId('composer-status')
+  await choose(composer.getByRole('combobox', { name: '目标直播间' }), '1002')
+  for (const [code, kind] of cases) {
+    await draft.fill(code)
+    await draft.press('Enter')
+    await expect(status).toHaveAttribute('data-result', kind)
+    await expect(status).toContainText('测试二台')
+    if (kind === 'unknown') await expect(status).toContainText('直播间核对')
+    await expect(status.locator('svg')).toBeVisible()
+    await expect(status.locator('span')).toHaveCSS('animation-name', 'composer-stamp')
+    await expect(page.getByTestId('composer-flight')).toHaveCount(0)
+    await expect(draft).toHaveValue(kind === 'sent' ? '' : code)
+  }
+  await expect(page.getByTestId('composer-flight')).toHaveCount(0)
+  expect(sent.map(item => [item.roomId, item.text])).toEqual(cases.map(([code]) => ['1002', code]))
+  expect(posts).toEqual([])
+})
+
+for (const width of [390, 1440]) {
+  test(`send flight keeps the direct sticker and its receipt visible with the picker open at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+    await page.addInitScript(() => {
+      localStorage.setItem('openvup-dd:theme', 'light')
+      localStorage.setItem('openvup-dd:mirror-layout', '1')
+    })
+    const sent: BridgeSendPayload[] = []
+    const posts = await trackServerDanmakuPosts(page)
+    await installMockBridge(page, payload => {
+      sent.push(payload)
+      return { ok: false, code: 'rate-limited' }
+    })
+    const composer = await openComposer(page, undefined, rooms, [{
+      scope: 'room', emotes: [{ token: '[鼓掌]', unique: 'room_1001_clap', dmType: 1, unlocked: true }],
+    }])
+    await composer.getByRole('button', { name: '打开房间表情包' }).click()
+    const picker = composer.getByTestId('emote-picker')
+    await picker.getByRole('button', { name: '发送房间表情 [鼓掌]' }).click()
+    const status = composer.getByTestId('composer-status')
+    await expect(status).toHaveAttribute('data-result', 'limited')
+    await expect(picker).toBeVisible()
+    expect(await status.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return [.1, .5, .9].every(t => el.contains(document.elementFromPoint(r.left + r.width * t, r.top + r.height / 2)))
+    })).toBe(true)
+    expect(sent).toEqual([{ roomId: '1001', text: '[鼓掌]', dmType: 1, emoticonUnique: 'room_1001_clap' }])
+    expect(posts).toEqual([])
+  })
+}
+
+test('send flight uses the composer receipt when the selected room is hidden in Studio', async ({ page }) => {
+  const sent: BridgeSendPayload[] = []
+  const posts = await trackServerDanmakuPosts(page)
+  await page.addInitScript(() => localStorage.setItem('openvup-dd:theme', 'light'))
+  await installMockBridge(page, payload => {
+    sent.push(payload)
+    return { ok: false, code: 'rate-limited', retryAfterMs: 3000 }
+  })
+  const composer = await openComposer(page)
+  const target = composer.getByRole('combobox', { name: '目标直播间' })
+  await choose(target, '1001')
+  await page.getByRole('button', { name: '工坊检视 测试二台' }).click()
+  await expect(page.getByTestId('studio-topbar')).toBeVisible()
+  await expect(target).toHaveAttribute('data-value', '1001')
+  const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  await draft.fill('只给一台')
+  await draft.press('Enter')
+  const status = composer.getByTestId('composer-status')
+  await expect(status).toHaveAttribute('data-result', 'limited')
+  await expect(status).toContainText('测试一台')
+  await expect(status).toHaveCSS('color', 'rgb(140, 74, 7)')
+  await expect(status.locator('svg')).toBeVisible()
+  await expect(page.getByTestId('composer-flight')).toHaveCount(0)
+  await expect(draft).toHaveValue('只给一台')
+  expect(sent.map(item => item.roomId)).toEqual(['1001'])
+  expect(posts).toEqual([])
+})
+
+test('send flight skips movement under reduced motion and never retries a timed-out manual request', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.clock.install()
+  const sent: BridgeSendPayload[] = []
+  const posts = await trackServerDanmakuPosts(page)
+  let finish!: () => void
+  const delayed = new Promise<void>(resolve => { finish = resolve })
+  await installMockBridge(page, async payload => {
+    sent.push(payload)
+    await delayed
+    return { ok: true }
+  })
+  const composer = await openComposer(page)
+  const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  const status = composer.getByTestId('composer-status')
+  // A duplicate handshake cannot extend the deadline or resurrect a late result.
+  const replies = await page.evaluateHandle(() => {
+    const received: string[] = []
+    let id: string
+    window.addEventListener('message', event => {
+      const data = event.data
+      if (data?.channel !== 'openvup-dd:danmaku') return
+      if (data.type === 'send') {
+        id = data.requestId
+        setTimeout(() => window.postMessage({ channel: data.channel, requestId: id, type: 'ready' }, location.origin), 6000)
+      } else if (data.requestId === id) received.push(data.type)
+    })
+    return received
+  })
+  await draft.fill('慢回执')
+  await draft.press('Enter')
+  await expect(composer.getByRole('button', { name: '发送中' })).toBeDisabled()
+  await expect(page.getByTestId('composer-flight')).toHaveCount(0)
+  await expect.poll(() => sent.length).toBe(1)
+  await expect.poll(() => replies.jsonValue()).toEqual(['ready'])
+  await page.clock.fastForward(6_100)
+  await expect.poll(() => replies.jsonValue()).toEqual(['ready', 'ready'])
+  await page.clock.fastForward(6_000)
+  await expect(status).toHaveAttribute('data-result', 'unknown')
+  await expect(status.locator('span')).toHaveCSS('animation-name', 'none')
+  finish()
+  await expect.poll(() => replies.jsonValue()).toEqual(['ready', 'ready', 'result'])
+  await page.clock.fastForward(4_000)
+  await expect(draft).toHaveValue('慢回执')
+  await expect(composer.getByTestId('composer-status')).toContainText('直播间核对')
+  expect(sent).toHaveLength(1)
+  expect(posts).toEqual([])
+})
+
 test('without the extension, a manual draft stays in DD and no server POST is made', async ({ page }) => {
   const serverPosts = await trackServerDanmakuPosts(page)
   const composer = await openComposer(page)
@@ -275,6 +618,7 @@ test('without the extension, a manual draft stays in DD and no server POST is ma
   await draft.fill('留在本页的弹幕')
   await composer.getByRole('button', { name: '发送', exact: true }).click()
   await expect(composer.getByTestId('composer-status')).toContainText('浏览器扩展')
+  await expect(composer.getByTestId('composer-status')).toHaveAttribute('data-result', 'rejected')
   await expect(draft).toHaveValue('留在本页的弹幕')
   expect(serverPosts).toHaveLength(0)
 })
@@ -295,6 +639,8 @@ test('own danmaku uses the medal and role from its room echo even if the send re
   await composer.getByRole('textbox', { name: '发送弹幕内容' }).fill(echo.text)
   await composer.getByRole('button', { name: '发送', exact: true }).click()
   await expect(flight).toHaveAttribute('data-own', 'true')
+  await expect(flight).not.toHaveAttribute('data-entry', /.+/)
+  await expect(page.getByTestId('composer-flight')).toHaveCount(0)
   await expect(flight.locator('.danmaku-flight-medal')).toHaveText('听众 26')
   await expect(flight.locator('.danmaku-flight-text')).toHaveCSS('color', 'rgb(232, 146, 255)')
   expect(posts).toHaveLength(0)
@@ -381,6 +727,7 @@ test('a removed room cancels a queued draft before another room releases the sen
   await page.getByRole('article', { name: '测试二台', exact: true }).hover()
   await page.getByRole('button', { name: '移除 测试二台', exact: true }).click()
   await expect(composer.getByTestId('composer-status')).toContainText('发送已取消')
+  await expect(page.getByTestId('composer-flight')).toHaveCount(0)
   await expect(input).toBeEnabled()
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
   await expect(page.getByTestId('room')).toHaveCount(2)
@@ -395,43 +742,242 @@ test('a removed room cancels a queued draft before another room releases the sen
   expect(posts).toEqual([])
 })
 
-test('a following wheel with its settings room gone cannot retarget a draft via its job button', async ({ page }) => {
-  const sent: BridgeSendPayload[] = []
-  const posts = await trackServerDanmakuPosts(page)
-  await installMockBridge(page, payload => {
-    sent.push(payload)
-    return { ok: true, messageId: '1812', cooldownMs: 60000 }
+const longWheelRooms = [
+  { ...rooms[0], id: '999999999991', name: '海盐的周末音乐直播间和小伙伴们一起弹琴合唱听风看海的音乐剧场特别联动频道' },
+  { ...rooms[1], id: '999999999992', name: '远山与星空超长中文昵称的第二间弹幕实验放映厅特别联动频道' },
+]
+
+// Locator.click() can scroll a clipped button into view and hide the bug.
+async function expectWheelAction(button: Locator) {
+  await expect(button).toBeEnabled()
+  await expect.poll(() => button.evaluate(el => {
+    const { left, right, top, height } = el.getBoundingClientRect()
+    return [left + 6, (left + right) / 2, right - 6].every(x =>
+      el.contains(document.elementFromPoint(x, top + height / 2)),
+    )
+  })).toBe(true)
+}
+
+for (const [width, height] of [[390, 420], [1440, 900]]) {
+  test(`a following wheel with its settings room gone keeps stop in view at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const [first, second] = longWheelRooms
+    const sent: BridgeSendPayload[] = []
+    const posts = await trackServerDanmakuPosts(page)
+    await installMockBridge(page, payload => {
+      sent.push(payload)
+      return { ok: true, messageId: '1812', cooldownMs: 60000 }
+    })
+    const composer = await openComposer(page, undefined, longWheelRooms)
+    const target = composer.getByRole('combobox', { name: '目标直播间' })
+    const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
+    const toggle = composer.getByRole('button', { name: '打开独轮车' })
+    await choose(target, second.id)
+    await toggle.click()
+    const wheel = composer.getByTestId('wheel-panel')
+    await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('跟随一台')
+    await wheel.getByRole('checkbox', { name: '跟随当前焦点房间' }).check()
+    await wheel.getByRole('button', { name: '启动独轮车' }).click()
+    const row = wheel.getByTestId('wheel-job-' + second.id)
+    const owner = row.getByRole('button', { name: /已发/ })
+    await expect(owner).toContainText(second.name + ' · 跟随 ' + first.name)
+    await expect(owner).toBeEnabled()
+    await expect.poll(() => sent.map(item => item.roomId)).toEqual([first.id])
+    await wheel.getByRole('button', { name: '关闭独轮车面板' }).click()
+    await choose(target, first.id)
+    await input.fill('一台的草稿')
+    await page.getByRole('article', { name: second.name, exact: true }).hover()
+    await page.getByRole('button', { name: '移除 ' + second.name, exact: true }).click()
+    await toggle.click()
+    await expect(owner).toBeVisible()
+    await expect(owner).toBeDisabled()
+    await expect(owner).toContainText(second.id + '（已移除） · 跟随 ' + first.name)
+    const stop = row.getByRole('button', { name: '停止 ' + second.id + '（已移除） · 跟随 ' + first.name + ' 独轮车' })
+    await expectWheelAction(stop)
+    expect(await wheel.evaluate(el => el.scrollLeft === 0 && el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+    const pill = page.getByTestId('wheel-running-pill')
+    const expand = pill.getByRole('button', { name: '展开面板' })
+    const quickStop = pill.getByRole('button', { name: '停止独轮车' })
+    await expectWheelAction(expand)
+    await expectWheelAction(quickStop)
+    if (width === 390) {
+      await quickStop.click()
+      await expect(pill).toHaveCount(0)
+      await page.getByRole('button', { name: '打开发送弹幕面板' }).click()
+    } else {
+      await expand.click()
+      await expectWheelAction(stop)
+      await stop.click()
+      await expect(row).toHaveCount(0)
+    }
+    await expect(target).toHaveAttribute('data-choice', first.id)
+    await expect(input).toHaveValue('一台的草稿')
+    expect(sent).toHaveLength(1)
+    expect(posts).toHaveLength(0)
   })
-  const composer = await openComposer(page)
+}
+
+async function startWheelPair(page: Page, channels: typeof rooms, followFirst = false) {
+  const posts = await trackServerDanmakuPosts(page)
+  const sent: string[] = []
+  await installMockBridge(page, payload => {
+    sent.push(payload.roomId)
+    return { ok: true, messageId: String(sent.length) }
+  })
+  const composer = await openComposer(page, undefined, channels)
   const target = composer.getByRole('combobox', { name: '目标直播间' })
-  const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
-  const toggle = composer.getByRole('button', { name: '打开独轮车' })
-  await choose(target, '1002')
-  await toggle.click()
   const wheel = composer.getByTestId('wheel-panel')
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('跟随一台')
-  await wheel.getByRole('checkbox', { name: '跟随当前焦点房间' }).check()
-  await wheel.getByRole('button', { name: '启动独轮车' }).click()
-  const row = wheel.getByTestId('wheel-job-1002')
-  const owner = row.getByRole('button', { name: /已发/ })
-  await expect(owner).toContainText('测试二台 · 跟随 测试一台')
-  await expect(owner).toBeEnabled()
-  await expect.poll(() => sent.map(item => item.roomId)).toEqual(['1001'])
-  await wheel.getByRole('button', { name: '关闭独轮车面板' }).click()
-  await choose(target, '1001')
-  await input.fill('一台的草稿')
-  await page.getByRole('article', { name: '测试二台', exact: true }).hover()
-  await page.getByRole('button', { name: '移除 测试二台', exact: true }).click()
-  await toggle.click()
-  await expect(owner).toBeVisible()
-  await expect(owner).toBeDisabled()
-  await expect(owner).toContainText('1002（已移除） · 跟随 测试一台')
-  await row.getByRole('button', { name: /停止/ }).click()
-  await expect(row).toHaveCount(0)
-  await expect(target).toHaveAttribute('data-choice', '1001')
-  await expect(input).toHaveValue('一台的草稿')
-  expect(sent).toHaveLength(1)
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  for (const room of channels.slice(0, 2)) {
+    await choose(target, room.id)
+    await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill(room.id)
+    await wheel.getByRole('spinbutton', { name: '独轮车基础间隔' }).fill('60')
+    if (followFirst && room === channels[0]) await wheel.getByRole('checkbox', { name: '跟随当前焦点房间' }).check()
+    await wheel.getByRole('button', { name: '启动独轮车' }).click()
+    await expect.poll(() => sent).toContain(room.id)
+  }
+  return { composer, wheel, pill: page.getByTestId('wheel-running-pill'), sent, posts }
+}
+
+async function expectWheelRoomId(button: Locator, roomId: string) {
+  const id = button.getByText(roomId, { exact: true })
+  await expect(id).toBeInViewport({ ratio: 1 })
+  expect(await id.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+}
+
+test('a narrow wheel distinguishes namesakes in both views and keeps all-stop reachable by keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 })
+  const channels = longWheelRooms.map(room => ({ ...room, name: longWheelRooms[0].name }))
+  const { composer, wheel, pill, posts } = await startWheelPair(page, channels)
+  // Start is at the bottom of the form. Return to the job list without scrolling sideways.
+  await wheel.hover({ position: { x: 8, y: 30 } })
+  await page.mouse.wheel(0, -1600)
+  await expect.poll(() => wheel.evaluate(el => el.scrollTop)).toBe(0)
+  expect(await wheel.evaluate(el => el.scrollLeft === 0 && el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  for (const room of channels) {
+    const row = wheel.getByTestId('wheel-job-' + room.id)
+    await expectWheelRoomId(row.getByRole('button', { name: /已发/ }), room.id)
+    await expectWheelAction(row.getByRole('button', { name: '停止 ' + room.name + ' ' + room.id + ' 独轮车', exact: true }))
+  }
+  await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+  for (const room of channels) {
+    const stop = pill.getByRole('button', { name: '停止 ' + room.name + ' ' + room.id + ' 独轮车', exact: true })
+    await expectWheelAction(stop)
+    await expectWheelRoomId(stop, room.id)
+  }
+  const stopAll = pill.getByRole('button', { name: '停止全部独轮车' })
+  await expectWheelAction(stopAll)
+  await pill.getByRole('button', { name: '展开面板' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(stopAll).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(pill).toHaveCount(0)
   expect(posts).toHaveLength(0)
+})
+
+test('a collapsed wheel leaves multi-focus controls clickable and stops only the chosen job', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const channels = [...longWheelRooms, pickerRooms[2]]
+  const [first, second] = channels
+  const { composer, wheel, pill, sent, posts } = await startWheelPair(page, channels, true)
+  const board = page.getByTestId('pane-board')
+  const select = (room: typeof first) => board.getByRole('article', { name: room.name, exact: true })
+    .getByRole('button', { name: '选择 ' + room.name, exact: true })
+  // The following job and the fixed job now share a target, but still have different owners.
+  await select(second).click()
+  const following = '停止 ' + first.name + ' · 跟随 ' + second.name + ' 独轮车'
+  const fixed = '停止 ' + second.name + ' 独轮车'
+  for (const name of [following, fixed]) await expectWheelAction(wheel.getByRole('button', { name, exact: true }))
+  await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+  for (const name of [following, fixed]) await expectWheelAction(pill.getByRole('button', { name, exact: true }))
+
+  const bar = page.getByTestId('multi-focus-island')
+  const expectGap = async () => {
+    await expect.poll(async () => {
+      const [upper, lower] = await Promise.all([bar.boundingBox(), pill.boundingBox()])
+      return upper && lower ? Math.round(lower.y - upper.y - upper.height) : null
+    }).toBe(8)
+  }
+  for (const room of channels) await select(room).click({ modifiers: ['Control'] })
+  await expectGap()
+  const focus = bar.getByRole('button', { name: '同屏聚焦 (3)' })
+  await expectWheelAction(focus)
+  await focus.click()
+  await expect(board.locator('[data-pinned="true"]')).toHaveCount(3)
+  await expectGap()
+  const sound = bar.getByTitle('切换到 ' + second.name + ' 声音焦点')
+  await expectWheelAction(sound)
+  await sound.click()
+  await expect(bar.locator('.focus-chip.is-active')).toContainText(second.name)
+  const stopFirst = pill.getByRole('button', { name: new RegExp('^停止 ' + first.name) })
+  await expectWheelAction(stopFirst)
+  await stopFirst.click()
+  await expect(pill.getByRole('button', { name: '停止独轮车', exact: true })).toBeVisible()
+  await expectGap()
+  await pill.getByRole('button', { name: '展开面板' }).click()
+  await expect(wheel.getByTestId('wheel-job-' + first.id)).toHaveCount(0)
+  const remaining = wheel.getByRole('button', { name: fixed, exact: true })
+  await expectWheelAction(remaining)
+  await remaining.click()
+  await expect(wheel.getByTestId('wheel-running-jobs')).toHaveCount(0)
+  expect(sent).toEqual([first.id, second.id])
+  expect(posts).toHaveLength(0)
+})
+
+test('a collapsed wheel keeps stop and multi-focus reachable as failed receipts stack and clear', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const channels = [pickerRooms[0], ...longWheelRooms]
+  const [live, first, second] = channels
+  const sent: string[] = []
+  const posts = await trackServerDanmakuPosts(page)
+  await installMockBridge(page, ({ roomId }) => {
+    sent.push(roomId)
+    return roomId === live.id ? { ok: true, messageId: '811' } : { ok: false, delivery: 'unknown', code: 'unavailable' }
+  })
+  const composer = await openComposer(page, undefined, channels)
+  const target = composer.getByRole('combobox', { name: '目标直播间' })
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  const wheel = composer.getByTestId('wheel-panel')
+  for (const room of channels) {
+    await choose(target, room.id)
+    await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill(room.id)
+    await wheel.getByRole('spinbutton', { name: '独轮车基础间隔' }).fill('60')
+    await wheel.getByRole('button', { name: '启动独轮车' }).click()
+    await expect.poll(() => sent).toContain(room.id)
+  }
+  await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+  const strip = page.getByTestId('danmaku-composer-collapsed')
+  const alerts = strip.getByTestId('wheel-alert')
+  await expect(alerts).toHaveCount(2)
+  for (const room of [first, second]) await expect(alerts.filter({ hasText: room.id })).toContainText('直播间核对')
+  for (const room of channels) {
+    await page.getByTestId('pane-board').getByRole('button', { name: '选择 ' + room.name, exact: true })
+      .click({ modifiers: ['Control'] })
+  }
+  const bar = page.getByTestId('multi-focus-island')
+  const expectClear = async () => {
+    await expect.poll(async () => {
+      const [above, below] = await Promise.all([bar.boundingBox(), strip.boundingBox()])
+      return above && below ? Math.round(below.y - above.y - above.height) : null
+    }).toBe(8)
+    await expectWheelAction(bar.getByRole('button', { name: '同屏聚焦 (3)' }))
+  }
+  await expectClear()
+  const stop = strip.getByRole('button', { name: '停止独轮车', exact: true })
+  await expectWheelAction(stop)
+  await stop.click()
+  await expect(strip.getByTestId('wheel-running-pill')).toHaveCount(0)
+  await expectClear()
+  await alerts.filter({ hasText: first.id }).getByRole('button', { name: '关闭独轮车提示' }).click()
+  await expect(alerts).toHaveCount(1)
+  await expect(alerts).toContainText(second.id)
+  await expectClear()
+  await alerts.getByRole('button', { name: '关闭独轮车提示' }).click()
+  await expect(strip).toHaveCount(0)
+  await expect.poll(() => bar.evaluate(el => el.parentElement?.style.getPropertyValue('--composer-height'))).toBe('')
+  expect(sent).toEqual(channels.map(room => room.id))
+  expect(posts).toEqual([])
 })
 
 test('the wheel retries the rate-limited line after retryAfterMs, follows focus and stops during a slow receipt', async ({ page }) => {
@@ -474,6 +1020,8 @@ test('the wheel retries the rate-limited line after retryAfterMs, follows focus 
   await expect.poll(() => sent.length).toBe(3)
   expect(sent[2]).toMatchObject({ roomId: '1002', text: '第二句' })
   await expect(wheel).toContainText('发送中')
+  await page.getByRole('article', { name: '测试一台', exact: true }).getByRole('button', { name: '选择 测试一台' }).click()
+  await expect(job).toContainText('跟随 测试二台 1002')
   await wheel.getByRole('button', { name: '停止独轮车' }).click()
   await choose(manualTarget, '1001')
   await composer.getByRole('textbox', { name: '发送弹幕内容' }).fill('另一房间手发')

@@ -27,3 +27,12 @@ export function containFrames(sx: number, sy: number, aspect: number): Keyframe[
     return { offset, transform: `scale(${fit / x},${fit / y})` }
   })
 }
+
+export function handleCardPointerMove(event: PointerEvent) {
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  el.style.setProperty('--mx', `${(((event.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`)
+  el.style.setProperty('--my', `${(((event.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`)
+}

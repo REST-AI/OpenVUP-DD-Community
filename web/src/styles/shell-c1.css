@@ -499,8 +499,9 @@
     bottom: calc(48px + var(--composer-height, 48px) + 8px);
   }
 
-  .wall.has-wheel-strip .focus-stage-bar.is-floating-island {
-    bottom: 90px;
+  .wall:has(> .composer-wheel-strip) .focus-stage-bar.is-floating-island {
+    bottom: calc(48px + var(--composer-height, 34px) + 8px);
+    transition-property: opacity;
   }
 
   /* Send status and tool popovers are absolutely positioned above the input. */
@@ -641,6 +642,9 @@
   background: var(--surface-1);
   border-color: var(--border-default);
 }
+
+/* Leave room for the first channel below the two volume controls. */
+#sidebar-panel-audio .sidebar-zone.is-hero-zone { min-height: 244px; }
 
 .sidebar-zone.is-tight-disclosure {
   padding: 4px 10px;
@@ -807,17 +811,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-/* Use the same range track and thumb as the audio panel, with aligned readouts. */
-.danmaku-options-hero .is-core input[type="range"] {
-  width: 100%;
-  min-width: 0;
-}
-
-.danmaku-options-hero .is-core > label:has(input[type="range"]) {
-  display: grid;
-  grid-template-columns: 4em minmax(0, 1fr) 54px;
 }
 
 .danmaku-options-hero .capability-note { margin: 0; }
@@ -990,9 +983,9 @@
     transform: none;
     margin-inline: auto;
   }
-  /* Allow the last room toolbar to scroll clear of a wrapped composer. */
-  .wall.has-composer-open { padding-bottom: var(--composer-height, 84px); }
-  .wall.has-composer-open :is(.tile, .tile-toolbar button) {
+  /* Let the last toolbar scroll clear of either bottom panel. */
+  .wall:is(.has-composer-open, :has(> .composer-wheel-strip)) { padding-bottom: var(--composer-height, 84px); }
+  .wall:is(.has-composer-open, :has(> .composer-wheel-strip)) :is(.tile, .tile-toolbar button) {
     scroll-margin-bottom: calc(88px + var(--composer-height, 84px));
   }
   .wall :is(.danmaku-composer, .composer-wheel-strip) {

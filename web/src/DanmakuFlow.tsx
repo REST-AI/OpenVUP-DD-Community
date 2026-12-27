@@ -1,3 +1,4 @@
+import type { OwnReceipt } from './danmaku-entry.ts'
 import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
 import { copyText } from './clipboard.ts'
 import { FlowTracks, type FlowItem, type RoomLabels } from './danmaku-flow-tracks.ts'
@@ -20,7 +21,7 @@ export type FlowProps = {
   skipRequest?: number
   overlay?: boolean
   allowSuperChatInline?: boolean
-  ownMessageIds?: ReadonlySet<string>
+  ownReceipts?: ReadonlyMap<string, OwnReceipt>
   renderer?: WallRenderer
 }
 
@@ -72,7 +73,7 @@ export function DanmakuFlow(props: FlowProps) {
         skipRequest={props.skipRequest}
         overlay={props.overlay}
         allowSuperChatInline={props.allowSuperChatInline}
-        ownMessageIds={props.ownMessageIds}
+        ownReceipts={props.ownReceipts}
         renderer={props.renderer}
       />
     </Show>
@@ -299,9 +300,9 @@ function DanmakuTracks(props: FlowProps) {
   )
 
   createEffect(
-    () => ({ manager: tracks(), ownMessageIds: props.ownMessageIds }),
-    ({ manager, ownMessageIds }) => {
-      manager?.markOwn(ownMessageIds)
+    () => ({ manager: tracks(), ownReceipts: props.ownReceipts }),
+    ({ manager, ownReceipts }) => {
+      manager?.markOwn(ownReceipts)
     },
   )
 
@@ -340,11 +341,12 @@ function DanmakuTracks(props: FlowProps) {
         (!filter || filter === message.roomId)
         && (message.amount === undefined || allowSuperChat),
       )
-      const ownSet = props.ownMessageIds
+      const receipts = props.ownReceipts
       const items = (lastTotal === undefined ? matching.slice(0, 24) : matching).reverse().flatMap(message => {
         const room = roomMap.get(message.roomId)
-        const own = Boolean(message.messageId && ownSet?.has(`${message.roomId}:${message.messageId}`))
-        return room ? [{ message, room, count: 1, showEmotes: Boolean(filter), own }] : []
+        const receipt = message.messageId ? receipts?.get(`${message.roomId}:${message.messageId}`) : undefined
+        const live = props.overlay && lastTotal !== undefined
+        return room ? [{ message, room, count: 1, showEmotes: Boolean(filter), own: !!receipt, live, entry: live ? receipt : undefined }] : []
       })
       manager.add(items, lastTotal === undefined ? 0 : Math.max(0, received - messages.length))
     },

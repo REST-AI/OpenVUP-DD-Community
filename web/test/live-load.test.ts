@@ -5,6 +5,7 @@ import { defaultSetup, parseSetup } from '../src/danmaku-setup.ts'
 import type { LiveChannel } from '../src/live-danmaku.ts'
 import {
   planFollowCandidateBatches,
+  planSavedRooms,
   resolveQuickJoinChannels,
 } from '../src/live-load.ts'
 
@@ -22,6 +23,19 @@ const channel = (id: string, live: boolean | null, playback?: string): LiveChann
   title: '',
   live,
   playback,
+})
+
+test('startup prunes only confirmed offline IDs and preserves saved order across partial responses', () => {
+  const ids = ['101', '102', '103', '104', '105']
+  const response = [
+    channel('105', true), channel('104', null), channel('102', false, 'stale'),
+    channel('101', true, 'playing'), channel('999', true, 'extra'),
+  ]
+  assert.deepEqual(planSavedRooms(ids, response, false), {
+    savedIds: ['101', '103', '104', '105'], rooms: [response[3], response[0]],
+  })
+  assert.deepEqual(planSavedRooms(ids, response, true).rooms, [response[3], response[1], response[0]])
+  assert.deepEqual(planSavedRooms(['102'], response, true), { savedIds: [], rooms: [] })
 })
 
 test('planFollowCandidateBatches preserves original order of live and unknown-status follows, skips offline, and batches by limit', () => {

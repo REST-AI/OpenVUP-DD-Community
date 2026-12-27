@@ -479,14 +479,14 @@ export function ControlPanel(props: {
 
             <div class="sidebar-zone is-hero-zone">
               <div class="sidebar-zone-head">
-                <span class="sidebar-zone-title">弹幕阅读参数与盯防</span>
-                <Show when={setup().highlightUids.length > 0}>
-                  <span class="sidebar-zone-meta">盯防 {setup().highlightUids.length} 人</span>
-                </Show>
+                <span class="sidebar-zone-title">弹幕阅读参数</span>
               </div>
               <div class="sidebar-zone-scroll">
                 <DanmakuOptions
                   layout="inline-hero"
+                  bank={props.liveRooms.ddEngine.uidBank}
+                  onHighlightChange={props.navigation.setHighlightUids}
+                  active={showControls() && sidebarTab() === 'danmaku'}
                   setup={setup()}
                   update={updateSetup}
                   labels={liveLabels()}
@@ -623,6 +623,7 @@ export function ControlPanel(props: {
                                 label={room().name + ' 音量'}
                                 value={Math.round((volume() ?? 0) * 100)}
                                 compact
+                                muted={mutes().has(room().id)}
                                 max={100}
                                 onChange={value => setTrackVolume(room().id, value / 100)}
                               />

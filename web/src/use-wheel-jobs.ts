@@ -25,7 +25,7 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
     }))
   }
 
-  function stopWheelJob(jobRoomId: string, reason?: string) {
+  function stopWheelJob(jobRoomId: string, reason?: string, alert?: string) {
     const runtime = wheelRuntimes.get(jobRoomId)
     if (runtime) {
       runtime.controller.abort()
@@ -41,6 +41,7 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
       nextAt: undefined,
       lastLine: prev?.lastLine ?? '',
       note: reason ?? prev?.note ?? '',
+      alert,
     }))
   }
 
@@ -115,6 +116,7 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
       boundAccountUid: prev?.boundAccountUid,
       sentCount: prev?.sentCount ?? runtime.sentRef,
       nextAt,
+      lastTarget: prev?.lastTarget,
       lastLine: prev?.lastLine ?? '',
       note: prev?.note ?? '',
     }))
@@ -198,6 +200,8 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
     const expectedUid = desktopExpectedAccountUid(snapshot.boundAccountUid)
     const sendPayload = expectedUid ? { ...resolved.payload, accountUid: expectedUid } : resolved.payload
 
+    const destination = untrack(() => props.rooms.find(r => r.biliId === effectiveId)?.name)
+    const label = destination ? `${destination} ${effectiveId}` : effectiveId
     let skippedBeforeDispatch: 'retarget' | 'conflict' | 'edited' | undefined
     const result = await props.sendQueue.enqueue<SendDanmakuResult>({
       priority: 'wheel',
@@ -237,27 +241,42 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
       },
       // Stopping the timer can cancel a queued turn. A dispatched send retains the
       // shared slot through its receipt so another room cannot race the same account.
-      run: () => sendDanmaku(sendPayload),
+      run: () => {
+        // The first turn can run before the job view is published. Read the
+        // pending state in the setter so a stale countdown cannot replace it.
+        if (snapshot.followFocus) {
+          setWheelJobs(previous => {
+            const job = previous[jobRoomId]
+            return job?.running ? { ...previous, [jobRoomId]: { ...job, lastTarget: label } } : previous
+          })
+        }
+        return sendDanmaku(sendPayload)
+      },
       onCancelled: reason => ({ ok: false, code: 'unavailable', error: reason }),
     }).catch(() => unknownSendFailure)
 
+    if (composerLifetime.signal.aborted) return
     if (result.ok) {
-      snapshot.onDanmakuSent?.({ roomId: effectiveId, messageId: result.messageId, text: resolved.payload.text })
+      snapshot.onDanmakuSent?.({ source: 'wheel', roomId: effectiveId, messageId: result.messageId, text: resolved.payload.text })
     }
+    const failure = result.ok ? '' : result.delivery === 'unknown' && !result.error.includes('直播间核对')
+      ? `「${label}」发送结果未知，请到直播间核对后再发。原因：${result.error}`
+      : `「${label}」${result.error}`
     if (signal.aborted || wheelRuntimes.get(jobRoomId) !== runtime) {
       const stopped = wheelJobs()[jobRoomId]
-      if (stopped && !stopped.running && !composerLifetime.signal.aborted) {
+      if (stopped && !stopped.running) {
         if (result.ok) {
           updateWheelJob(jobRoomId, () => ({
             ...stopped,
             sentCount: stopped.sentCount + 1,
             lastLine: resolved.payload.text,
-            note: `${stopped.note} 最后一条已收到成功回执。`,
+            note: `${stopped.note} 最后一条「${label}」已收到成功回执。`,
           }))
         } else if (result.delivery === 'unknown') {
           updateWheelJob(jobRoomId, () => ({
             ...stopped,
-            note: `已停止。最后一条发送结果未知，请到直播间核对。原因：${result.error}`,
+            note: `已停止。最后一条${failure}`,
+            alert: failure,
           }))
         }
       }
@@ -292,26 +311,27 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
         sentCount: runtime.sentRef,
         nextAt: undefined,
         lastLine: resolved.payload.text,
-        note: `已发送：${resolved.payload.text}`,
+        lastTarget: label,
+        note: `已发往「${label}」：${resolved.payload.text}`,
       }))
       if (latestCfg.maxCount > 0 && runtime.sentRef >= latestCfg.maxCount) {
-        stopWheelJob(jobRoomId, `已发送 ${latestCfg.maxCount} 条，独轮车已完成。`)
+        stopWheelJob(jobRoomId, `已发送 ${latestCfg.maxCount} 条，独轮车已完成。最后一条发往「${label}」。`)
         return
       }
       const nextDelay = Math.max(result.cooldownMs ?? 0, computeWheelDelayMs(latestCfg.interval, latestCfg.jitter))
       scheduleWheelTurn(jobRoomId, runtime, nextDelay)
     } else {
       if (result.delivery === 'unknown') {
-        stopWheelJob(jobRoomId, `已停止。请到直播间核对后再发。原因：${result.error}`)
+        stopWheelJob(jobRoomId, `已停止。${failure}`, failure)
         return
       }
       runtime.failures += 1
       if (result.code !== 'rate-limited') {
-        stopWheelJob(jobRoomId, `已停止：${result.error}`)
+        stopWheelJob(jobRoomId, `已停止：${failure}`, failure)
         return
       }
       if (runtime.failures >= 3) {
-        stopWheelJob(jobRoomId, `连续失败 3 次已自动停机：${result.error}`)
+        stopWheelJob(jobRoomId, `连续失败 3 次已自动停机：${failure}`, failure)
         return
       }
       const latestCfg = untrack(() => getWheelConfig(jobRoomId))
@@ -323,7 +343,7 @@ export function useWheelJobs(props: ComposerProps, state: ComposerState) {
         sentCount: runtime.sentRef,
         nextAt: undefined,
         lastLine: prev?.lastLine ?? '',
-        note: `发送受阻（${runtime.failures}/3），退避重试：${result.error}`,
+        note: `发送受阻（${runtime.failures}/3），退避重试：${failure}`,
       }))
       const backoff = Math.max(result.retryAfterMs ?? 0, computeWheelDelayMs(latestCfg.interval + 4, latestCfg.jitter))
       scheduleWheelTurn(jobRoomId, runtime, backoff)

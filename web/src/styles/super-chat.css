@@ -1,4 +1,4 @@
-/* ── Live Super Chat Stack (Apple Notification Stack Frosted Glass) ──────── */
+/* ── Live Super Chat Stack (Liquid Glass × Linear) ──────── */
 .sc-count-badge {
   font-style: normal;
   min-width: 16px;
@@ -15,249 +15,345 @@
   font-variant-numeric: tabular-nums;
 }
 
+
+/* The scene supplies the ambient colour. Tier colours stay on the price
+   and glint, independent of the incoming platform colour. */
+.sc-stack, .superchat-panel {
+  --sc-ink: #f5f5f7;
+  --sc-detail: #b3b5bd;
+  --sc-link: #91c7ff;
+  --sc-base: #9fc7ff;
+  --sc-mid: #f4ce7b;
+  --sc-high: #ff9b99;
+  --sc-track: #b6b8bf;
+  --sc-rail: #ffffff15;
+  --sc-glass: linear-gradient(120deg, #18191bf5, #0d0e10f5);
+  --sc-filter: blur(28px) saturate(.25);
+  --sc-lift: 0 12px 32px -12px #0005, inset 0 1px #ffffff30, 0 0 0 1px #ffffff24;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="light"] :is(.sc-stack, .superchat-panel) {
+  --sc-ink: #17181c;
+  --sc-detail: #373941;
+  --sc-link: #00468e;
+  --sc-base: #104585;
+  --sc-mid: #703b00;
+  --sc-high: #93202a;
+  --sc-track: #545862;
+  --sc-rail: #13141726;
+  --sc-glass: linear-gradient(135deg, rgb(255 255 255 / 54%), rgb(246 248 252 / 41%));
+  --sc-filter: blur(20px) saturate(.88) contrast(.8) brightness(1.1);
+  --sc-lift: 0 12px 32px -12px #0003, inset 0 1px #ffffffdb, 0 0 0 1px #191a1f19;
+  --sc-price-fill: #ffffff80;
+}
+
+/* Keep the scene visible through the light history dialog. */
+:root[data-theme="light"] .dialog.superchat-panel::backdrop {
+  background: rgb(12 16 29 / 15%);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+:root[data-theme="light"] .sc-stack-btn,
+:root[data-theme="light"] .superchat-panel :is(.dialog-head .icon-button, .dd-choice, .dd-choice-arrow) {
+  color: var(--sc-ink);
+}
+:root[data-theme="light"] .superchat-panel > .dd-choice:not(:hover, [aria-expanded="true"]) {
+  background: rgb(255 255 255 / 20%);
+}
+.sc-event.is-tier-B { --sc-accent: var(--sc-base); }
+.sc-event.is-tier-A { --sc-accent: var(--sc-mid); }
+.sc-event.is-tier-S { --sc-accent: var(--sc-high); }
+
 .video-wall-stage > .sc-stack {
   position: absolute;
   top: 12px;
   right: 12px;
   z-index: 9;
-  width: min(332px, calc(100% - 24px));
-  pointer-events: none;
+  width: min(358px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: hidden;
 }
-
-.danmaku-main > .sc-stack {
-  position: relative;
-  z-index: 4;
-  margin-bottom: 10px;
+.video-wall-stage > .sc-stack, .dialog.superchat-panel {
+  border: none;
+  border-radius: 18px;
+  background: var(--sc-glass);
+  -webkit-backdrop-filter: var(--sc-filter);
+  backdrop-filter: var(--sc-filter);
+  box-shadow: var(--sc-lift);
 }
-
-.danmaku-superchats > .sc-stack {
-  position: relative;
-  z-index: 2;
-  min-height: 0;
+.sc-stack {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  color: var(--sc-ink);
 }
+.danmaku-main > .sc-stack { position: relative; z-index: 4; margin-bottom: 10px; }
+.danmaku-superchats > .sc-stack .sc-stack-cards { max-height: min(34dvh, 260px); }
+/* The standalone section already supplies its own title, count and history. */
+.danmaku-superchats .sc-stack-title,
+.danmaku-superchats .sc-stack-btn:not([aria-expanded]),
+.danmaku-superchats .sc-stack-header:not(:has([aria-expanded])) { display: none; }
+.danmaku-superchats .sc-stack-actions { margin-inline-start: auto; }
+.danmaku-superchats .sc-stack-cards { margin-inline: -8px; }
 
-.danmaku-superchats > .sc-stack .sc-stack-cards {
-  max-height: min(34dvh, 260px);
-}
-
-.sc-stack-header {
+.sc-stack-header, .sc-stack-title, .sc-stack-actions, .sc-stack-btn, .sc-card-dismiss {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  pointer-events: auto;
-}
-
-.sc-stack-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-glass-strong);
-  backdrop-filter: blur(28px) saturate(1.8);
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  box-shadow: var(--shadow-sm);
-}
-
-.sc-stack-title svg { color: var(--status-warn); }
-
-.sc-stack-actions {
-  display: inline-flex;
   align-items: center;
   gap: 4px;
 }
-
-.sc-stack-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-default);
-  background: var(--surface-glass-strong);
-  backdrop-filter: blur(28px) saturate(1.8);
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 540;
+.sc-stack-header {
+  flex: none;
+  justify-content: space-between;
+  padding: 10px 8px 0 14px;
+  font-size: 12px;
+  font-weight: 580;
 }
-
-.sc-stack-btn:hover { background: var(--press-wash); border-color: var(--border-strong); }
-
-.sc-stack-cards {
-  position: relative;
+.sc-stack-btn, .sc-card-dismiss, .sc-card-room {
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--sc-detail);
+  font-size: 11px;
+  font-weight: 520;
+}
+.sc-stack-btn, .sc-card-dismiss {
+  height: 25px;
+  justify-content: center;
+  padding: 0 6px;
+}
+.sc-card-dismiss { width: 24px; flex: none; margin-inline-end: -6px; }
+.sc-stack-btn:hover, .sc-card-dismiss:hover {
+  color: var(--sc-ink);
+  background: var(--hover-wash);
+}
+.sc-stack-cards, .superchat-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  max-height: min(50dvh, 420px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-bottom: 10px;
-  pointer-events: auto;
-  scrollbar-width: thin;
+  gap: 8px;
+  padding: 10px;
 }
-
-.sc-stack:not(.is-expanded) .sc-stack-cards {
-  overflow: visible;
-  padding-bottom: 14px;
+.sc-stack-cards { max-height: min(54dvh, 440px); }
+.sc-stack-cards:focus-visible { outline-offset: -2px; }
+.sc-event.studio-glass-card { gap: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .sc-card { animation: sc-card-in var(--duration-normal) var(--snappy-ease) both; }
 }
-
-.sc-stack-depth {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 4px;
-  height: 22px;
-  border-radius: 12px;
-  border: 1px solid var(--border-default);
-  background: var(--surface-glass-strong);
-  backdrop-filter: blur(24px);
-  pointer-events: none;
-}
-
-.sc-depth-1 { transform: translateY(-2px) scale(0.96); opacity: 0.72; z-index: 0; }
-.sc-depth-2 { transform: translateY(4px) scale(0.92); opacity: 0.44; z-index: -1; }
-
-.sc-card {
-  position: relative;
-  flex: none;
-  z-index: 1;
-  overflow: hidden;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--sc-accent) 46%, rgba(255, 255, 255, 0.16));
-  background:
-    linear-gradient(135deg, var(--sc-surface) 0%, rgba(16, 17, 23, 0.72) 100%),
-    var(--surface-glass-strong);
-  backdrop-filter: blur(36px) saturate(1.9);
-  -webkit-backdrop-filter: blur(36px) saturate(1.9);
-  box-shadow: var(--shadow-glass), var(--specular-top);
-  color: #f8f9fc;
-  animation: sc-card-in 240ms var(--snappy-ease) both;
-}
-
-:root[data-theme="light"] .sc-card {
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--sc-accent) 18%, rgba(255, 255, 255, 0.88)) 0%, rgba(255, 255, 255, 0.86) 100%);
-  color: var(--text-primary);
-}
-
 @keyframes sc-card-in {
   from { opacity: 0; transform: translateY(-8px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
 
-.sc-card-head {
+/* The studio hover sheen sits at z-index 1 below the reading surface. */
+.sc-event > :not(.studio-prism-glint) { position: relative; z-index: 2; }
+.sc-card-head, .superchat-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 8px 5px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 11.5px;
+  gap: 8px;
 }
-
-:root[data-theme="light"] .sc-card-head { border-bottom-color: rgba(0, 0, 0, 0.06); }
-
-.sc-card-room {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: inherit;
-  font-weight: 640;
-  min-width: 0;
-  max-width: 115px;
-}
-
-.sc-card-room i { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-.sc-card-room span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-card-room:hover:not(:disabled) { text-decoration: underline; }
-
 .sc-card-avatar {
-  width: 16px;
-  height: 16px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  position: relative;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  object-fit: cover;
-  flex-shrink: 0;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-}
-
-.sc-card-sender {
-  color: rgba(240, 244, 255, 0.72);
-  font-size: 11px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1;
+  background: var(--sc-rail);
+  color: var(--sc-ink);
+  font-size: 12px;
 }
-
-:root[data-theme="light"] .sc-card-sender { color: var(--text-secondary); }
-
+.sc-card-avatar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--si-img-ring);
+}
+.sc-card-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.sc-identity, .sc-figures {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+}
+.sc-identity { flex: 1; min-width: 0; }
+.sc-figures { flex: none; align-items: flex-end; }
+.sc-card-sender, .sc-card-room span, .sc-identity .dd-room-label span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sc-card-sender {
+  color: var(--sc-ink);
+  font-size: 12.8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.sc-card-room, .superchat-panel .sc-identity .dd-room-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  height: 16px;
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 480;
+  color: var(--sc-detail);
+}
+.sc-identity svg { flex: none; }
+.sc-card-room:hover { color: var(--sc-link); }
+.sc-card-room:hover span { text-decoration: underline; }
 .sc-card-price {
   color: var(--sc-accent);
-  font-size: 12.5px;
-  font-weight: 720;
-  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, currentColor 9%, var(--sc-price-fill, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
   white-space: nowrap;
 }
-
-.sc-card-timer {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: rgba(240, 244, 255, 0.65);
-  font-variant-numeric: tabular-nums;
+.sc-card-timer, .superchat-meta time {
+  color: var(--sc-detail);
+  font: 510 11px/18px var(--font-mono);
   white-space: nowrap;
 }
-
-:root[data-theme="light"] .sc-card-timer { color: var(--text-muted); }
-
-.sc-card-dismiss {
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.10);
-  color: inherit;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.sc-card-dismiss:hover { background: rgba(255, 255, 255, 0.22); }
-
-.sc-card-body {
+.sc-card-body, .superchat-list .superchat-text {
   margin: 0;
-  padding: 7px 10px 9px;
-  font-size: 12.5px;
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 12px;
   line-height: 1.45;
+  color: var(--si-text-body);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
-
+.sc-card-body { user-select: text; }
 .sc-card-progress {
-  height: 2.5px;
-  background: rgba(255, 255, 255, 0.12);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--sc-rail);
   overflow: hidden;
 }
-
 .sc-card-progress > span {
   display: block;
-  width: 100%;
   height: 100%;
-  background: var(--sc-accent);
+  background: var(--sc-track);
   transform-origin: left;
   transition: transform 950ms linear;
 }
+
+.dialog.superchat-panel {
+  width: min(92vw, 490px);
+  padding: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--sc-ink);
+}
+.superchat-panel .dialog-head { padding-inline: 16px 10px; min-height: 30px; margin: 0; }
+.superchat-panel .dialog-head h2 { font-size: 13px; }
+.superchat-panel > .dd-choice {
+  position: absolute;
+  top: 13px;
+  right: 48px;
+  max-width: calc(100% - 140px);
+  background: var(--si-subtle);
+  box-shadow: none;
+}
+.superchat-panel > .dd-choice :is(.dd-choice-global, .dd-choice-id) { display: none; }
+.superchat-panel .superchat-empty { text-align: center; color: var(--sc-detail); margin: 18px 0 30px; }
+.superchat-list {
+  max-height: min(58dvh, 480px);
+  list-style: none;
+  padding: 12px;
+  margin: 0;
+  container-type: inline-size;
+}
+.superchat-list:empty { display: none; }
+
+/* Name and UID share a button. Its second line replaces the room in place,
+   so the pointer can move down to Copy without crossing a dead zone. */
+.sc-name.studio-name-btn {
+  position: relative;
+  overflow: visible;
+  padding: 0;
+  margin: 0;
+}
+.sc-name:is(:hover, :focus-visible) { box-shadow: 0 0 0 3px var(--si-hover); }
+.sc-uid {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 6px;
+  visibility: hidden;
+  white-space: nowrap;
+  color: var(--sc-detail);
+  background: var(--si-subtle);
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+  font: 550 11px var(--font-mono);
+}
+/* Once revealed, bridge the diagonal from a short name to a longer UID.
+   Empty space next to the name must not activate the tag on its own. */
+.sc-name:hover .sc-uid::before {
+  content: "";
+  position: absolute;
+  inset: -17px 0 100%;
+}
+.sc-name:is(:hover, :focus-visible) .sc-uid { visibility: visible; }
+.sc-name:is(:hover, :focus-visible) + .dd-room-label { visibility: hidden; }
+.sc-name[data-copied] .sc-uid { color: var(--si-ok-text); }
+/* Keep the full UID and timestamp apart in a narrow history window. */
+@container (max-width: 316px) {
+  .sc-uid { font-size: 10px; padding-inline: 3px; gap: 3px; }
+}
+@container (max-width: 290px) {
+  .superchat-meta .sc-card-avatar { display: none; }
+}
+
+/* Leave the icon outside the text measure. A hover never adds a line. */
+.superchat-list .superchat-text {
+  position: relative;
+  align-self: flex-start;
+  max-width: calc(100% - 23px);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-text-icon {
+  position: absolute;
+  top: -2px;
+  left: 100%;
+  width: 23px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  visibility: hidden;
+  color: var(--sc-detail);
+}
+.superchat-text:is(:hover, :focus-visible) {
+  background: var(--si-hover);
+  box-shadow: 0 0 0 3px var(--si-hover);
+}
+.superchat-text:is(:hover, :focus-visible) .sc-text-icon { visibility: visible; }
+.sc-name[data-copied]:is(:hover, :focus-visible) .sc-card-sender,
+.superchat-text.is-copied:is(:hover, :focus-visible) .sc-text-icon {
+  color: var(--si-ok-text);
+}
+.superchat-list button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

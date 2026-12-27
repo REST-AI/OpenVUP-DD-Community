@@ -10,7 +10,8 @@ import { readRoomEntry } from './room-entry.ts'
 import { createRoomSubscriptions } from './room-subscriptions.ts'
 import { createRoomTitleMonitor } from './room-title-monitor.ts'
 import { createRoomStatusMonitor } from './room-status-monitor.ts'
-import { incomingJson, incomingSetup, loginUrl, readSetup, saveSetup, session } from './dd-account.ts'
+import { incomingJson, incomingSetup, loginUrl, readSetup, saveSetup, session, SetupConflict } from './dd-account.ts'
+import { maxHighlightUids } from '../src/danmaku-setup.ts'
 import { createFollowedAccounts, FollowingError } from './followed-accounts.ts'
 import { createAnchorSearch, SearchBusy } from './anchor-search.ts'
 import { createHandoff } from './dd-handoff.ts'
@@ -472,8 +473,14 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
         if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? '')) return json(response, 415, { error: '配置必须使用 JSON' })
         let setup
         try { setup = await incomingSetup(request) } catch { return json(response, 400, { error: '配置格式无效' }) }
-        await saveSetup(setupDirectory, identity.user.id, setup)
-        return json(response, 200, { mode: 'account', user: identity.user, setup })
+        try {
+          const saved = await saveSetup(setupDirectory, identity.user.id, setup)
+          return json(response, 200, { mode: 'account', user: identity.user, setup: saved })
+        } catch (error) {
+          if (!(error instanceof SetupConflict)) throw error
+          return json(response, 409, { error: error.message, user: identity.user,
+            setup: await readSetup(setupDirectory, identity.user.id) })
+        }
       }
       return json(response, 200, { mode: 'account', user: identity.user, setup: await readSetup(setupDirectory, identity.user.id) })
     }
@@ -486,7 +493,7 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       if (!scope) return json(response, 429, { error: '事件引擎会话数已满' })
       const ddEngine = scope.engine
       const parseHighlightParam = () => new Set(
-        (url.searchParams.get('highlightUids') ?? '').split(',', 1024).flatMap(raw => {
+        (url.searchParams.get('highlightUids') ?? '').split(',', maxHighlightUids).flatMap(raw => {
           const uid = normalizeBiliUid(raw)
           return uid ? [uid] : []
         }),

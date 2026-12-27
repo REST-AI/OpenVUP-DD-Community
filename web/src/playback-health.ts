@@ -39,10 +39,13 @@ export class PlaybackHealth {
     this.intervals = []
   }
 
+  // Count from completion. A slow directory lookup must not spend the
+  // cooldown while it is still in flight or reuse losses for another lookup.
   attempted(now: number, manual: boolean) {
     if (manual) this.attempts = 0
     this.nextRetry = now + delays[Math.min(this.attempts++, delays.length - 1)]
     this.stable = 0
+    this.intervals = []
   }
 
   remaining(now: number) {
@@ -80,6 +83,7 @@ export class PlaybackHealth {
     }
     if (!slow) return 'wait'
 
+    const alreadyImpaired = this.impairedSince !== undefined
     this.impairedSince ??= now - elapsed
     let recentLoss = 0, totalLoss = 0, consecutive = 0, episodes = 0
     for (const step of this.intervals) {
@@ -94,7 +98,9 @@ export class PlaybackHealth {
     // interval, never on a stream which has already resumed normal playback.
     const sustained = now - this.impairedSince >= refreshAfter
       && recentLoss >= refreshAfter * .55
-    const repeated = episodes >= 3 && totalLoss >= 8_000
+    // After playback has recovered, require confirmation of a new stall.
+    // Intermittent trickles without two good seconds still accumulate.
+    const repeated = alreadyImpaired && episodes >= 3 && totalLoss >= 8_000
     if (sustained || repeated) return request
     if (!this.nudged && consecutive >= softAfter) {
       this.nudged = true

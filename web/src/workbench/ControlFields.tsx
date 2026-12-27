@@ -104,12 +104,13 @@ export function ControlSlider(props: {
   value: number
   max: number
   compact?: boolean
+  muted?: boolean
   onChange: (value: number) => void
 }) {
   return (
-    <label class={props.compact ? 'slider-label track-volume' : 'slider-label'}>
+    <label data-muted={props.muted || undefined} class={props.compact ? 'slider-label track-volume' : 'slider-label'}>
       <Show when={!props.compact}>
-        <span>{props.label}<output>{props.value}%</output></span>
+        <span>{props.label}<Show when={props.max !== 100}><small>上限 {props.max}%</small></Show><output>{props.value}%</output></span>
       </Show>
       <input
         type="range"
@@ -118,6 +119,7 @@ export function ControlSlider(props: {
         value={props.value}
         style={rangeFill(props.value, 0, props.max)}
         aria-label={props.label}
+        aria-valuetext={props.value + '%' + (props.muted ? '，已静音' : '')}
         onInput={event => props.onChange(+event.currentTarget.value)}
       />
       <Show when={props.compact}><output>{props.value}%</output></Show>

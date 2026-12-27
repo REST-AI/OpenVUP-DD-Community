@@ -13,9 +13,9 @@ import { readActiveSuperChats, readComment, readSuperChat } from '../server/bili
 import { parseBiliJson } from '../server/bilibili-json.ts'
 import { readGifts } from '../server/live-gifts.ts'
 import { readRoomEntry } from '../server/room-entry.ts'
-import { readSetup, saveSetup, session } from '../server/dd-account.ts'
+import { readSetup, saveSetup, session, writeAccountJson } from '../server/dd-account.ts'
 import { commentParts, normalizeBiliUid, parseLiveGift, parseRoomId, parseRoomIds } from '../src/live-danmaku.ts'
-import { defaultSetup, mergeMessages, parseSetup, roomLabels, setupForRoom } from '../src/danmaku-setup.ts'
+import { defaultSetup, maxHighlightUids, mergeMessages, parseSetup, roomLabels, setupForRoom } from '../src/danmaku-setup.ts'
 import { backendHttp } from './backend-http.ts'
 
 test('cross-pane preference is independent of the master switch and preserves legacy visibility', () => {
@@ -510,6 +510,16 @@ test('validates display settings and assigns non-conflicting default colors', ()
   assert.equal(labels.get('102')?.font, 'mono')
 })
 
+test('every watch font size round-trips globally and per room, including small sizes and old large presets', () => {
+  assert.equal(parseSetup({}).size, 18)
+  assert.equal(parseSetup({ size: 0 }).size, 1)
+  for (let size = 1; size <= 34; size++) {
+    const setup = parseSetup({ size, roomOverrides: { '101': { size: 35 - size } } })
+    assert.equal(setupForRoom(setup, '102').size, size)
+    assert.equal(setupForRoom(setup, '101').size, 35 - size)
+  }
+})
+
 test('remembers room overrides without pinning inherited settings or losing false and zero', () => {
   const setup = parseSetup({ area: 75, speed: 170, bold: true, roomOverrides: {
     '101': { area: 25, opacity: 0, bold: false, font: 'notoLight' },
@@ -631,6 +641,98 @@ test('reads modern user.base.name nicknames and preserves >2^53 numeric UIDs fro
   assert.equal(mixed.unsafe, '9007199254740993')
   assert.equal(typeof mixed.float, 'number')
   assert.equal(typeof mixed.neg, 'number')
+})
+
+test('account setup merges concurrent UID and room edits without accepting stale or over-limit lists', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dd-setup-merge-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const url = await backendHttp(t, createLiveMiddleware(undefined, {
+    requireLogin: true, setupDirectory: directory,
+    verifySession: async () => ({ status: 200, user: { id: 'alice', name: 'Alice' } }),
+  }))
+  const put = (body: object, owner = 'alice') => fetch(url + 'setup', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-DD-Account': owner },
+    body: JSON.stringify(body),
+  })
+  const old = { ...defaultSetup, highlightUids: ['10000'] }
+  const roomOverrides = { '8101': { size: 26 } }
+  const uids = ['10000', '99998']
+  const change = (previousHighlightUids: string[], highlightUids: string[]) => ({
+    ...old, previousHighlightUids, highlightUids, changedFields: ['highlightUids'],
+  })
+  assert.equal((await put(old)).status, 200) // Legacy full PUT
+  assert.equal((await put(old, 'bob')).status, 409)
+  assert.equal((await put({ ...old, changedFields: ['constructor'] })).status, 400)
+  const responses = await Promise.all([
+    put({ ...old, changedFields: ['roomOverrides'], roomOverrides }),
+    put(change(old.highlightUids, uids)),
+  ])
+  for (const response of responses) assert.equal(response.status, 200)
+  const merged = { ...old, roomOverrides, highlightUids: uids }
+  assert.deepEqual(await readSetup(directory, 'alice'), merged)
+  const stale = await put(change(old.highlightUids, ['10000', '99999']))
+  assert.equal(stale.status, 409)
+  assert.deepEqual((await stale.json()).setup, merged)
+
+  const oversized = Array.from({ length: maxHighlightUids + 2 }, (_, i) => String(10000 + i))
+  assert.equal((await put(change(uids, oversized))).status, 409)
+  assert.equal((await put({ ...old, highlightUids: oversized })).status, 409)
+  assert.deepEqual(await readSetup(directory, 'alice'), merged)
+  // Simulate an existing legacy file. Neither reading nor editing another
+  // preference should silently discard people beyond the current limit.
+  await writeAccountJson(directory, 'alice', { ...merged, highlightUids: oversized })
+  const kept = await put({ ...old, opacity: 80, changedFields: ['opacity'] })
+  assert.deepEqual((await kept.json()).setup.highlightUids, oversized)
+  const reduced = oversized.slice(1)
+  assert.equal((await put(change(oversized, reduced))).status, 200)
+  assert.equal((await put(change(reduced, [...reduced.slice(1), '99999']))).status, 409)
+  assert.deepEqual((await readSetup(directory, 'alice')).highlightUids, reduced)
+  assert.equal((await put(change(reduced, reduced.slice(1)))).status, 200)
+  // Both versions of a legitimate legacy list can exceed the previous
+  // request byte budget, even when the user is removing one person.
+  const legacy = Array.from({ length: 3000 }, (_, i) => '9876543210123456' + String(1000 + i))
+  await writeAccountJson(directory, 'alice', { ...old, highlightUids: legacy })
+  const shrink = change(legacy, legacy.slice(1))
+  assert.ok(Buffer.byteLength(JSON.stringify(shrink)) > 128 * 1024)
+  assert.equal((await put(shrink)).status, 200)
+  assert.deepEqual((await readSetup(directory, 'alice')).highlightUids, legacy.slice(1))
+  assert.equal((await put({ extra: 'x'.repeat(384 * 1024) })).status, 400)
+  assert.deepEqual((await readSetup(directory, 'alice')).highlightUids, legacy.slice(1))
+  assert.deepEqual(await readSetup(directory, 'bob'), defaultSetup)
+})
+
+test('stale room edits merge by room and attribute, including clearing only known overrides', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dd-room-merge-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const url = await backendHttp(t, createLiveMiddleware(undefined, {
+    requireLogin: true, setupDirectory: directory,
+    verifySession: async () => ({ status: 200, user: { id: 'alice', name: 'Alice' } }),
+  }))
+  const before = { roomOverrides: { '8101': { speed: 100 } }, watched: { '8100': 'A' },
+    styles: { '8101': { color: '#112233', font: 'mono' } }, roomAudioContent: {} }
+  const put = (body: object) => fetch(url + 'setup', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-DD-Account': 'alice' },
+    body: JSON.stringify({ ...defaultSetup, ...body }),
+  })
+  assert.equal((await put(before)).status, 200)
+  const mask = { changedFields: Object.keys(before), previousRooms: before }
+  const result = await Promise.all([
+    put({ ...mask, roomOverrides: { '8101': { size: 26, speed: 100 } }, watched: { ...before.watched, '8101': 'B' },
+      styles: { '8101': { color: '#456789', font: 'mono' } }, roomAudioContent: { '8101': 'singing' } }),
+    put({ ...mask, roomOverrides: { '8101': { opacity: 85, speed: 100 }, '8102': { size: 21 } }, watched: {},
+      styles: { '8101': { color: '#112233', font: 'serif' } }, roomAudioContent: { '8102': 'chat' } }),
+  ])
+  assert.deepEqual(result.map(response => response.status), [200, 200])
+  const merged = await readSetup(directory, 'alice')
+  assert.deepEqual(merged.roomOverrides, { '8101': { speed: 100, size: 26, opacity: 85 }, '8102': { size: 21 } })
+  assert.deepEqual(merged.styles, { '8101': { color: '#456789', font: 'serif' } })
+  assert.deepEqual(merged.watched, { '8101': 'B' })
+  assert.deepEqual(merged.roomAudioContent, { '8101': 'singing', '8102': 'chat' })
+  // A stale reset shouldn't erase an unseen edit to a different property.
+  const reset = await put({ changedFields: ['roomOverrides'], previousRooms: before, roomOverrides: {} })
+  assert.equal(reset.status, 200)
+  assert.deepEqual((await reset.json()).setup.roomOverrides, { '8101': { size: 26, opacity: 85 }, '8102': { size: 21 } })
+  assert.equal((await put({ changedFields: ['roomOverrides'], previousRooms: {} })).status, 400)
 })
 
 test('validates the OpenVUP session and keeps saved settings isolated by account', async () => {

@@ -27,6 +27,8 @@ export type WheelJobView = {
   boundAccountUid?: string
   sentCount: number
   nextAt?: number
+  lastTarget?: string
+  alert?: string
   lastLine: string
   note: string
 }
@@ -58,5 +60,5 @@ export type ComposerProps = {
   desktopEmoteRevision?: number
   onOpenChange: (open: boolean) => void
   onWheelRunningChange?: (running: boolean) => void
-  onDanmakuSent?: (sent: { roomId: string; messageId?: string; text: string }) => void
+  onDanmakuSent?: (sent: { source: 'manual' | 'wheel'; roomId: string; messageId?: string; text: string }) => void
 }

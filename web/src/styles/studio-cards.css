@@ -5,7 +5,7 @@
   list-style: none;
   border-radius: 14px;
   padding: 11px 13px;
-  background: var(--si-card-bg);
+  background: var(--si-wash, none), var(--si-card-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: var(--si-card-top-spec), var(--si-card-shadow);
@@ -45,7 +45,7 @@
 
 .studio-glass-card:hover,
 .studio-glass-card:focus-within {
-  background: var(--si-card-bg-hover);
+  background: var(--si-wash, none), var(--si-card-bg-hover);
   box-shadow: var(--si-card-top-spec), var(--si-card-shadow-hover);
 }
 
@@ -63,43 +63,50 @@
   top: 0;
   left: 14px;
   right: 14px;
+  background: var(--si-prism);
   height: 1px;
   pointer-events: none;
   z-index: 3;
 }
 
-.studio-glass-card.is-tier-S {
-  background: var(--si-ruby-whisper), var(--si-card-bg);
-}
-.studio-glass-card.is-tier-S:hover,
-.studio-glass-card.is-tier-S:focus-within {
-  background: var(--si-ruby-whisper), var(--si-card-bg-hover);
-}
-.studio-glass-card.is-tier-S .studio-prism-glint {
-  background: var(--si-ruby-prism);
-}
-
-.studio-glass-card.is-tier-A {
-  background: var(--si-gold-whisper), var(--si-card-bg);
-}
-.studio-glass-card.is-tier-A:hover,
-.studio-glass-card.is-tier-A:focus-within {
-  background: var(--si-gold-whisper), var(--si-card-bg-hover);
-}
-.studio-glass-card.is-tier-A .studio-prism-glint {
-  background: var(--si-gold-prism);
+/* L (Super Chat) uses the same reading surface in the inspector, stack and
+   history. Only the top glint and price carry the tier colour. */
+.studio-glass-card.model-l {
+  --si-card-bg: linear-gradient(168deg, #222326, #1c1d20);
+  --si-card-rim: linear-gradient(135deg, #ffffff38, #ffffff18 36%, #ffffff12 80%, #ffffff1b);
+  --si-card-rim-hover: var(--si-card-rim);
+  --si-sheen: rgb(255 255 255 / 2.5%);
+  --si-text-body: #e1e2e5;
+  --si-text-muted: #b3b5bd;
+  --si-card-shadow: 0 1px 2px #0002;
+  background: var(--si-card-bg);
+  box-shadow: var(--si-card-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-.studio-glass-card.is-tier-B {
-  background: var(--si-sapphire-whisper), var(--si-card-bg);
+/* Keep the film translucent from edge to edge. Blur the backdrop, never
+   the foreground text, avatar or controls. */
+:root[data-theme="light"] .studio-glass-card.model-l {
+  --si-card-bg: linear-gradient(160deg, rgb(255 255 255 / 16%), rgb(255 255 255 / 6%));
+  --si-card-rim: linear-gradient(135deg, #fffffff0, #ffffff61 38%, #0f172a1f 82%, #ffffff47);
+  --si-sheen: rgb(255 255 255 / 14%);
+  --si-text-body: #25262b;
+  --si-text-muted: #373941;
+  --si-card-shadow: 0 2px 8px -3px #0002, 0 1px 2px #00000009;
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
 }
-.studio-glass-card.is-tier-B:hover,
-.studio-glass-card.is-tier-B:focus-within {
-  background: var(--si-sapphire-whisper), var(--si-card-bg-hover);
+
+.studio-glass-card.model-l .studio-prism-glint {
+  width: 28%;
+  right: auto;
 }
-.studio-glass-card.is-tier-B .studio-prism-glint {
-  background: var(--si-sapphire-prism);
-}
+
+/* Existing compact event types retain their own corner light. */
+.studio-glass-card.is-tier-S { --si-wash: var(--si-ruby-whisper); --si-prism: var(--si-ruby-prism); }
+.studio-glass-card.is-tier-A { --si-wash: var(--si-gold-whisper); --si-prism: var(--si-gold-prism); }
+.studio-glass-card.is-tier-B { --si-wash: var(--si-sapphire-whisper); --si-prism: var(--si-sapphire-prism); }
 
 .studio-glass-card.model-xs {
   padding: 8px 13px;

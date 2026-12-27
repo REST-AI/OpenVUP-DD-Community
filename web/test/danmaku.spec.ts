@@ -1,5 +1,5 @@
 import { choose } from './choice.ts'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 test('combines 16 feeds and filters rooms with the same visible name by their ID', async ({ page }) => {
   const rooms = Array.from({ length: 16 }, (_, index) => ({
@@ -520,7 +520,139 @@ test('renders a live Super Chat Stack immediately on SSE delivery, supports expa
   await expect(dialog.getByText('米听今天唱得太好听了！')).toBeVisible()
   await expect(dialog.getByText('晚安问候SC')).toBeVisible()
   await expect(dialog.locator('.superchat-meta .dd-room-label')).toHaveCount(2)
+  await expect(dialog.getByRole('button', { name: /^复制 UID/ })).toHaveCount(0)
   await testInfo.attach('sc-history-light', { body: await dialog.screenshot(), contentType: 'image/png' })
+})
+
+test('SC history keeps sender, room, amount and both copy actions usable in a narrow light window', async ({ page }) => {
+  const uid = '90071992547409931234'
+  const sender = '今天也在认真听歌的路人甲乙丙丁'
+  const room = '夏天也在努力唱歌的周末电台'
+  const text = '祝直播顺利，也谢谢今天的精彩演出！期待下次能再听到这首歌。'
+  const writes: string[] = []
+  await page.exposeFunction('recordCopy', (value: string) => { writes.push(value) })
+  await page.addInitScript(() => {
+    localStorage.setItem('openvup-dd:theme', 'light')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: Reflect.get(window, 'recordCopy') } })
+  })
+  const now = Date.now()
+  const rooms = [{ id: '1001', name: room, title: '', live: true }, { id: '1002', name: '星野凛', title: '', live: true }]
+  const messages = [500, 100, 30].map((amount, i) => ({
+    id: 'sc-compact-' + i, amount, sender: [sender, '芥末饭团', undefined][i], senderUid: i === 1 ? '10928374651' : uid, roomId: '1001',
+    occurredAt: now - i * 1000, durationSec: 300, expiresAt: now + 200000,
+    avatar: 'https://i0.hdslb.com/bfs/face/missing.png', color: '#ffff00', text: i ? '晚安' : text,
+  }))
+  await page.route(messages[0].avatar, route => route.abort())
+  await page.route('**/api/dd/live/channels*', route => route.fulfill({ json: { rooms } }))
+  await page.route('**/api/dd/live/feed?*', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 60000\n\n' + messages.map(m => 'event: superchat\ndata: ' + JSON.stringify(m) + '\n\n').join(''),
+  }))
+  await page.goto('/')
+  await page.getByRole('button', { name: '接入 16 路直播' }).click()
+  const stack = page.getByTestId('superchat-stack')
+  await stack.getByRole('button', { name: /展开 3/ }).click()
+  await expect(stack.getByText('¥500', { exact: true })).toHaveCSS('color', 'rgb(147, 32, 42)')
+  await expect(stack.getByText('¥100', { exact: true })).toHaveCSS('color', 'rgb(112, 59, 0)')
+  await expect(stack.getByText('¥30', { exact: true })).toHaveCSS('color', 'rgb(16, 69, 133)')
+  // Different tiers share the same reading surface and timer even with saturated upstream colours.
+  const cards = stack.getByTestId('superchat-card')
+  const surfaces = await cards.evaluateAll(nodes => nodes.map(node => ({
+    background: getComputedStyle(node).backgroundImage,
+    shadow: getComputedStyle(node).boxShadow,
+    progress: getComputedStyle(node.querySelector('.sc-card-progress > span')!).backgroundColor,
+  })))
+  expect(surfaces).toEqual([surfaces[0], surfaces[0], surfaces[0]])
+  expect(surfaces[0].background).not.toContain('radial-gradient')
+  // A blurred panel behind an opaque card still looks like paper. Check both layers.
+  const expectFrost = async (layer: Locator) => {
+    await expect(layer).toHaveCSS('backdrop-filter', /blur\([1-9]/)
+    await expect(layer).toHaveCSS('background-image', /rgba\([^)]*, 0\./)
+    await expect(layer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  }
+  await expectFrost(stack)
+  await expectFrost(cards.first())
+  await expect(cards.first().locator('.studio-prism-glint')).toHaveCSS('height', '1px')
+  await expect(cards.first().locator('.sc-card-price')).toHaveCSS('border-radius', '6px')
+  await expect(cards.first().locator('.sc-card-avatar')).toHaveCSS('width', '24px')
+  await stack.getByRole('button', { name: '查看全部醒目留言历史' }).click()
+  await page.setViewportSize({ width: 390, height: 740 })
+  const dialog = page.getByRole('dialog', { name: '醒目留言' })
+  const list = dialog.getByRole('list', { name: '已收到的醒目留言' })
+  const row = list.getByRole('listitem').filter({ hasText: text })
+  await expectFrost(dialog)
+  await expectFrost(row)
+  await expect(row).toHaveCSS('background-image', surfaces[0].background)
+  await expect(row.getByText(sender, { exact: true })).toHaveAttribute('title', sender)
+  await expect(row.getByText('今', { exact: true })).toBeVisible()
+  await expect(row.getByText(room, { exact: true })).toBeVisible()
+  const copyUid = row.getByRole('button', { name: '复制 UID ' + uid })
+  const copyText = row.getByRole('button', { name: '复制醒目留言：' + text })
+  const tag = copyUid.locator('.sc-uid')
+  const icon = copyText.locator('.sc-text-icon')
+  const status = dialog.getByRole('status')
+  const geometry = () => row.evaluate(el => [el, ...el.querySelectorAll('time, .sc-card-price, .superchat-text')].map(node => {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    return [x, y, width, height]
+  }))
+  const idle = await geometry()
+  await expect(list.getByText('未提供昵称')).toBeVisible()
+  await expect(list).not.toContainText('UID ' + uid, { useInnerText: true })
+  await row.locator('time').hover()
+  await expect(tag).toBeHidden()
+  await expect(icon).toBeHidden()
+  // Moving diagonally from a short name to its longer UID must keep it open.
+  const shortName = list.getByRole('button', { name: /复制 UID 10928374651/ })
+  await shortName.hover()
+  const copyMark = shortName.locator('.sc-uid svg')
+  await expect(copyMark).toBeVisible()
+  const mark = (await copyMark.boundingBox())!
+  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2, { steps: 16 })
+  await expect(copyMark).toBeVisible()
+  await copyUid.hover()
+  await expect(tag).toHaveText('UID ' + uid)
+  await expect(tag).toBeVisible()
+  await expect(list.locator('.sc-uid:visible')).toHaveCount(1)
+  await expect(icon).toBeHidden()
+  expect(await geometry()).toEqual(idle)
+  const tagBox = (await tag.boundingBox())!
+  expect(tagBox.x + tagBox.width).toBeLessThan((await row.locator('time').boundingBox())!.x)
+  await tag.locator('svg').click()
+  await expect(status).toHaveText('已复制 UID')
+  await expect(tag).toBeVisible()
+  expect(await tag.boundingBox()).toEqual(tagBox)
+  await copyText.hover()
+  await expect(tag).toBeHidden()
+  await expect(row.getByText(room, { exact: true })).toBeVisible()
+  await expect(icon).toBeVisible()
+  expect(await geometry()).toEqual(idle)
+  await icon.click()
+  await expect(status).toHaveText('已复制留言')
+  expect(writes).toEqual([uid, text])
+  await row.locator('time').hover()
+  await expect(icon).toBeHidden()
+  await page.keyboard.press('Shift+Tab')
+  await expect(copyUid).toBeFocused()
+  await expect(tag).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(status).toHaveText('已复制 UID')
+  await page.keyboard.press('Tab')
+  await expect(tag).toBeHidden()
+  await expect(icon).toBeVisible()
+  await page.keyboard.press('Space')
+  await expect(status).toHaveText('已复制留言')
+  expect(writes).toEqual([uid, text, uid, text])
+  await page.setViewportSize({ width: 360, height: 740 })
+  await copyUid.hover()
+  const compactTag = (await tag.boundingBox())!
+  expect(compactTag.x + compactTag.width).toBeLessThan((await row.locator('time').boundingBox())!.x)
+  await row.locator('time').hover()
+  for (const item of [dialog, list, row]) {
+    expect(await item.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  }
+  await choose(dialog.getByRole('combobox', { name: '醒目留言范围' }), '1002')
+  await expect(dialog.getByText('暂未收到醒目留言')).toBeVisible()
+  await expect(list.getByRole('listitem')).toHaveCount(0)
 })
 
 test('keeps a crowded Super Chat Stack readable and scrolls to the oldest card in the lobby', async ({ page }, info) => {
@@ -787,12 +919,11 @@ test('rotates room name, title and audience faster while hovering the room foote
   ]
   await page.route('**/api/dd/live/channels*', route => route.fulfill({ json: { rooms } }))
   await page.route('**/api/dd/live/setup', route => route.fulfill({ json: { mode: 'local' } }))
-  // Restore the saved offline room so this test does not depend on quick-join eligibility.
-  await page.addInitScript(roomIds => {
-    localStorage.setItem('openvup-dd:danmaku-setup', JSON.stringify({ rooms: roomIds }))
-  }, rooms.map(room => room.id))
-
   await page.goto('/')
+  // Explicit manual selection still supports offline rooms, unlike startup restore.
+  await page.getByText('指定频道与开播提醒', { exact: true }).click()
+  await page.getByRole('textbox', { name: '直播间房号或链接' }).fill(rooms.map(room => room.id).join(','))
+  await page.getByRole('button', { name: '接入指定频道', exact: true }).click()
 
   const tile1 = page.getByRole('article', { name: '米听', exact: true })
   const tile2 = page.getByRole('article', { name: '枝堇', exact: true })
@@ -935,8 +1066,11 @@ test('highlights specified Bili UIDs across scroll and list without merging acro
   await page.getByRole('checkbox', { name: '弹幕字体颜色' }).check()
   const uidInput = page.getByRole('textbox', { name: '指定高亮 UID' })
   await uidInput.fill(` ${longUid}, ${longUid}\nbad `)
-  await page.getByRole('button', { name: '应用 UID 高亮' }).click()
-  await expect(uidInput).toHaveValue(longUid)
+  await page.getByRole('button', { name: '添加高亮 UID' }).click()
+  await expect(uidInput).toHaveValue('')
+  const bank = page.getByRole('list', { name: '全局高亮名单' })
+  await expect(bank.getByRole('listitem')).toHaveCount(1)
+  await expect(bank).toContainText(longUid)
   await expect(page.getByText('已忽略无效 UID：bad')).toBeVisible()
 
   await page.getByRole('button', { name: '接入 16 个在播房间' }).click()
@@ -958,6 +1092,11 @@ test('highlights specified Bili UIDs across scroll and list without merging acro
   await expect(unmarkedRow).toContainText('×2')
 
   await page.getByRole('button', { name: '弹幕设置', exact: true }).click()
+  await expect(bank).toContainText('串门主播')
+  await page.getByRole('button', { name: '批量编辑' }).click()
+  await expect(uidInput).toHaveValue(longUid)
   await page.getByRole('button', { name: '清空' }).click()
+  await expect(uidInput).toHaveValue('')
+  await page.getByRole('button', { name: '应用 UID 高亮' }).click()
   await expect(timeline.locator('[data-uid-highlight="true"]')).toHaveCount(0)
 })

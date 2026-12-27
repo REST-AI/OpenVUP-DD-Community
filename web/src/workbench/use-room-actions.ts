@@ -1,9 +1,9 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createEffect, createMemo } from 'solid-js'
 import { swapPositions } from '../panes.ts'
 import type { Room } from '../RoomTile.tsx'
 import { roomLabels } from '../danmaku-setup.ts'
 import { liveApi, maxLiveRooms, parseRoomIds, type LiveChannel } from '../live-danmaku.ts'
-import { resolveQuickJoinChannels } from '../live-load.ts'
+import { planSavedRooms, resolveQuickJoinChannels } from '../live-load.ts'
 import { primeAnchorAvatars } from '../avatar-cache.ts'
 import type { RoomSource } from '../AddRoomModal.tsx'
 import type { Anchor } from '../anchor-search.ts'
@@ -43,7 +43,7 @@ export function useRoomActions(deps: {
   const { selectManualFocus, setTrackVolume, setRoomPan } = deps.wallFocus
   const { changeLayout } = deps.navigation
 
-  const [pendingRestore, setPendingRestore] = createSignal<{ ids: string[]; expired: boolean }>()
+  const { pendingRestore, setPendingRestore } = deps.liveRooms
   const restoreNotice = createMemo(() => {
     const pending = pendingRestore()
     const status = desktopAccount.status()
@@ -68,13 +68,13 @@ export function useRoomActions(deps: {
     setSampleMenu(false)
   }
 
-  function saveLiveSelection(channels: LiveChannel[]) {
+  function saveLiveSelection(channels: LiveChannel[], savedIds = channels.map(channel => channel.id)) {
     setPendingRestore(undefined)
     clearRoomReadError()
     updateSetup(previous => {
       const styles = { ...previous.styles }
       for (const room of roomLabels(channels, styles).values()) styles[room.id] = { font: room.font, color: room.color }
-      return { rooms: channels.map(channel => channel.id), styles }
+      return { rooms: savedIds, styles }
     })
   }
 
@@ -82,15 +82,15 @@ export function useRoomActions(deps: {
     (followings()?.anchors ?? []).filter(anchor => anchor.live === true).length,
   )
 
-  async function loadLive(ids?: string[], restoring = false) {
+  async function loadLive(ids?: string[], restore?: 'startup' | 'resume') {
     const accessAtStart = liveAccess()
     if (!accessAtStart) return
+    setLiveLoading(true)
     setPendingRestore(undefined)
     const quickJoin = !ids?.length
     const sessionAtStart = desktopAccount.sessionRevision()
     const active = () => liveAccess() === accessAtStart
       && (!quickJoin || desktopAccount.sessionRevision() === sessionAtStart)
-    setLiveLoading(true)
     setLiveError('')
     try {
       let publicChannels: LiveChannel[]
@@ -117,24 +117,30 @@ export function useRoomActions(deps: {
         })
       }
       if (!active()) return
-      const resolved = ids?.length === 1 && publicChannels.length === 1
+      if (restore && ids && setup().rooms.join(',') !== ids.join(',')) return
+      const plan = restore && ids ? planSavedRooms(ids, publicChannels, desktopAccount.available) : undefined
+      // Restored rooms share the mounted native probe queue. A single slow
+      // authorization lookup must not hold up the entire auto-join list.
+      const resolved = !plan && ids?.length === 1 && publicChannels.length === 1
         ? [await resolvePlaybackOverlay(publicChannels[0])]
-        : publicChannels.map(channel => ({ channel, playbackMeta: undefined }))
+        : (plan?.rooms ?? publicChannels).map(channel => ({ channel, playbackMeta: undefined }))
       if (!active()) return
       const channels = resolved.map(entry => entry.channel)
+      const incoming = resolved.map(({ channel, playbackMeta }) => ({
+        ...biliRoom(channel, channel.name, playbackMeta), restoringPlayback: !!plan && !channel.playback,
+      }))
       setRooms(previous => [
-        ...resolved.map(({ channel, playbackMeta }) => biliRoom(channel, channel.name, playbackMeta)),
+        ...incoming,
         ...previous.filter(room => !room.fixture && !room.bili).slice(0, roomLimit - channels.length),
       ])
-      const first = channels.find(channel => channel.playback) ?? channels[0]
-      setFocus('bili-' + first.id)
-      saveLiveSelection(channels)
+      setFocus((incoming.find(room => room.url) ?? incoming[0])?.id)
+      saveLiveSelection(channels, plan?.savedIds)
       changeLayout('auto')
     } catch (error) {
       if (!active()) return
       // Public reads can succeed during startup. Only defer a saved selection if the
       // desktop service explicitly blocked it, never an unrelated 503 or a quick join.
-      if (restoring && ids && desktopAccount.available && error instanceof RoomReadError
+      if (restore === 'startup' && ids && desktopAccount.available && error instanceof RoomReadError
         && (error.reason === 'verifying' || error.reason === 'expired')) {
         setPendingRestore({ ids, expired: error.reason === 'expired' })
         desktopAccount.checkStatus()
@@ -156,7 +162,7 @@ export function useRoomActions(deps: {
       setLiveError('')
       setPendingRestore(undefined)
       const savedRooms = setup().rooms
-      if (nextAccess && savedRooms.length) void loadLive(savedRooms, true)
+      if (nextAccess && savedRooms.length) void loadLive(savedRooms, 'startup')
     },
   )
 
@@ -171,8 +177,8 @@ export function useRoomActions(deps: {
     pending => {
       if (!pending) return
       // Consume once. A manual selection, logout or later refresh must not reset the wall.
-      setPendingRestore(undefined)
-      if (pending !== 'cancel' && setup().rooms.join(',') === pending.ids.join(',')) void loadLive(pending.ids)
+      if (pending === 'cancel' || setup().rooms.join(',') !== pending.ids.join(',')) setPendingRestore(undefined)
+      else void loadLive(pending.ids, 'resume')
     },
   )
 
@@ -313,7 +319,16 @@ export function useRoomActions(deps: {
       const biliId = targetRoom.bili.id
       updateSetup(previous => ({ rooms: previous.rooms.filter(id => id !== biliId) }))
     }
-    setRooms(previous => previous.filter(entry => entry.id !== roomId))
+    // A waiting slot (or one just filled by another probe) might not be
+    // marked handled yet. Remove it and exclude late results in one write.
+    const biliId = targetRoom?.bili?.id
+    const suppress = biliId && (targetRoom.restoringPlayback || targetRoom.bili?.live === true)
+      && setup().autoJoin.includes(biliId)
+    setWall(previous => ({
+      ...previous,
+      rooms: previous.rooms.filter(entry => entry.id !== roomId),
+      handled: suppress ? new Set(previous.handled).add(biliId) : previous.handled,
+    }))
   }
 
   function swapRooms(from: string, to: string) {

@@ -130,8 +130,19 @@ impl Lease<'_> {
         active: &impl Fn() -> bool,
         canceled: Option<&AtomicBool>,
     ) -> Result<Identity, Fault> {
-        let check = |client: &web::Probe| {
-            let found = identity(client, active)?;
+        self.verify_with(uid, active, canceled, |client| identity(client, active))
+    }
+
+    // Only the first identity read may use a room-specific route. Keep all
+    // session fences and require fresh WebViews before publishing sign-out.
+    pub(super) fn verify_with(
+        &mut self,
+        uid: &str,
+        active: &impl Fn() -> bool,
+        canceled: Option<&AtomicBool>,
+        first_read: impl FnOnce(&web::Probe) -> Result<Identity, Fault>,
+    ) -> Result<Identity, Fault> {
+        let check = |found: Identity| {
             if found.uid != uid {
                 return Err(Fault::AccountChanged);
             }
@@ -141,7 +152,7 @@ impl Lease<'_> {
         if !self.current(&state.lock().unwrap()) {
             return Err(Fault::Unavailable);
         }
-        let first = check(self);
+        let first = first_read(self).and_then(check);
         let valid = |account: &Account| {
             account.generation == self.generation
                 && !canceled.is_some_and(|flag| flag.load(Ordering::Acquire))
@@ -194,7 +205,7 @@ impl Lease<'_> {
                 return Err(Fault::Cancelled);
             }
             let fresh = probe(self.app, &root)?;
-            let found = check(&fresh)?;
+            let found = check(identity(&fresh, active)?)?;
             Ok((found, fresh))
         });
         let still_active = active();

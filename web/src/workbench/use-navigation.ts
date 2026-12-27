@@ -238,16 +238,13 @@ export function useNavigation(deps: {
 
   let focusBusRef: ReturnType<typeof createDDFocusBus> | undefined
 
+  function setHighlightUids(highlightUids: string[]) {
+    updateSetup({ highlightUids }, saved => focusBusRef?.post({ type: 'uid-watch-sync', highlightUids: saved }))
+  }
+
   function toggleHighlightUid(uid: string) {
-    let nextUids: string[] = []
-    updateSetup(previous => {
-      const exists = previous.highlightUids.includes(uid)
-      nextUids = exists
-        ? previous.highlightUids.filter(item => item !== uid)
-        : [...previous.highlightUids, uid]
-      return { highlightUids: nextUids }
-    })
-    focusBusRef?.post({ type: 'uid-watch-sync', highlightUids: nextUids })
+    const uids = setup().highlightUids
+    setHighlightUids(uids.includes(uid) ? uids.filter(item => item !== uid) : [...uids, uid])
   }
 
   function changeLayout(next: Layout) {
@@ -350,7 +347,7 @@ export function useNavigation(deps: {
       } else if (msg.type === 'wall-request') {
         exitStudio()
       } else if (msg.type === 'uid-watch-sync') {
-        updateSetup({ highlightUids: msg.highlightUids })
+        deps.accountSession.receiveHighlightUids(msg.highlightUids)
       }
     }, undefined, owner)
     focusBusRef = bus
@@ -584,7 +581,7 @@ export function useNavigation(deps: {
   return {
     update, dismissWelcome, recordAddOpener, openAddFrom, closeAdd, openTutorial, openFeedback,
     openAutoJoin, openSources, openSuperChat, openSpotlight, enterStudioForRoom,
-    studioRooms, toggleComposer, enterStudioForBiliId, exitStudio, focusRoomFromList, triggerQuickMarker, triggerBlindCapture, toggleHighlightUid,
+    studioRooms, toggleComposer, enterStudioForBiliId, exitStudio, focusRoomFromList, triggerQuickMarker, triggerBlindCapture, toggleHighlightUid, setHighlightUids,
     changeLayout, equalize, togglePin, focusSelected, swapPinnedPair, zoom,
   }
 }

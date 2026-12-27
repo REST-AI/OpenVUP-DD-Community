@@ -131,17 +131,23 @@ export class RoomMedia {
 
   resumeLive(stalled = false): void {
     if (!this.wantsPlay || this.disposed || this.snapshot.state === 'error') return
-    let position = this.hls?.liveSyncPosition
+    // A finite playlist can also expose a sync position near its last
+    // segment. Seeking there would turn a stall into end-of-playback.
+    let position = this.hls?.latestLevelDetails?.live ? this.hls.liveSyncPosition : null
     if (this.snapshot.native && this.video.seekable?.length) {
       const range = this.video.seekable.length - 1
       position = Math.max(this.video.seekable.start(range), this.video.seekable.end(range) - 3)
     }
     const maxDrift = stalled ? 1 : this.preferLiveEdge ? 3 : 12
-    if (typeof position === 'number' && this.video.readyState > 0 && position - this.video.currentTime > maxDrift) {
+    // startLoad stops the current loader first. A seek outside the buffer
+    // can also abandon the fragment that is about to unblock playback.
+    const pending = this.hls?.inFlightFragments
+    const buffering = this.video.readyState < 3 &&
+      (pending?.main.state === 'FRAG_LOADING' || pending?.audio?.state === 'FRAG_LOADING')
+    if (!buffering && typeof position === 'number' && this.video.readyState > 0 && position - this.video.currentTime > maxDrift) {
       try { this.video.currentTime = position } catch { /* The live range may have moved. */ }
     }
-    if (stalled && this.hls && this.started && this.video.readyState < 3) {
-      // Restart the stalled fragment request without replacing the MediaSource.
+    if (stalled && this.hls && this.started && !this.hls.loadingEnabled && this.video.readyState < 3) {
       this.hls.startLoad(this.video.currentTime, true)
     }
     if (this.video.paused) void this.play()
@@ -172,7 +178,7 @@ export class RoomMedia {
       this.setState('playing')
     }],
     ['waiting', () => {
-      if (!this.video.paused) {
+      if (!this.video.paused && this.snapshot.state !== 'error') {
         const nextState = this.hasPlayed ? 'buffering' : 'loading'
         this.update({ state: nextState, stalls: this.hasPlayed ? (this.snapshot.stalls ?? 0) + 1 : this.snapshot.stalls })
       }
@@ -248,7 +254,7 @@ export class RoomMedia {
       if (data.details === ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR) {
         this.fail('当前设备无法解码这路视频。', 'unsupported')
       } else if (data.type === ErrorTypes.NETWORK_ERROR) {
-        this.fail('无法读取 HLS 播放列表或媒体分片。请检查源地址和跨域权限。', 'network')
+        this.fail('无法加载 HLS 清单或分片。请检查网络、系统代理和直播源的跨域设置。', 'network')
       } else {
         this.fail('浏览器无法继续播放这路视频。')
       }

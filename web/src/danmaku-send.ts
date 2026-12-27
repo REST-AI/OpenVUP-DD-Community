@@ -276,7 +276,7 @@ function queryBridge<T>(
     function onMessage(event: MessageEvent) {
       const data = event.data
       if (event.source !== window || event.origin !== location.origin || data?.channel !== danmakuBridgeChannel || data.requestId !== requestId) return
-      if (data.type === 'ready') {
+      if (data.type === 'ready' && !sawReady) {
         sawReady = true
         window.clearTimeout(timer)
         timer = window.setTimeout(() => done({ responded: true }), 12_000)
@@ -525,6 +525,9 @@ export async function sendDanmaku(
       return unknownDelivery('本机未返回有效发送回执，请到直播间核对。')
     }
     const reply = raw as Record<string, unknown>
+    if (reply.ok === true && reply.delivery === 'unknown') {
+      return unknownDelivery(defaultDesktopSendError.unavailable)
+    }
     if (reply.ok === true) {
       return {
         ok: true,
@@ -574,6 +577,10 @@ export async function sendDanmaku(
   if (!bridge.data) {
     // Extension accepted the request (`ready`) but never returned a final `result`.
     return unknownDelivery('扩展已接收发送请求，但未返回回执。')
+  }
+  if (bridge.data.delivery === 'unknown') {
+    return unknownDelivery(typeof bridge.data.error === 'string' && bridge.data.error
+      ? bridge.data.error : defaultBridgeError.unavailable)
   }
   if (bridge.data.ok === true) {
     return {

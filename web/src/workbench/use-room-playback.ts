@@ -12,9 +12,39 @@ import type { AccountSession } from './use-account-session.ts'
 export function useRoomPlayback(wallState: WallState, panels: Panels, accountSession: AccountSession) {
   const { rooms, setRooms } = wallState
   const { setShowAutoJoin } = panels
-  const { liveAccess, desktopAccount } = accountSession
+  const { liveAccess, desktopAccount, updateSetup } = accountSession
+
+  // Scope a confirmed end to the poll that could still publish a stale URL.
+  // An inconclusive probe only releases the tile and leaves the lookup valid.
+  let endedDuringPoll = new Set<string>()
+  function beginAutoJoinPoll(): ReadonlySet<string> {
+    endedDuringPoll = new Set()
+    return endedDuringPoll
+  }
+
+  function discardWaitingRooms(ended: ReadonlySet<string>, unknown: ReadonlySet<string>) {
+    if (!ended.size && !unknown.size) return
+    for (const id of ended) endedDuringPoll.add(id)
+    const next = rooms().filter(room => !room.restoringPlayback || !room.bili ||
+      (!ended.has(room.bili.id) && !unknown.has(room.bili.id)))
+    const focused = wallState.focus()
+    setRooms(next)
+    if (focused && !next.some(room => room.id === focused)) {
+      wallState.setFocus((next.find(room => room.url) ?? next[0])?.id)
+    }
+    if (ended.size) updateSetup(previous => ({ rooms: previous.rooms.filter(id => !ended.has(id)) }))
+  }
 
   const playbackSessionKey = createMemo(() => desktopAccount.ready() ? desktopAccount.sessionKey() : '')
+
+  // The first usable stream can arrive via auto-join, an authorized probe
+  // or the tile's own recovery. Respect selections made during the wait.
+  createEffect(rooms, (current, previous) => {
+    if (!previous?.every(room => room.restoringPlayback)) return
+    const playable = current.find(room => room.url && room.bili)
+    if (!playable || untrack(wallState.lastSelectedRoom) || untrack(wallState.pinned).length) return
+    wallState.setFocus(playable.id)
+  })
 
   createEffect(
     playbackSessionKey,
@@ -137,7 +167,7 @@ export function useRoomPlayback(wallState: WallState, panels: Panels, accountSes
       if (room.url && room.bili.currentQn === BILIBILI_ORIGINAL_QN) return room
       const channel = mergeDesktopPlayback(publicChannel, overlay)
       if (!channel.playback) return room
-      return { ...room, ...biliRoom(channel, room.name, { session, publicChannel }), autoJoinOrder: room.autoJoinOrder }
+      return { ...room, ...biliRoom(channel, room.name, { session, publicChannel }), restoringPlayback: false }
     }))
   }
 
@@ -180,11 +210,30 @@ export function useRoomPlayback(wallState: WallState, panels: Panels, accountSes
       }
     },
   )
+  // A public lookup can return a named room with no status. Keep its slot
+  // during account verification and the signed probe, but not indefinitely.
+  createEffect(
+    () => ({ list: rooms(), session: playbackSessionKey(), phase: desktopAccount.status()?.phase, pending: originalProbePending() }),
+    ({ list, session, phase, pending }) => {
+      const ended = new Set<string>()
+      const unknown = new Set<string>()
+      for (const room of list) {
+        if (!room.restoringPlayback || !room.bili) continue
+        if (room.bili.live === false) ended.add(room.bili.id)
+        if (room.bili.live !== null) continue
+        const finished = session
+          ? originalProbed.get(room.id) === session + '|' + room.bili.id && !pending.has(room.id) && !originalProbes.has(room.id)
+          : phase && phase !== 'checking' && phase !== 'authorizing'
+        if (finished) unknown.add(room.bili.id)
+      }
+      discardWaitingRooms(ended, unknown)
+    },
+  )
   createEffect(() => 0, () => () => {
     for (const roomId of [...originalProbes.keys()]) dropOriginalProbe(roomId)
   })
 
-  async function refreshChannel(id: string, signal: AbortSignal, renewal: PlaybackRenewal) {
+  async function refreshChannel(id: string, signal: AbortSignal, renewal: PlaybackRenewal, stillNeeded: () => boolean) {
     const accessAtStart = liveAccess()
     if (!accessAtStart) return
     const session = playbackSessionKey()
@@ -192,9 +241,10 @@ export function useRoomPlayback(wallState: WallState, panels: Panels, accountSes
     if (!previous) return
     const [publicChannel] = await readLiveChannels([id], signal, { renewal })
     if (signal.aborted || accessAtStart !== liveAccess() || session !== playbackSessionKey() || publicChannel.id !== id) return
+    if (!stillNeeded()) return
     const { channel, playbackMeta } = await resolvePlaybackOverlay(publicChannel, signal, renewal)
     if (signal.aborted || accessAtStart !== liveAccess() || session !== playbackSessionKey() || channel.id !== id) return
-    if (!rooms().some(room => room.bili?.id === id && room.url === previous.url)) return
+    if (!stillNeeded() || !rooms().some(room => room.bili?.id === id && room.url === previous.url)) return
     // A temporary play-info failure must not dispose the player. A confirmed
     // offline response, on the other hand, ends the recovery loop.
     if (channel.live !== false && !channel.playback) throw new Error('暂时无法确认直播状态。')
@@ -204,14 +254,19 @@ export function useRoomPlayback(wallState: WallState, panels: Panels, accountSes
       if (originalProbes.has(previous.id)) dropOriginalProbe(previous.id)
     }
     setRooms(previous => previous.map(room => room.bili?.id === id
-      ? { ...biliRoom(channel, room.name, playbackMeta), autoJoinOrder: room.autoJoinOrder }
+      ? {
+          ...biliRoom(channel, room.name, playbackMeta), autoJoinOrder: room.autoJoinOrder,
+          // Keep the waiting marker until the offline cleanup above has
+          // removed both the tile and the saved ID. A usable URL ends it.
+          restoringPlayback: room.restoringPlayback && channel.live === false,
+        }
       : room))
     return channel.playback
   }
 
   return {
     playbackSessionKey, resolvePlaybackOverlay, discoverPlaybackQualities, originalProbePending,
-    needsOriginalProbe, refreshChannel,
+    needsOriginalProbe, refreshChannel, beginAutoJoinPoll,
   }
 }
 

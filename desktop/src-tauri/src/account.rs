@@ -533,25 +533,52 @@ fn dismiss_login(app: &AppHandle, generation: u64) {
     }
 }
 
+// Only restoration of existing consent may use the explicit macOS
+// startup choice. Runtime room grants and followings refreshes stay out.
+fn native_restore_nav(phase: &str, interactive: bool, startup_direct: bool) -> bool {
+    cfg!(target_os = "macos") && phase == "checking" && !interactive && startup_direct
+}
+
+#[test]
+fn restored_account_nav_requires_explicit_macos_startup_consent() {
+    assert_eq!(
+        native_restore_nav("checking", false, true),
+        cfg!(target_os = "macos")
+    );
+    assert!(!native_restore_nav("checking", false, false));
+    assert!(!native_restore_nav("checking", true, true));
+    assert!(!native_restore_nav("ready", false, true));
+    assert!(!native_restore_nav("expired", false, true));
+}
+
 fn read_account(app: &AppHandle, generation: u64, interactive: bool) -> Result<Vec<Anchor>, Fault> {
-    let root = {
+    let (root, native_restore) = {
         let state = state(app);
         let value = state.lock().unwrap();
         if value.generation != generation {
             return Err(Fault::Cancelled);
         }
-        value.root.clone()
+        (
+            value.root.clone(),
+            native_restore_nav(value.phase, interactive, crate::network::direct()),
+        )
     };
     let mut client = session::lease(app, &root, generation)?;
     let account = if interactive {
         authorize(app, &root, generation, &client, true)?
     } else {
         let expected = state(app).lock().unwrap().consent.uid.clone();
-        client.verify(
-            expected.as_deref().ok_or(Fault::Cancelled)?,
-            &|| current(app, generation),
-            None,
-        )?
+        let uid = expected.as_deref().ok_or(Fault::Cancelled)?;
+        let active = || current(app, generation);
+        if native_restore {
+            let route = crate::network::RoomClient::new().map_err(|_| Fault::Unavailable)?;
+            let opening = !client.reusable();
+            client.verify_with(uid, &active, None, |probe| {
+                events::native_identity(&route, probe, uid, opening, &active, generation)
+            })?
+        } else {
+            client.verify(uid, &active, None)?
+        }
     };
     {
         let state = state(app);

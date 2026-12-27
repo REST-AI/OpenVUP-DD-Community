@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { nextAutoJoinWall, type AutoJoinRoom, type AutoJoinStatus, type AutoJoinWall } from '../src/auto-join.ts'
+import { initialLookupStates, nextAutoJoinWall, type AutoJoinRoom, type AutoJoinStatus, type AutoJoinWall } from '../src/auto-join.ts'
 import { parseSetup } from '../src/danmaku-setup.ts'
 import type { LiveChannel } from '../src/live-danmaku.ts'
 
@@ -32,6 +32,33 @@ test('keeps an unadmitted candidate eligible if every slot is occupied manually'
   assert.strictEqual(nextAutoJoinWall(initial, enabled, { '1': true }, [open('1')], onlyOne, create), initial)
   const available = { ...initial, rooms: [] }
   assert.deepEqual(nextAutoJoinWall(available, enabled, { '1': true }, [open('1')], onlyOne, create).rooms.map(room => room.id), ['1'])
+})
+
+test('a follow hint only probes unknown checked rooms and cannot admit a stale stream', () => {
+  const ids = ['1', '2', '3']
+  const observed = { '1': false, '2': null }
+  const status = initialLookupStates(ids, observed, new Set([...ids, '4']))
+  assert.deepEqual(status, { '1': false, '2': true, '3': true })
+  assert.equal(observed['2'], null)
+  const replies = [open('1'), { ...open('2'), live: false }, { ...open('3'), playback: undefined }, open('4')]
+  assert.strictEqual(nextAutoJoinWall(initial, new Set(ids), status, replies, limits, create), initial)
+})
+
+test('a restored slot can receive its stream at capacity without counting as a rotated auto room', () => {
+  const enabled = new Set(['1'])
+  const status = { '1': true }
+  const waiting = { id: '1', restoringPlayback: true, bili: { ...open('1'), playback: undefined } }
+  const wall: AutoJoinWall<AutoJoinRoom> = { ...initial, rooms: [manual, waiting] }
+  const polled = nextAutoJoinWall(wall, enabled, status, [], limits, create)
+  assert.equal(polled.handled.has('1'), false)
+  const ready = nextAutoJoinWall(polled, enabled, status, [open('1'), open('1')], limits, create)
+  assert.equal(ready.rooms.length, 2)
+  assert.equal(ready.rooms[0], manual)
+  assert.equal(ready.rooms[1].bili?.playback, open('1').playback)
+  assert.equal(ready.rooms[1].autoJoinOrder, undefined)
+  assert.equal(ready.order, 0)
+  assert.equal(ready.handled.has('1'), true)
+  assert.strictEqual(nextAutoJoinWall(ready, enabled, status, [open('1')], limits, create), ready)
 })
 
 test('legacy setup has no automatic joins and saved choices only contain valid distinct room IDs', () => {

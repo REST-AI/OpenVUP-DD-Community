@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { ChevronDown, ChevronUp, History, Sparkles, X } from './icons.tsx'
-import { superChatPrice, type SuperChat } from './live-danmaku.ts'
+import { ChevronDown, ChevronUp, History, X } from './icons.tsx'
+import type { SuperChat } from './live-danmaku.ts'
+import { handleCardPointerMove } from './studio-motion.ts'
+import { SuperChatIdentity, superChatCardClass } from './SuperChatIdentity.tsx'
 import type { RoomLabels } from './DanmakuFlow.tsx'
 import { buildActiveSuperChatStack, formatRemaining } from './superchat-stack.ts'
 
@@ -43,7 +45,6 @@ export function SuperChatStack(props: {
 
   const isVisible = () => props.visible ?? true
   const displayed = createMemo(() => (expanded() ? active() : active().slice(0, 1)))
-  const hiddenCount = createMemo(() => Math.max(0, active().length - 1))
 
   return (
     <Show when={isVisible() && active().length > 0}>
@@ -54,7 +55,6 @@ export function SuperChatStack(props: {
       >
         <div class="sc-stack-header">
           <span class="sc-stack-title">
-            <Sparkles size={12} aria-hidden="true" />
             醒目留言 · {active().length}
           </span>
           <div class="sc-stack-actions">
@@ -62,10 +62,11 @@ export function SuperChatStack(props: {
               <button
                 type="button"
                 class="sc-stack-btn"
+                aria-label={expanded() ? '收起' : `展开 ${active().length}`}
                 aria-expanded={expanded() ? 'true' : 'false'}
                 onClick={() => setExpanded(v => !v)}
               >
-                <Show when={expanded()} fallback={<><ChevronDown size={12} />展开 {active().length}</>}>
+                <Show when={expanded()} fallback={<><ChevronDown size={12} />展开</>}>
                   <ChevronUp size={12} />收起
                 </Show>
               </button>
@@ -77,7 +78,7 @@ export function SuperChatStack(props: {
               aria-label="查看全部醒目留言历史"
               onClick={() => props.onOpenHistory()}
             >
-              <History size={12} />
+              <History size={13} aria-hidden="true" />历史
             </button>
           </div>
         </div>
@@ -88,52 +89,27 @@ export function SuperChatStack(props: {
           aria-label={expanded() ? '当前展示的醒目留言' : undefined}
           tabindex={expanded() ? 0 : undefined}
         >
-          <Show when={!expanded() && hiddenCount() > 0}>
-            <div class="sc-stack-depth sc-depth-1" aria-hidden="true" />
-          </Show>
-          <Show when={!expanded() && hiddenCount() > 1}>
-            <div class="sc-stack-depth sc-depth-2" aria-hidden="true" />
-          </Show>
           <For each={displayed()} keyed={item => item.message.id}>
             {item => {
               const room = createMemo(() => props.labels.get(item().message.roomId))
-              const accent = createMemo(() => {
-                const color = item().message.color
-                return color && /^#[a-f0-9]{6}$/i.test(color) ? color : item().tier.accent
-              })
               return (
                 <article
-                  class={'sc-card sc-tier-' + item().tier.id}
+                  class={superChatCardClass(item().message.amount) + ' sc-card sc-tier-' + item().tier.id}
+                  onPointerMove={handleCardPointerMove}
                   data-testid="superchat-card"
                   data-sc-id={item().message.id}
-                  style={{
-                    '--sc-accent': accent(),
-                    '--sc-surface': item().tier.surface,
-                  }}
                 >
+                  <span class="studio-prism-glint" aria-hidden="true" />
                   <div class="sc-card-head">
-                    <button
-                      type="button"
-                      class="sc-card-room"
-                      disabled={!props.onFocusRoom}
-                      onClick={() => props.onFocusRoom?.(item().message.roomId)}
-                      title={props.onFocusRoom ? `聚焦到 ${room()?.name ?? item().message.roomId}` : room()?.name}
+                    <SuperChatIdentity
+                      message={item().message}
+                      roomName={room()?.name}
+                      onFocusRoom={props.onFocusRoom}
                     >
-                      <i style={{ background: room()?.color ?? item().tier.accent }} aria-hidden="true" />
-                      <span>{room()?.name ?? '直播间'}</span>
-                    </button>
-                    <Show when={item().message.avatar}>
-                      {avatar => (
-                        <img class="sc-card-avatar" src={avatar()} alt="" referrerpolicy="no-referrer" />
-                      )}
-                    </Show>
-                    <Show when={item().message.sender}>
-                      {sender => <span class="sc-card-sender" title={sender()}>{sender()}</span>}
-                    </Show>
-                    <strong class="sc-card-price">{superChatPrice(item().message.amount)}</strong>
-                    <span class="sc-card-timer" aria-label="剩余展示时间">
-                      {formatRemaining(item().remainingMs)}
-                    </span>
+                      <span class="sc-card-timer" aria-label="剩余展示时间">
+                        {formatRemaining(item().remainingMs)}
+                      </span>
+                    </SuperChatIdentity>
                     <button
                       type="button"
                       class="sc-card-dismiss"

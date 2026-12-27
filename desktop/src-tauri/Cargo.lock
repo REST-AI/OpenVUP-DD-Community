@@ -2836,13 +2836,15 @@ dependencies = [
 
 [[package]]
 name = "openvup-dd"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "block2",
  "dd-clipper",
+ "dispatch2",
  "flate2",
  "md-5",
  "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
  "open",
@@ -2850,6 +2852,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "system-configuration",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2859,6 +2862,7 @@ dependencies = [
  "uuid",
  "webview2-com",
  "windows-core",
+ "windows-sys 0.61.2",
  "winreg",
 ]
 

@@ -37,6 +37,10 @@ type MockDesktopState = {
 
 async function mockBaseRoutes(page: Page) {
   await page.route('http://127.0.0.1:8765/**', route => route.abort())
+  await page.route('**/api/dd/live/avatars?*', route => route.fulfill({ json: { avatars: {} } }))
+  await page.route('**/api/dd/live/engine/stream?*', route => route.fulfill({
+    contentType: 'text/event-stream', body: 'retry: 60000\n\n',
+  }))
   await page.route('**/api/dd/live/setup', route => {
     if (route.request().method() === 'PUT') return route.fulfill({ status: 204, body: '' })
     return route.fulfill({ json: { mode: 'local' } })
@@ -872,6 +876,7 @@ test('desktop danmaku send: authorization toggle, plain text & room emote sends,
   await sendBtn.click()
   await expect(composer.getByTestId('composer-status')).toContainText('已发往「枝堇Sumire」')
   await expect(input).toHaveValue('')
+  await expect(composer.getByTestId('composer-status')).toHaveAttribute('data-result', 'sent')
 
   // 4. Duplicate click prevention while an IPC send is in-flight.
   await page.evaluate(() => {
@@ -909,6 +914,7 @@ test('desktop danmaku send: authorization toggle, plain text & room emote sends,
   await sendBtn.click()
   await expect(composer.getByTestId('composer-status')).toContainText('禁言')
   await expect(input).toHaveValue('失败后保留草稿')
+  await expect(composer.getByTestId('composer-status')).toHaveAttribute('data-result', 'rejected')
 
   // 7. Unknown delivery reply and lost IPC response both keep draft intact and warn to verify in room.
   await page.evaluate(() => {
@@ -923,6 +929,7 @@ test('desktop danmaku send: authorization toggle, plain text & room emote sends,
   await sendBtn.click()
   await expect(composer.getByTestId('composer-status')).toContainText('直播间核对')
   await expect(input).toHaveValue('失败后保留草稿')
+  await expect(composer.getByTestId('composer-status')).toHaveAttribute('data-result', 'unknown')
 
   // 8. Wheel is enabled in desktop mode once sendAuthorized is true, dispatches through desktop bridge, and local rehearsal still works.
   await composer.getByRole('button', { name: '打开独轮车' }).click()
@@ -1892,6 +1899,283 @@ test('desktop original startup: stale probe after account switch is discarded an
   await page.waitForTimeout(500)
   await expect(tile).toHaveAttribute('data-quality-qn', '250')
 })
+
+const startupAnchor = { id: '990103', name: '本场已开播', title: '', live: true, popularity: 1 }
+const startupStream = { ...startupAnchor, playback: lowUrl(originalFixtures[2]) }
+const startupSetup = (page: Page) => page.evaluate(() =>
+  JSON.parse(localStorage.getItem('openvup-dd:danmaku-setup')!))
+
+async function mockStartup(page: Page, saved: string[], checking = false) {
+  await mockBaseRoutes(page)
+  await page.addInitScript(({ rooms, id }) => {
+    localStorage.setItem('openvup-dd:danmaku-setup', JSON.stringify({
+      rooms, autoJoin: [id], autoJoinReviewed: true, watched: { '990100': '旧房提醒' },
+    }))
+  }, { rooms: saved, id: startupAnchor.id })
+  await installSyntheticDesktopBridge(page, {
+    phase: checking ? 'checking' : 'ready', authorized: true,
+    account: checking ? null : { uid: '9001', name: '自动加入测试号' },
+    updatedAt: checking ? null : 1000, error: null, purgePending: false, anchors: [startupAnchor],
+  })
+  await page.route('**/api/dd/live/statuses?*', route =>
+    route.fulfill({ json: { states: { [startupAnchor.id]: true } } }))
+  await page.route('**/api/dd/live/channels?rooms=990103', route =>
+    route.fulfill({ json: { rooms: [startupStream] } }))
+}
+
+test('startup reconciliation frees all 16 ended slots before admitting a checked live follow', async ({ page }) => {
+  const saved = Array.from({ length: 16 }, (_, i) => String(991000 + i))
+  await mockStartup(page, saved)
+  await page.route('**/api/dd/live/channels?rooms=991000*', route => route.fulfill({
+    json: { rooms: saved.map(id => ({ id, name: '已下播' + id, title: '', live: false })) },
+  }))
+  await page.goto('/')
+  await expect(page.getByRole('article', { name: startupAnchor.name })).toHaveClass(/tile-selected/)
+  await expect(page.getByTestId('room')).toHaveCount(1)
+  expect(await startupSetup(page)).toMatchObject({
+    rooms: [], autoJoin: [startupAnchor.id], autoJoinReviewed: true, watched: { '990100': '旧房提醒' },
+  })
+  expect((await mockCalls(page)).some(call => saved.includes(call.roomId))).toBe(false)
+})
+
+test('startup reconciliation rechecks the former focus after verification and keeps missing IDs on disk', async ({ page }) => {
+  const saved = ['990100', '990101', '990102', '990104']
+  await mockStartup(page, saved, true)
+  let reads = 0
+  await page.route('**/api/dd/live/channels?rooms=990100*', route => {
+    if (++reads === 1) return route.fulfill({ status: 503, json: { authMode: 'verifying' } })
+    return route.fulfill({ json: { rooms: [
+      { id: '990100', name: '上次的焦点', title: '', live: false },
+      { ...startupStream, id: '990101', name: '仍在播' },
+      { id: '990104', name: '其余旧房', title: '', live: false },
+    ] } })
+  })
+  await page.goto('/')
+  await expect(page.getByText('正在核对 B 站账号，稍后自动恢复直播间。')).toBeVisible()
+  await mockSet(page, { phase: 'ready', account: { uid: '9001', name: '自动加入测试号' }, updatedAt: 1000 })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('article', { name: '仍在播' })).toHaveClass(/tile-selected/)
+  await expect(page.getByRole('article', { name: startupAnchor.name })).toBeVisible()
+  await expect(page.getByTestId('room')).toHaveCount(2)
+  expect((await startupSetup(page)).rooms).toEqual(['990101', '990102'])
+  expect(reads).toBe(2)
+})
+
+test('startup reconciliation retries a checked room whose saved lookup had no playable stream', async ({ page }) => {
+  await mockStartup(page, [startupAnchor.id])
+  await page.route('**/api/dd/live/channels?rooms=990103', route =>
+    route.fulfill({ json: { rooms: [{ ...startupAnchor, name: '上次无画面', live: null }] } }), { times: 1 })
+  await page.goto('/')
+  await expect(page.getByRole('article', { name: startupAnchor.name })).toBeVisible()
+  await expect(page.getByTestId('room')).toHaveCount(1)
+  expect((await startupSetup(page)).autoJoin).toEqual([startupAnchor.id])
+})
+
+test('startup reconciliation releases a saved room when a delayed native probe confirms it is offline', async ({ page }) => {
+  await mockStartup(page, ['990100'], true)
+  await page.route('**/api/dd/live/channels?rooms=990100', route => route.fulfill({
+    json: { rooms: [{ id: '990100', name: '等待授权查流', title: '', live: null }] },
+  }))
+  await page.goto('/')
+  const old = page.getByRole('article', { name: '等待授权查流' })
+  await expect(old).toBeVisible()
+  await mockSet(page, {
+    phase: 'ready', account: { uid: '9001', name: '自动加入测试号' }, updatedAt: 1000,
+    playbackByRoom: { '990100': { mode: 'ok', initial: { id: '990100', live: false } } },
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('article', { name: startupAnchor.name })).toBeVisible()
+  await expect(old).toHaveCount(0)
+  expect((await startupSetup(page)).rooms).toEqual([])
+})
+
+test('startup reconciliation uses a live follow hint only to probe an unknown status', async ({ page }) => {
+  await mockStartup(page, ['990100'])
+  await page.route('**/api/dd/live/channels?rooms=990100', route => route.fulfill({
+    json: { rooms: [{ id: '990100', name: '旧房', title: '', live: false }] },
+  }))
+  await page.route('**/api/dd/live/statuses?*', route =>
+    route.fulfill({ json: { states: { [startupAnchor.id]: null } } }))
+  await page.goto('/')
+  await expect(page.getByRole('article', { name: startupAnchor.name })).toBeVisible()
+  await expect(page.getByTestId('room')).toHaveCount(1)
+})
+
+test('startup reconciliation releases a waiting slot when the channel ends after a positive status', async ({ page }) => {
+  await mockStartup(page, [startupAnchor.id])
+  let reads = 0
+  await page.route('**/api/dd/live/channels?rooms=990103', route => route.fulfill({
+    json: { rooms: [{ ...startupAnchor, live: ++reads === 1 }] },
+  }))
+  await page.goto('/')
+  await expect.poll(async () => (await startupSetup(page)).rooms).toEqual([])
+  await expect(page.getByTestId('room')).toHaveCount(0)
+  expect(reads).toBe(2)
+  expect((await startupSetup(page)).autoJoin).toEqual([startupAnchor.id])
+})
+
+test('startup reconciliation focuses a playable follow when all saved streams are waiting', async ({ page }) => {
+  await mockStartup(page, ['990100'])
+  await page.route('**/api/dd/live/channels?rooms=990100', route => route.fulfill({
+    json: { rooms: [{ id: '990100', name: '暂无画面', title: '', live: true }] },
+  }))
+  await page.goto('/')
+  await expect(page.getByRole('article', { name: startupAnchor.name })).toHaveClass(/tile-selected/)
+  await expect(page.getByRole('article', { name: '暂无画面' })).toBeVisible()
+  expect((await startupSetup(page)).rooms).toEqual(['990100'])
+})
+
+test('startup reconciliation respects removal during auto-join until the next broadcast', async ({ page }) => {
+  await mockStartup(page, [startupAnchor.id])
+  let live = true, polls = 0, reads = 0
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/dd/live/statuses?*', route => {
+    polls++
+    return route.fulfill({ json: { states: { [startupAnchor.id]: live } } })
+  })
+  await page.route('**/api/dd/live/channels?rooms=990103', async route => {
+    if (++reads === 1) return route.fulfill({ json: { rooms: [startupAnchor] } })
+    await pending
+    return route.fulfill({ json: { rooms: [startupStream] } })
+  })
+  await page.goto('/')
+  await expect.poll(() => reads).toBe(2)
+  const tile = page.getByRole('article', { name: startupAnchor.name })
+  await tile.hover()
+  await tile.getByRole('button', { name: '移除 ' + startupAnchor.name }).click()
+  await expect(tile).toHaveCount(0)
+  const reply = page.waitForResponse(response => response.url().endsWith('channels?rooms=990103'))
+  release()
+  await (await reply).finished()
+  async function poll(next: boolean) {
+    live = next
+    const before = polls
+    await expect.poll(async () => {
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      return polls
+    }).toBeGreaterThan(before)
+  }
+  await poll(true)
+  await expect(tile).toHaveCount(0)
+  expect(reads).toBe(2)
+  expect(await startupSetup(page)).toMatchObject({ rooms: [], autoJoin: [startupAnchor.id] })
+  await poll(false)
+  await poll(true)
+  await expect(tile).toBeVisible()
+  expect(reads).toBe(3)
+})
+
+for (const source of ['tile refresh', 'authorized probe']) {
+  test(`startup reconciliation discards a late auto-join after ${source} confirms offline`, async ({ page }) => {
+    const native = source === 'authorized probe'
+    await mockStartup(page, [startupAnchor.id], native)
+    let polls = 0, reads = 0
+    let release!: () => void, nextPoll!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const next = new Promise<void>(resolve => { nextPoll = resolve })
+    await page.route('**/api/dd/live/statuses?rooms=990103', async route => {
+      polls++
+      if (reads >= 2) await next
+      return route.fulfill({ json: { states: { [startupAnchor.id]: true } } })
+    })
+    await page.route('**/api/dd/live/channels?rooms=990103', async route => {
+      const read = ++reads
+      if (read === 1) return route.fulfill({ json: { rooms: [startupAnchor] } })
+      if (read === 2) await pending
+      if (!native && read === 3) return route.fulfill({ json: { rooms: [{ ...startupAnchor, live: false }] } })
+      return route.fulfill({ json: { rooms: [startupStream] } })
+    })
+    await page.goto('/')
+    const tile = page.getByRole('article', { name: startupAnchor.name })
+    await expect(tile).toBeVisible()
+    if (native) {
+      await mockSet(page, {
+        phase: 'ready', account: { uid: '9001', name: '自动加入测试号' }, updatedAt: 1000,
+        playbackByRoom: { [startupAnchor.id]: { mode: 'hang', initial: { id: startupAnchor.id, live: false } } },
+      })
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect.poll(async () => (await mockCalls(page)).length).toBeGreaterThan(0)
+    }
+    await expect.poll(() => reads).toBe(2)
+    if (native) {
+      await page.evaluate(() => (window as unknown as { __ddDesktopMock: MockHandle }).__ddDesktopMock.releaseHangingPlayback())
+    } else {
+      await tile.hover()
+      await tile.getByRole('button', { name: '刷新直播流 ' + startupAnchor.name }).click()
+    }
+    await expect(tile).toHaveCount(0)
+    const reply = page.waitForResponse(response => response.url().endsWith('channels?rooms=990103'))
+    const before = polls
+    release()
+    await (await reply).finished()
+    // The next poll can start only when the late reply has been processed.
+    // Hold its response so a genuine new broadcast cannot mask a stale add.
+    await expect.poll(async () => {
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      return polls
+    }).toBeGreaterThan(before)
+    await expect(tile).toHaveCount(0)
+    expect(await startupSetup(page)).toMatchObject({ rooms: [], autoJoin: [startupAnchor.id] })
+    const previousReads = reads
+    nextPoll()
+    await expect(tile).toBeVisible()
+    expect(reads).toBeGreaterThan(previousReads)
+  })
+}
+
+for (const retry of ['manual', 'automatic']) {
+  test(`startup reconciliation releases an offline waiting slot on ${retry} tile retry`, async ({ page }) => {
+    await mockStartup(page, ['990100'])
+    await page.route('**/api/dd/live/statuses?*', route =>
+      route.fulfill({ json: { states: { [startupAnchor.id]: false } } }))
+    let reads = 0
+    await page.route('**/api/dd/live/channels?rooms=990100', route => route.fulfill({
+      json: { rooms: [{ id: '990100', name: '等待播放地址', title: '', live: ++reads === 1 }] },
+    }))
+    if (retry === 'automatic') await page.clock.install()
+    await page.goto('/')
+    const tile = page.getByRole('article', { name: '等待播放地址' })
+    await expect(tile).toBeVisible()
+    expect(reads).toBe(1)
+    if (retry === 'automatic') await page.clock.runFor(17_000)
+    else {
+      await tile.hover()
+      await tile.getByRole('button', { name: '刷新直播流 等待播放地址' }).click()
+    }
+    await expect(tile).toHaveCount(0)
+    expect(reads).toBe(2)
+    expect(await startupSetup(page)).toMatchObject({
+      rooms: [], autoJoin: [startupAnchor.id], watched: { '990100': '旧房提醒' },
+    })
+  })
+}
+
+for (const manual of [false, true]) {
+  test(`startup reconciliation ${manual ? 'preserves manual focus' : 'focuses the first playable room'} after an authorized probe`, async ({ page }) => {
+    const fixture = originalFixtures[1]
+    await mockStartup(page, ['990100', fixture.id], true)
+    await page.route(`${hlsOrigin}**`, route => route.continue())
+    await page.route('**/api/dd/live/channels?rooms=990100*', route => route.fulfill({ json: { rooms: [
+      { id: '990100', name: '等待第一路', title: '', live: true },
+      { id: fixture.id, name: fixture.name, title: '', live: true },
+    ] } }))
+    await page.goto('/')
+    const first = page.getByRole('article', { name: '等待第一路' })
+    const second = page.getByRole('article', { name: fixture.name })
+    await expect(first).toHaveClass(/tile-selected/)
+    if (manual) await first.getByRole('button', { name: '选择 等待第一路' }).click()
+    await mockSet(page, {
+      phase: 'ready', account: { uid: '9001', name: '恢复测试号' }, updatedAt: 1000, anchors: [],
+      playbackByRoom: { '990100': { mode: 'null' }, [fixture.id]: { mode: 'ok', initial: nativeOriginal(fixture) } },
+    })
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(second).toHaveAttribute('data-state', 'playing', { timeout: 20_000 })
+    await expect.poll(() => second.locator('video').evaluate(el => (el as HTMLVideoElement).videoHeight)).toBe(1080)
+    await expect(manual ? first : second).toHaveClass(/tile-selected/)
+    await expect(manual ? second : first).not.toHaveClass(/tile-selected/)
+  })
+}
 
 async function savedRoomStartup(page: Page) {
   await mockBaseRoutes(page)

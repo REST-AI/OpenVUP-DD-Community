@@ -2,8 +2,8 @@
    Studio Right Inspector — Fusion Liquid Glass × Linear Architectural Dark/Light
    Strategy A: Directional Left-to-Right Attenuated Smoked Glass
    ========================================================================== */
-.studio-inspector {
-  --studio-amb-rgb: 186, 192, 206;
+/* SC and the workshop use the same card materials, edges and tier colours. */
+:is(.studio-inspector, .sc-stack, .superchat-panel) {
   --si-text-primary: #f7f8f8;
   --si-text-body: #d0d6e0;
   --si-text-sec: #8a8f98;
@@ -53,7 +53,10 @@
   --si-ok-border: rgba(52, 211, 153, 0.26);
   --si-shimmer-base: rgba(255, 255, 255, 0.045);
   --si-shimmer-hi: rgba(255, 255, 255, 0.11);
+}
 
+.studio-inspector {
+  --studio-amb-rgb: 186, 192, 206;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -95,7 +98,7 @@
   z-index: 8;
 }
 
-:root[data-theme="light"] .studio-inspector {
+:root[data-theme="light"] :is(.studio-inspector, .sc-stack, .superchat-panel) {
   --si-text-primary: #141517;
   --si-text-body: #3a3d45;
   --si-text-sec: #686d78;
@@ -145,7 +148,9 @@
   --si-ok-border: rgba(16, 185, 129, 0.24);
   --si-shimmer-base: rgba(15, 23, 42, 0.045);
   --si-shimmer-hi: rgba(15, 23, 42, 0.095);
+}
 
+:root[data-theme="light"] .studio-inspector {
   background:
     radial-gradient(ellipse 52% 72% at -10% 42%, rgba(var(--studio-amb-rgb), 0.12) 0%, transparent 70%),
     linear-gradient(96deg, rgba(255, 255, 255, 0.72) 0%, rgba(248, 249, 252, 0.86) 46%, rgba(246, 247, 251, 0.93) 100%);

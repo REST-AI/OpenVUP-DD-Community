@@ -1,5 +1,5 @@
-import { expect, test, type ElementHandle, type Locator } from '@playwright/test'
-import { recoveryFixture, rooms } from './hls-recovery-fixture.ts'
+import { expect, test, type ElementHandle, type Locator, type Page } from '@playwright/test'
+import { gate, recoveryFixture, rooms } from './hls-recovery-fixture.ts'
 
 async function sample(video: Locator) {
   return video.evaluate(node => {
@@ -29,7 +29,15 @@ async function monitor(video: ElementHandle<HTMLVideoElement>) {
 test('keeps a healthy room presenting while a slow room starts and a discontinuous stream reconnects', async ({ page, baseURL }, info) => {
   test.setTimeout(70_000)
   const fixture = await recoveryFixture(baseURL!)
+  // Force the two stalled requests to get the first two startup slots.
+  // Otherwise a fast manifest can hide head-of-line blocking in the queue.
+  let releaseHealthy!: () => void
+  const healthyReady = new Promise<void>(resolve => { releaseHealthy = resolve })
   try {
+    await page.route('**/arcade/360p/index.m3u8', async route => {
+      await healthyReady
+      await route.continue()
+    })
     await page.addInitScript(ids => {
       localStorage.setItem('openvup-dd:danmaku-setup', JSON.stringify({ rooms: ids, autoJoinReviewed: true }))
     }, Object.values(rooms).map(room => room.id))
@@ -42,6 +50,8 @@ test('keeps a healthy room presenting while a slow room starts and a discontinuo
     const same = (locator: Locator, node: ElementHandle<HTMLVideoElement>) => locator.evaluate((current, prior) => current === prior, node)
 
     await expect.poll(() => fixture.requests).toContain('/slow/first.ts')
+    await expect.poll(() => fixture.requests).toContain('/reset/first.ts')
+    releaseHealthy()
     await expect.poll(async () => (await sample(healthy)).frames).toBeGreaterThan(5)
     const neighbor = await takeVideo(healthy)
     const progress = await monitor(neighbor)
@@ -97,7 +107,10 @@ test('keeps a healthy room presenting while a slow room starts and a discontinuo
     await info.attach('three-room-playback', { contentType: 'application/json',
       body: JSON.stringify({ healthyStart, beforeStall, newStart, final, continuous, lookups: fixture.lookups,
         lateRequestCancelled: fixture.tailWasCancelled() }, null, 2) })
-  } finally { await fixture.close() }
+  } finally {
+    releaseHealthy()
+    await fixture.close()
+  }
 })
 
 test('a paused room stays paused across manual refresh and confirmed offline stops recovery', async ({ page, baseURL }) => {
@@ -162,4 +175,268 @@ test('unfocused playback keeps its source when presentation stops but media time
     expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true)
     expect((await sample(video)).time - start.time).toBeGreaterThan(9)
   } finally { await fixture.close() }
+})
+
+class RecoveryRoom {
+  readonly room: Locator
+  readonly video: Locator
+
+  constructor(page: Page, name: string) {
+    this.room = page.getByRole('article', { name, exact: true })
+    this.video = this.room.locator('video')
+  }
+
+  static async open(page: Page, origin: string, channel: { id: string; name: string }) {
+    await page.addInitScript(id => {
+      localStorage.setItem('openvup-dd:danmaku-setup', JSON.stringify({ rooms: [id], autoJoinReviewed: true }))
+    }, channel.id)
+    await page.goto(origin + '/?samples=3')
+    return new RecoveryRoom(page, channel.name)
+  }
+
+  async failNetwork() {
+    await this.video.evaluate(node => {
+      Object.defineProperty(node, 'error', { configurable: true, value: { code: 2 } })
+      node.dispatchEvent(new Event('error'))
+    })
+  }
+}
+
+test('weak network: a slow fragment can finish on the original player without a second download', async ({ page, baseURL }) => {
+  const fixture = await recoveryFixture(baseURL!)
+  try {
+    fixture.resetFirst.open()
+    fixture.discontinuity.open()
+    const { room, video } = await RecoveryRoom.open(page, fixture.origin, rooms.reset)
+    await expect.poll(() => fixture.requests).toContain('/reset/tail.ts')
+    const original = await video.elementHandle()
+    await expect(room.getByText('正在恢复播放', { exact: true })).toBeVisible({ timeout: 14_000 })
+    fixture.tail.open()
+    await expect.poll(async () => (await sample(video)).time).toBeGreaterThan(4.4)
+    expect(fixture.requests.filter(path => path === '/reset/tail.ts')).toHaveLength(1)
+    expect(fixture.lookups).toEqual([rooms.reset.id])
+    expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true)
+  } finally { await fixture.close() }
+})
+
+test('weak network: a late renewal cannot replace a stream that just resumed', async ({ page, baseURL }) => {
+  const fixture = await recoveryFixture(baseURL!)
+  try {
+    fixture.resetFirst.open()
+    fixture.discontinuity.open()
+    const { room, video } = await RecoveryRoom.open(page, fixture.origin, rooms.reset)
+    await expect.poll(() => fixture.requests).toContain('/reset/tail.ts')
+    const original = await video.elementHandle()
+    // Keep the new URL in flight until the old fragment has actually decoded.
+    const response = gate()
+    await page.route('**/api/dd/live/channels?*', async route => {
+      await response.wait
+      await route.continue()
+    })
+    await expect(room.getByText('正在重新连接直播')).toBeVisible({ timeout: 18_000 })
+    fixture.tail.open()
+    await expect.poll(async () => (await sample(video)).time).toBeGreaterThan(4.3)
+    response.open()
+    await expect(room.getByText('正在重新连接直播')).toHaveCount(0)
+    expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true)
+    await expect.poll(async () => (await sample(video)).time).toBeGreaterThan(5)
+    expect(fixture.lookups).toEqual([rooms.reset.id])
+  } finally { await fixture.close() }
+})
+
+test('weak network: a slow failed lookup still gets the full retry delay', async ({ page, baseURL }) => {
+  const fixture = await recoveryFixture(baseURL!)
+  try {
+    await page.clock.install()
+    const player = await RecoveryRoom.open(page, fixture.origin, rooms.healthy)
+    const { room, video } = player
+    await expect.poll(async () => (await sample(video)).frames).toBeGreaterThan(5)
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
+    let requests = 0
+    const response = gate()
+    await page.route('**/api/dd/live/channels?*', async route => {
+      requests++
+      if (requests === 1) await response.wait
+      await route.fulfill({ status: 503, json: {} })
+    })
+    await player.failNetwork()
+    await page.clock.runFor(1_000)
+    await expect.poll(() => requests).toBe(1)
+    await page.clock.runFor(7_000)
+    response.open()
+    await expect(room.getByText('暂时无法获取新的直播地址。')).toBeVisible()
+    await page.clock.runFor(5_000)
+    expect(requests).toBe(1)
+    await page.clock.runFor(2_000)
+    await expect.poll(() => requests).toBe(2)
+  } finally { await fixture.close() }
+})
+
+for (const interruptedBy of ['offline', 'hidden']) {
+  test(`weak network: ${interruptedBy} cancels an automatic lookup and repeated wakeups respect backoff`, async ({ page, baseURL }) => {
+    const fixture = await recoveryFixture(baseURL!)
+    const response = gate()
+    try {
+      await page.clock.install()
+      const player = await RecoveryRoom.open(page, fixture.origin, rooms.healthy)
+      await expect.poll(async () => (await sample(player.video)).frames).toBeGreaterThan(5)
+      const original = await player.video.elementHandle()
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
+      let requests = 0
+      await page.route('**/api/dd/live/channels?*', async route => {
+        if (++requests === 1) await response.wait
+        await route.continue()
+      })
+      await player.failNetwork()
+      await page.clock.runFor(1_000)
+      await expect.poll(() => requests).toBe(1)
+      await page.evaluate(reason => {
+        if (reason === 'hidden') {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+          document.dispatchEvent(new Event('visibilitychange'))
+        } else {
+          Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+          window.dispatchEvent(new Event('offline'))
+        }
+      }, interruptedBy)
+      await expect(player.room.getByText('正在重新连接直播')).toHaveCount(0)
+      response.open()
+      await page.clock.runFor(2_000)
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, 'hidden')
+        Reflect.deleteProperty(navigator, 'onLine')
+        document.dispatchEvent(new Event('visibilitychange'))
+        window.dispatchEvent(new Event('online'))
+        window.dispatchEvent(new Event('online'))
+      })
+      await page.clock.runFor(3_000)
+      expect(requests).toBe(1)
+      expect(await player.video.evaluate((node, prior) => node === prior, original)).toBe(true)
+      await page.clock.runFor(2_000)
+      await expect.poll(() => requests).toBe(2)
+      await expect.poll(() => player.video.evaluate((node, prior) => node === prior, original)).toBe(false)
+      expect(fixture.lookups).toEqual([rooms.healthy.id, rooms.healthy.id])
+    } finally {
+      response.open()
+      await fixture.close()
+    }
+  })
+}
+
+test('weak network: manual refresh takes over the queued third room without a duplicate lookup', async ({ page, baseURL }) => {
+  const fixture = await recoveryFixture(baseURL!)
+  const response = gate()
+  try {
+    fixture.slow.open()
+    fixture.resetFirst.open()
+    fixture.discontinuity.open()
+    const channels = Object.values(rooms)
+    await page.addInitScript(ids => {
+      localStorage.setItem('openvup-dd:danmaku-setup', JSON.stringify({ rooms: ids, autoJoinReviewed: true }))
+    }, channels.map(room => room.id))
+    await page.goto(fixture.origin + '/?samples=3')
+    const players = channels.map(({ name }) => new RecoveryRoom(page, name))
+    await Promise.all(players.map(player => expect.poll(async () => (await sample(player.video)).frames).toBeGreaterThan(5)))
+    const requests: string[] = []
+    await page.route('**/api/dd/live/channels?*', async route => {
+      requests.push(new URL(route.request().url()).searchParams.get('rooms')!)
+      if (requests.length <= 2) {
+        await response.wait
+        await route.fulfill({ status: 503, json: {} })
+      } else await route.continue()
+    })
+    await Promise.all(players.map(player => player.failNetwork()))
+    await expect.poll(() => requests.length).toBe(2)
+    const queued = channels.findIndex(({ id }) => !requests.includes(id))
+    const { room, video } = players[queued]
+    const original = await video.elementHandle()
+    const refresh = room.getByRole('button', { name: '刷新直播流 ' + channels[queued].name })
+    await expect(refresh).toBeEnabled()
+    await refresh.click()
+    await expect(refresh).toBeDisabled()
+    expect(requests).toHaveLength(2)
+    response.open()
+    await expect.poll(() => video.evaluate((node, prior) => node === prior, original)).toBe(false)
+    await expect.poll(async () => (await sample(video)).frames).toBeGreaterThan(5)
+    expect([...requests].sort()).toEqual(channels.map(({ id }) => id).sort())
+  } finally {
+    response.open()
+    await fixture.close()
+  }
+})
+
+test('weak network: frames returning without a playing event supersede a late lookup', async ({ page, baseURL }) => {
+  const fixture = await recoveryFixture(baseURL!)
+  const response = gate()
+  try {
+    const { room, video } = await RecoveryRoom.open(page, fixture.origin, rooms.healthy)
+    await expect.poll(async () => (await sample(video)).frames).toBeGreaterThan(5)
+    const original = await video.elementHandle()
+    await page.route('**/api/dd/live/channels?*', async route => {
+      await response.wait
+      await route.continue()
+    })
+    await video.evaluate(node => {
+      Object.defineProperty(document, 'hasFocus', { value: () => true })
+      const media = node as HTMLVideoElement
+      const counters = media.getVideoPlaybackQuality()
+      Object.defineProperty(media, 'getVideoPlaybackQuality', { configurable: true, value: () => counters })
+    })
+    await expect(room.getByText('正在重新连接直播')).toBeVisible({ timeout: 14_000 })
+    const before = await video.evaluate(node => {
+      Reflect.deleteProperty(node, 'getVideoPlaybackQuality')
+      const quality = (node as HTMLVideoElement).getVideoPlaybackQuality()
+      return quality.totalVideoFrames - quality.droppedVideoFrames
+    })
+    expect((await sample(video)).time).toBeLessThan(20)
+    await expect.poll(async () => (await sample(video)).frames - before).toBeGreaterThan(5)
+    response.open()
+    await expect(room.getByText('正在重新连接直播')).toHaveCount(0)
+    expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true)
+  } finally {
+    response.open()
+    await fixture.close()
+  }
+})
+
+test('weak network: late recovery of both media time and frames cancels a slow lookup', async ({ page, baseURL }) => {
+  const fixture = await recoveryFixture(baseURL!)
+  const response = gate()
+  try {
+    await page.clock.install()
+    const { room, video } = await RecoveryRoom.open(page, fixture.origin, rooms.healthy)
+    await expect.poll(async () => (await sample(video)).frames).toBeGreaterThan(5)
+    const original = await video.elementHandle()
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
+    let requests = 0
+    await page.route('**/api/dd/live/channels?*', async route => {
+      requests++
+      await response.wait
+      await route.continue()
+    })
+    // Stop both clocks without a pause/waiting event. Real decoding resumes
+    // late in the directory read, before the next two healthy samples.
+    const events = await video.evaluateHandle(node => {
+      const media = node as HTMLVideoElement
+      const events = { playing: 0 }
+      media.addEventListener('playing', () => { events.playing++ })
+      media.playbackRate = 0
+      return events
+    })
+    await page.clock.runFor(10_000)
+    await expect.poll(() => requests).toBe(1)
+    await page.clock.runFor(4_000)
+    const frozen = await sample(video)
+    await video.evaluate(node => { (node as HTMLVideoElement).playbackRate = 1 })
+    await expect.poll(async () => (await sample(video)).time - frozen.time).toBeGreaterThan(.8)
+    expect((await sample(video)).frames - frozen.frames).toBeGreaterThan(5)
+    expect(await events.evaluate(value => value.playing)).toBe(0)
+    response.open()
+    await expect(room.getByText('正在重新连接直播')).toHaveCount(0)
+    expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true)
+    await expect.poll(async () => (await sample(video)).time - frozen.time).toBeGreaterThan(1)
+  } finally {
+    response.open()
+    await fixture.close()
+  }
 })

@@ -8,7 +8,7 @@ export const rooms = {
   reset: { id: '990003', name: '测试换源' },
 }
 
-function gate() {
+export function gate() {
   let open!: () => void
   const wait = new Promise<void>(resolve => { open = resolve })
   return { open, wait }
@@ -30,6 +30,8 @@ export async function recoveryFixture(app: string) {
   let pendingTails = 0
   let abandonedTails = 0
   const middleware = createLiveMiddleware(() => {}, {
+    roomAvatar: async () => null,
+    readApi: async () => { throw Error('No live upstream in the recovery fixture') },
     readChannel: async ({ id }) => {
       const room = Object.values(rooms).find(room => room.id === id)
       if (!room) throw Error('Unknown fictional channel')
@@ -43,6 +45,9 @@ export async function recoveryFixture(app: string) {
     },
   })
   const segment = (source: string, index: number) => `${samples}/${source}/360p/segment-${String(index).padStart(3, '0')}.ts`
+  const segmentResponse = await fetch(segment('stage', 1))
+  if (!segmentResponse.ok) throw Error('Missing stage sample')
+  const tailBytes = Buffer.from(await segmentResponse.arrayBuffer())
   const playlist = (response: ServerResponse, body: string) =>
     response.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }).end(body)
 
@@ -65,6 +70,7 @@ export async function recoveryFixture(app: string) {
         '#EXT-X-DISCONTINUITY', '#EXTINF:2,', '/reset/after-cut.ts',
         '#EXTINF:2,', '/reset/tail.ts', '#EXT-X-ENDLIST', ''].join('\n'))
     } else if (path === '/reset/first.ts') {
+      requests.push(path)
       void resetFirst.wait.then(() => res.writeHead(302, { Location: segment('stage', 1) }).end())
     } else if (path === '/reset/after-cut.ts') {
       void discontinuity.wait.then(() => res.writeHead(302, { Location: segment('stage', 0) }).end())
@@ -75,7 +81,11 @@ export async function recoveryFixture(app: string) {
         pendingTails--
         if (!res.writableEnded) abandonedTails++
       })
-      void tail.wait.then(() => res.writeHead(302, { Location: segment('stage', 1) }).end())
+      // Send the first bytes, then stall. A first-byte timeout in the HLS
+      // library must not be mistaken for a second request by the application.
+      res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': tailBytes.length })
+      res.write(tailBytes.subarray(0, 8192))
+      void tail.wait.then(() => res.end(tailBytes.subarray(8192)))
     } else {
       const upstream = get(asset, result => {
         res.writeHead(result.statusCode!, result.headers)

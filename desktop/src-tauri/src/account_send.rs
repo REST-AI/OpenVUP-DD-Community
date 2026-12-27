@@ -309,7 +309,7 @@ pub fn send(app: &AppHandle, payload: Value) -> Value {
             profile.retire();
             refused(&mut profile)
         })?;
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::network::account_client()
             .timeout(Duration::from_secs(8))
             .connect_timeout(Duration::from_secs(4))
             .redirect(reqwest::redirect::Policy::none())
@@ -572,6 +572,33 @@ mod tests {
         let mut ambiguous = cookies;
         ambiguous.push(("DedeUserID".into(), "13".into()));
         assert!(credentials(&ambiguous, "12").is_none());
+    }
+
+    #[test]
+    fn every_http_status_requires_a_positive_send_receipt_or_a_known_rejection() {
+        for status in 100..=599 {
+            for body in [Value::Null, json!({"code": 0}), json!({"code": 8765432})] {
+                let receipt = read_result(status, None, &body, "test");
+                let rejection = match status {
+                    400 => Some("invalid"),
+                    401 => Some("bili-signed-out"),
+                    403 => Some("permission"),
+                    413 => Some("too-long"),
+                    429 => Some("rate-limited"),
+                    _ => None,
+                };
+                if let Some(reason) = rejection {
+                    assert_eq!(receipt["code"], reason, "HTTP {status}");
+                    assert_eq!(receipt["ok"], false);
+                    assert!(receipt.get("delivery").is_none());
+                } else if (200..300).contains(&status) && body["code"] == 0 {
+                    assert_eq!(receipt["ok"], true, "HTTP {status}");
+                } else {
+                    assert_eq!(receipt["ok"], false, "HTTP {status}");
+                    assert_eq!(receipt["delivery"], "unknown", "HTTP {status}");
+                }
+            }
+        }
     }
 
     #[test]

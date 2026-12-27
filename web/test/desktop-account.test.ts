@@ -270,6 +270,14 @@ test('sendDanmaku rejects cleanly on legacy desktop hosts lacking sendDanmaku wi
   assert.deepEqual(posted, [])
 })
 
+test('sendDanmaku treats a contradictory desktop receipt as unconfirmed', async t => {
+  installMockDesktopWindow(t, {
+    sendDanmaku: async () => ({ ok: true as const, delivery: 'unknown' as const }),
+  })
+  const result = await sendDanmaku({ roomId: '1001', text: '等待核对' })
+  assert.ok(!result.ok && result.delivery === 'unknown')
+})
+
 test('sendDanmaku uses desktop native transport, handles receipts/errors/unknown delivery, and never retries across transports', async t => {
   let statusCheckHints = 0
   const unsubscribe = onDesktopStatusCheckRequest(() => { statusCheckHints += 1 })

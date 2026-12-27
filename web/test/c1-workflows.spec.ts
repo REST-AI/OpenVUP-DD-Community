@@ -1,12 +1,19 @@
 import { choose, openChoice } from './choice.ts'
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import type { IncomingMessage } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { incomingSetup, readSetup, saveSetup, SetupConflict } from '../server/dd-account.ts'
+import { maxHighlightUids, parseSetup } from '../src/danmaku-setup.ts'
 
 const rooms = Array.from({ length: 12 }, (_, i) => ({
   id: String(8101 + i), name: '测试直播间很长的中文主播名' + (i + 1), live: true, title: '歌回',
 }))
 
-async function openWall(page: Page, count = 3) {
-  const channels = rooms.slice(0, count)
+async function openWall(page: Page, count = 3, ownerUid?: string) {
+  const channels = rooms.slice(0, count).map((room, i) => i === 0 && ownerUid ? { ...room, ownerUid } : room)
   await page.route('**/api/dd/live/avatars?*', route => route.fulfill({ json: { avatars: {} } }))
   await page.route('**/api/dd/live/setup', route => route.fulfill({ json: { mode: 'local' } }))
   await page.route('**/api/dd/live/channels*', route => route.fulfill({ json: { rooms: channels } }))
@@ -84,13 +91,17 @@ test('inline danmaku controls retain field styles, room overrides and UID drafts
   await page.getByTestId('sidebar-tab-audio').click()
   await tab.click()
   await expect(uid).toHaveValue('123456 789012')
-  await panel.getByRole('button', { name: '应用 UID 高亮' }).click()
+  await panel.getByRole('button', { name: '添加高亮 UID' }).click()
+  await expect(uid).toHaveValue('')
+  const bank = panel.getByRole('list', { name: '全局高亮名单' })
+  await expect(bank.getByRole('listitem')).toHaveCount(2)
   await panel.getByRole('button', { name: /字体 · 描边/ }).click()
   await choose(panel.getByRole('combobox', { name: '弹幕字体', exact: true }), 'mono')
   await page.reload()
   await choose(scope, rooms[1].id)
   await expect(size).toHaveValue('26')
-  await expect(uid).toHaveValue(/123456\s+789012/)
+  await expect(bank).toContainText('UID 123456')
+  await expect(bank).toContainText('UID 789012')
   await choose(scope, '')
   await expect(size).toHaveValue('18')
 })
@@ -380,4 +391,282 @@ test('portrait focus controls stay in the sticky header after scrolling with too
   )).toBe(true)
   await bar.getByRole('button', { name: '双焦点更多操作' }).click()
   await expectClickable(bar.getByRole('menuitem', { name: '重置比例' }))
+})
+
+test('watch faders step through small sizes on the live layer and keep volume scales distinct', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await openWall(page, 2)
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  const slider = (name: string) => page.getByRole('slider', { name, exact: true })
+  const size = slider('弹幕字号')
+  const flow = page.getByRole('region', { name: '滚动弹幕' })
+  const minus = page.getByRole('button', { name: '减小弹幕字号' })
+  const plus = page.getByRole('button', { name: '增大弹幕字号' })
+  await expect(size).toHaveValue('18')
+  await expect(size).toHaveCSS('border-radius', '8px')
+  expect(await size.evaluate(e => e.clientWidth)).toBeGreaterThan(230)
+  await expect(size).toHaveCSS('height', '24px')
+  await expect(size).toHaveCSS('--rail-height', '12px')
+  const rail = (await size.boundingBox())!
+  await size.click({ position: { x: 5 + (rail.width - 10) * 3 / 33, y: 2 } })
+  await expect(size).toHaveValue('4')
+  await size.press('Home')
+  await expect(minus).toBeDisabled()
+  await expect(flow).toHaveCSS('font-size', '1px')
+  await size.fill('4')
+  for (let n = 4; n <= 24; n++) {
+    if (n > 4) await size.press('ArrowRight')
+    await expect(size).toHaveValue(String(n))
+    await expect(flow).toHaveCSS('font-size', n + 'px')
+  }
+  await minus.click()
+  await expect(size).toHaveValue('23')
+  await plus.click()
+  await expect(size).toHaveValue('24')
+  await size.press('End')
+  await expect(plus).toBeDisabled()
+  await expect(flow).toHaveCSS('font-size', '34px')
+  await size.fill('4')
+  await slider('弹幕速度').fill('110')
+  await slider('弹幕不透明度').fill('85')
+  await expect(slider('弹幕速度')).toHaveCSS('border-radius', '8px')
+  await expect(slider('弹幕不透明度')).toHaveCSS('border-radius', '8px')
+  await page.reload()
+  await expect(size).toHaveValue('4')
+  await expect(flow).toHaveCSS('font-size', '4px')
+  await expect(slider('弹幕速度')).toHaveValue('110')
+  await expect(slider('弹幕不透明度')).toHaveValue('85')
+  await page.getByTestId('sidebar-tab-audio').click()
+  const master = slider('主音量')
+  const ambient = slider('背景人声音量')
+  await expect(master).toHaveCSS('height', '24px')
+  await expect(master).toHaveCSS('--rail-height', '12px')
+  await master.fill('70')
+  await ambient.press('End')
+  await expect(ambient).toHaveValue('35')
+  await expect(page.getByRole('combobox', { name: rooms[0].name + ' 内容类型' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByText('上限 35%')).toBeVisible()
+  await page.getByRole('radio', { name: '多路混音' }).click()
+  const track = page.getByRole('group', { name: '混音来源' }).getByRole('slider')
+  await expect(track).toHaveCSS('border-radius', '8px')
+  await track.fill('45')
+  await expect(track).toHaveValue('45')
+  await expect(master).toHaveValue('70')
+})
+
+test('watch list resolves exact UIDs, flashes only a new watched sender and supports remove, undo and batch edits', async ({ page }) => {
+  const long = '90071992547409931234'
+  const face = 'https://i0.hdslb.com/bfs/face/fixture.png'
+  await page.route(face, route => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="navy"/></svg>',
+  }))
+  await page.route('**/api/dd/live/engine/uid/**', route => route.fulfill({ json: { found: false } }))
+  await page.addInitScript(() => {
+    const Source = window.EventSource
+    window.EventSource = class extends Source {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options)
+        if (this.url.includes('/live/feed?')) {
+          window.addEventListener('fixture-comment', e => {
+            this.dispatchEvent(new MessageEvent('danmaku', { data: JSON.stringify((e as CustomEvent).detail) }))
+          })
+        }
+      }
+    }
+  })
+  const say = (id: string, senderUid: string, avatar?: string) => page.evaluate(msg => {
+    window.dispatchEvent(new CustomEvent('fixture-comment', { detail: {
+      ...msg, roomId: '8101', sender: '同名观众', text: '你好', occurredAt: Date.now(),
+    } }))
+  }, { id, senderUid, avatar })
+  await openWall(page, 2)
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  const field = page.getByRole('textbox', { name: '指定高亮 UID' })
+  const list = page.getByRole('list', { name: '全局高亮名单' })
+  const row = (uid: string) => list.getByRole('listitem').filter({ hasText: 'UID ' + uid })
+  await field.fill('1234')
+  await field.press('Enter')
+  await field.fill(`${long},${long} 2345`)
+  await field.press('Enter')
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+  await expect(row(long)).toContainText('待识别')
+  await say('1', '1234', 'https://invalid.example/face.jpg')
+  await say('2', long, face)
+  await expect(row(long)).toContainText('刚刚发言')
+  await expect(row(long)).toContainText('同名观众')
+  await expect(row(long).locator('img')).toHaveAttribute('src', face)
+  await expect(row('1234').locator('img')).toHaveCount(0)
+  await expect(row('2345')).not.toContainText('刚刚发言')
+  // No selection styling, even during the arrival cue.
+  await expect(row(long)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(row(long)).toHaveCSS('box-shadow', 'none')
+  const cue = row(long).getByText('刚刚发言')
+  await expect(cue).toHaveCSS('animation-name', 'uid-arrival')
+  await expect(row(long)).not.toContainText('刚刚发言')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await say('3', long)
+  await expect(row(long)).toContainText('刚刚发言')
+  await expect(cue).toHaveCSS('animation-name', 'none')
+  await page.reload()
+  await expect(row(long)).toContainText('同名观众')
+  await expect(row(long)).not.toContainText('刚刚发言')
+  await expect(row(long).locator('img')).toHaveAttribute('src', face)
+  await row(long).getByRole('button', { name: /移除/ }).click()
+  await expect(row(long)).toHaveCount(0)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(row(long)).toContainText('同名观众')
+  await expect(row(long).locator('img')).toHaveAttribute('src', face)
+  await page.getByRole('button', { name: '批量编辑' }).click()
+  await field.fill('0000')
+  await page.getByRole('button', { name: '应用 UID 高亮' }).click()
+  await expect(page.getByText(/无效 UID/)).toBeVisible()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+})
+
+for (const mode of ['account', 'local'] as const) {
+  test(`watch list in two ${mode} windows keeps room settings and blocks overflow on undo, import and both stars`, async ({ context, page }) => {
+    const folder = await mkdtemp(join(tmpdir(), 'dd-watch-list-'))
+    const key = 'openvup-dd:danmaku-setup'
+    const user = { id: 'fixture-A', name: '本地测试账号' }
+    const initial = parseSetup({ rooms: ['8101'], autoJoinReviewed: true, highlightUids: ['10000'] })
+    const stored = () => mode === 'account' ? readSetup(folder, user.id) :
+      page.evaluate(key => JSON.parse(localStorage.getItem(key)!), key)
+    try {
+      if (mode === 'account') await saveSetup(folder, user.id, initial)
+      else await context.addInitScript(({ key, initial }) => {
+        if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(initial))
+      }, { key, initial })
+      await context.route('**/api/dd/live/**', async route => {
+        const request = route.request()
+        const path = new URL(request.url()).pathname
+        if (path.endsWith('/setup')) {
+          if (mode === 'local') return route.fulfill({ json: { mode } })
+          if (request.method() === 'PUT') {
+            expect(request.headers()['x-dd-account']).toBe(user.id)
+            const body = Readable.from([request.postDataBuffer()!]) as IncomingMessage
+            try { await saveSetup(folder, user.id, await incomingSetup(body)) }
+            catch (error) {
+              if (!(error instanceof SetupConflict)) throw error
+              return route.fulfill({ status: 409, json: { user, setup: await stored() } })
+            }
+          }
+          return route.fulfill({ json: { mode, user, setup: await stored() } })
+        }
+        if (path.endsWith('/channels')) return route.fulfill({ json: { rooms: rooms.slice(0, 1) } })
+        if (path.endsWith('/feed') || path.endsWith('/stream')) {
+          return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' })
+        }
+        return route.fulfill({ json: { found: false, avatars: {}, anchors: [], items: [], packs: [] } })
+      })
+
+      const other = await context.newPage()
+      const count = (p: Page) => p.locator('.danmaku-uid-count').first()
+      const field = (p: Page) => p.getByRole('textbox', { name: '指定高亮 UID' })
+      const size = page.getByRole('slider', { name: '弹幕字号', exact: true })
+      for (const p of [page, other]) {
+        await p.goto('/')
+        await p.getByTestId('room').first().waitFor()
+        await p.getByTestId('sidebar-tab-danmaku').click()
+        await expect(count(p)).toContainText('1 人')
+      }
+      await size.fill('26')
+      await expect.poll(async () => (await stored()).roomOverrides['8101']?.size).toBe(26)
+      // The other window did not load the first window's per-room changes.
+      await other.getByRole('slider', { name: '弹幕不透明度' }).fill('85')
+      await expect.poll(async () => (await stored()).roomOverrides['8101']?.opacity).toBe(85)
+      expect((await stored()).roomOverrides['8101'].size).toBe(26)
+      await field(other).fill('99998')
+      await field(other).press('Enter')
+      await expect(count(page)).toContainText('2 人')
+      expect((await stored()).roomOverrides['8101'].size).toBe(26)
+      await page.reload()
+      await page.getByTestId('room').first().waitFor()
+      await page.getByTestId('sidebar-tab-danmaku').click()
+      await expect(size).toHaveValue('26')
+
+      const full = Array.from({ length: maxHighlightUids }, (_, i) => String(10000 + i))
+      await page.getByRole('button', { name: '批量编辑', exact: true }).click()
+      await field(page).fill(full.join('\n'))
+      await page.getByRole('button', { name: '应用 UID 高亮' }).click()
+      await expect(count(other)).toContainText('1024 人')
+      await page.locator('.uid-watch-list [data-uid="10000"] button').click()
+      await expect(count(other)).toContainText('1023 人')
+      await field(other).fill('99998')
+      await field(other).press('Enter')
+      await expect(count(page)).toContainText('1024 人')
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect(page.locator('.danmaku-uid-notice')).toContainText('1024')
+      await field(other).fill('99999 99997')
+      await field(other).press('Enter')
+      await expect(other.locator('.danmaku-uid-notice')).toContainText('1024')
+      await other.getByTestId('topbar-spotlight-btn').click()
+      await other.getByTestId('dd-spotlight-input').fill('uid:99999')
+      await expect(other.getByTestId('spotlight-item-uid').getByRole('button', { name: '名单已满' })).toBeDisabled()
+      await other.keyboard.press('Escape')
+      await other.goto('/?view=danmaku&mode=events&rooms=8101&follow=0')
+      await other.getByTestId('uid-lookup-input').fill('99999')
+      await other.getByTestId('uid-lookup-input').press('Enter')
+      await expect(other.getByTestId('uid-toggle-watch-btn')).toBeDisabled()
+      await size.fill('25')
+      await expect.poll(async () => (await stored()).roomOverrides['8101'].size).toBe(25)
+      expect((await stored()).highlightUids).toEqual([...full.slice(1), '99998'])
+      expect((await stored()).roomOverrides['8101'].opacity).toBe(85)
+      if (mode === 'account') {
+        // An unseen UID change conflicts with a removal in this same save window.
+        const latest = (await stored())
+        await saveSetup(folder, user.id, { ...latest, highlightUids: ['70000'] })
+        await page.locator('.uid-watch-list [data-uid="10001"] button').click()
+        await size.fill('23')
+        await expect(count(page)).toContainText('1 人')
+        await expect.poll(async () => (await stored()).roomOverrides['8101'].size).toBe(23)
+        expect((await stored()).highlightUids).toEqual(['70000'])
+        await expect(page.getByText('未能保存弹幕设置。')).toBeVisible()
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  })
+}
+
+test('watch bank separates room IDs from hosts and pages through local records without re-saving a synced list', async ({ page }) => {
+  const queries: string[] = []
+  const missingFace = 'https://i0.hdslb.com/bfs/face/missing.png'
+  await page.route(missingFace, route => route.abort())
+  await page.route('**/api/dd/live/engine/uid/**', route => {
+    const url = new URL(route.request().url())
+    const uid = url.pathname.split('/').at(-1)!
+    queries.push(uid + url.search)
+    return route.fulfill({ json: uid !== '202' ? { found: false } : {
+      found: true, footprint: {
+        uid, names: ['晚安观众'], lastSeenAt: Date.now() - 5000,
+        recentEvents: [{ senderUid: uid, senderAvatar: missingFace }],
+      },
+    } })
+  })
+  await page.setViewportSize({ width: 1100, height: 640 })
+  await openWall(page, 2, '101')
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  const uids = ['101', '8101', '202', '303', '404', '505', '606', '707', '808']
+  await page.evaluate(highlightUids => {
+    const other = new BroadcastChannel('openvup-dd:focus-bus:local')
+    other.postMessage({ type: 'uid-watch-sync', senderId: 'wall', highlightUids })
+    other.close()
+  }, uids)
+  const list = page.getByRole('list', { name: '全局高亮名单' })
+  const row = (uid: string) => list.locator('[data-uid="' + uid + '"]')
+  await expect(list.getByRole('listitem')).toHaveCount(8)
+  await expect(row('101')).toContainText(rooms[0].name)
+  await expect(row('101').getByText('主播', { exact: true })).toBeVisible()
+  await expect(row('8101')).toContainText('待识别')
+  await expect(row('202')).toContainText('晚安观众')
+  await expect(row('202').locator('.uid-watch-avatar')).toHaveText('晚')
+  await expect(list).not.toContainText('刚刚发言')
+  await expect.poll(() => queries.length).toBe(8)
+  await page.getByRole('button', { name: /显示更多（剩余 1 人）/ }).click()
+  await expect(row('808')).toBeVisible()
+  await expect.poll(() => queries.slice().sort()).toEqual([...uids].sort())
+  expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('openvup-dd:danmaku-setup')!))
+  expect(stored.highlightUids ?? []).toEqual([])
 })

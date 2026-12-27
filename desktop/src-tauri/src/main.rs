@@ -4,6 +4,7 @@ mod account;
 mod clip_library;
 mod diagnostics;
 mod handoff;
+mod network;
 mod room_service;
 #[cfg(any(target_os = "macos", windows))]
 mod update;
@@ -79,6 +80,17 @@ fn start_service(app: &AppHandle, resources: &Path, data: &Path) -> io::Result<S
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
+    }
+    if network::direct() {
+        // Keep proxy overrides local to DD's Node service.
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NODE_USE_ENV_PROXY",
+        ] {
+            command.env_remove(key).env_remove(key.to_ascii_lowercase());
+        }
     }
     let mut child = command.spawn()?;
     let input = Arc::new(Mutex::new(child.stdin.take()));
@@ -307,20 +319,20 @@ fn open_external(url: &Url) {
 fn workbench_webview(
     builder: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
 ) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
-    if std::env::var_os("DD_GPU_RASTERIZATION").as_deref() == Some(std::ffi::OsStr::new("1")) {
+    let software =
+        std::env::var_os("DD_GPU_RASTERIZATION").as_deref() != Some(std::ffi::OsStr::new("1"));
+    let Some(args) = network::browser_args(software, network::direct()) else {
+        return builder;
+    };
+    let builder = builder.additional_browser_args(&args);
+    if !software {
         return builder;
     }
-    builder
-        .additional_browser_args(concat!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection ",
-            "--autoplay-policy=no-user-gesture-required ",
-            "--disable-gpu-rasterization"
-        ))
-        .initialization_script(
-            "if (window === window.top && location.origin === 'http://127.0.0.1:5341' \
+    builder.initialization_script(
+        "if (window === window.top && location.origin === 'http://127.0.0.1:5341' \
              && ['/', '/index.html'].includes(location.pathname)) { \
              Object.defineProperty(window, 'openvupDDSoftwareRaster', {value: true}); }",
-        )
+    )
 }
 
 fn open_workbench(app: &AppHandle, label: &str, url: Url) -> tauri::Result<()> {
@@ -625,6 +637,8 @@ fn main() {
             }
             #[cfg(windows)]
             update::disable_legacy_task();
+            #[cfg(any(windows, target_os = "macos"))]
+            network::initialize();
             match start_service(app.handle(), &app.path().resource_dir()?, &data) {
                 Ok(service) => {
                     let out = service.out.clone();

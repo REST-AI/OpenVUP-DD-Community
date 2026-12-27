@@ -95,3 +95,30 @@ test('a resolved early stall cannot skip the in-place recovery stage on a later 
   assert.equal(tick(10, 4), 'resume')
   assert.equal(tick(13, 4), 'refresh')
 })
+
+test('old losses cannot turn a single bad tick after recovery into a fresh lookup', () => {
+  const { tick } = clock()
+  let time = 0
+  for (let i = 0; i <= 25; i++) {
+    if (!(i >= 1 && i <= 4) && !(i >= 9 && i <= 12) && i !== 18 && i !== 25) time++
+    assert.notEqual(tick(i, time), 'refresh', 'second ' + i)
+  }
+})
+
+test('a failed lookup consumes old episodes but a continuous freeze still retries', () => {
+  for (const resumed of [true, false]) {
+    const { tick, health } = clock()
+    let time = 0
+    for (let i = 0; i <= 16; i++) {
+      if (i === 0 || (i > 3 && i < 8) || (i > 10 && i < 15)) time++
+      assert.equal(tick(i, time) === 'refresh', i === 16)
+    }
+    health.attempted(16_000, false)
+    for (let i = 17; i <= 24; i++) {
+      if (resumed && i <= 22) time++
+      const action = tick(i, time)
+      if (resumed || i < 22) assert.notEqual(action, 'refresh', 'second ' + i)
+      else assert.equal(action, 'refresh')
+    }
+  }
+})

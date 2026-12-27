@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defaultSetup, parseSetup, type DanmakuSetup } from '../src/danmaku-setup.ts'
+import { canReplaceHighlightUids, defaultSetup, mergeRoomEdits, normalizeHighlightUids, perRoomFields, parseSetup, type DanmakuSetup } from '../src/danmaku-setup.ts'
 
 const accountUrl = 'https://openvup.app/api/account'
 export const loginUrl = 'https://openvup.app/login/'
@@ -50,8 +50,33 @@ export async function readSetup(directory: string, id: string) {
   return value === undefined ? defaultSetup : parseSetup(value)
 }
 
-export function saveSetup(directory: string, id: string, setup: DanmakuSetup) {
-  return writeAccountJson(directory, id, setup)
+type SetupWrite = DanmakuSetup & { changedFields?: string[]; previousHighlightUids?: string[]; previousRooms?: DanmakuSetup }
+export class SetupConflict extends Error {}
+const setupWrites = new Map<string, Promise<DanmakuSetup>>()
+
+export async function saveSetup(directory: string, id: string, input: SetupWrite) {
+  // Serialize read/merge/rename for each account. A UID-only save must not
+  // undo another window's room edits, even when both requests overlap.
+  const owner = join(directory, key(id))
+  const prior = setupWrites.get(owner)
+  const task = (prior?.catch(() => {}) ?? Promise.resolve()).then(async () => {
+    const stored = await readSetup(directory, id)
+    const fields = input.changedFields
+    const patch = fields ? Object.fromEntries(fields.map(field => [field, input[field as keyof DanmakuSetup]])) : input
+    const proposed = parseSetup({ ...stored, ...patch })
+    const next = fields && input.previousRooms
+      ? mergeRoomEdits(stored, input.previousRooms, proposed, fields) : proposed
+    if (!canReplaceHighlightUids(stored.highlightUids, next.highlightUids)
+      || (input.previousHighlightUids && input.previousHighlightUids.join(',') !== stored.highlightUids.join(',')
+        && next.highlightUids.join(',') !== stored.highlightUids.join(','))) {
+      throw new SetupConflict('高亮名单已更新或超出上限，请核对后重试。')
+    }
+    await writeAccountJson(directory, id, next)
+    return next
+  })
+  setupWrites.set(owner, task)
+  try { return await task }
+  finally { if (setupWrites.get(owner) === task) setupWrites.delete(owner) }
 }
 
 export async function incomingJson(request: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
@@ -67,6 +92,26 @@ export async function incomingJson(request: IncomingMessage, limit: number): Pro
   return value
 }
 
-export async function incomingSetup(request: IncomingMessage) {
-  return parseSetup(await incomingJson(request, 131_072))
+export async function incomingSetup(request: IncomingMessage): Promise<SetupWrite> {
+  // Keep room for the full setup (for older servers), the previous UID
+  // list from a legacy 128 KiB file, and independently edited room settings.
+  // The list limit is enforced against stored data, not the request size.
+  const input = await incomingJson(request, 384 * 1024)
+  const setup = parseSetup(input)
+  // Legacy clients submit a complete setup without a field mask.
+  const fields = input.changedFields
+  if (fields === undefined) return setup
+  if (!Array.isArray(fields) || !fields.length || fields.some(field =>
+    typeof field !== 'string' || !Object.hasOwn(defaultSetup, field) || !Object.hasOwn(input, field))) {
+    throw new Error('配置字段无效')
+  }
+  const before = input.previousRooms
+  if (before !== undefined && (!before || typeof before !== 'object' || Array.isArray(before)
+    || perRoomFields.some(key => fields.includes(key) && !Object.hasOwn(before, key)))) {
+    throw new Error('缺少修改前的房间配置')
+  }
+  const previousRooms = before === undefined ? undefined : parseSetup(before)
+  if (!fields.includes('highlightUids')) return { ...setup, changedFields: fields, previousRooms }
+  if (!Array.isArray(input.highlightUids) || !Array.isArray(input.previousHighlightUids)) throw new Error('高亮名单无效')
+  return { ...setup, changedFields: fields, previousRooms, previousHighlightUids: normalizeHighlightUids(input.previousHighlightUids) }
 }

@@ -1,3 +1,4 @@
+import { presentEntry, type OwnReceipt } from './danmaku-entry.ts'
 import { admissionEngine, loadAdmissionKernel, selectRecent } from './danmaku-admission.ts'
 import { commentParts, isRoomHostDanmaku, isStandaloneEmote, superChatPrice, type LiveGift, type LiveMessage } from './live-danmaku.ts'
 import { mountEmote } from './danmaku-emote.ts'
@@ -12,6 +13,8 @@ export type FlowItem = {
   count: number
   showEmotes: boolean
   own?: boolean
+  live?: boolean
+  entry?: OwnReceipt
   queuedAt?: number
   members?: LiveMessage[]
   mixedBodyColor?: boolean
@@ -245,9 +248,9 @@ export class FlowTracks {
     if (removed.length) this.onSkipped(removed.reduce((total, item) => total + item.count, 0))
   }
 
-  markOwn(ownMessageIds?: ReadonlySet<string>) {
-    if (!ownMessageIds?.size) return
-    const isOwnMessage = (message: LiveMessage) => Boolean(message.messageId && ownMessageIds.has(`${message.roomId}:${message.messageId}`))
+  markOwn(ownReceipts?: ReadonlyMap<string, OwnReceipt>) {
+    if (!ownReceipts?.size) return
+    const isOwnMessage = (message: LiveMessage) => Boolean(message.messageId && ownReceipts.has(`${message.roomId}:${message.messageId}`))
     const splitItems: FlowItem[] = []
     const inspect = (item: FlowItem, node?: HTMLElement) => {
       if (item.own || item.gift) return
@@ -258,6 +261,7 @@ export class FlowTracks {
         item.own = true
         this.release(item)
         if (node) node.dataset.own = 'true'
+        else if (item.live) item.entry = ownReceipts.get(`${item.message.roomId}:${item.message.messageId}`)
         return
       }
       const remaining = members.filter(message => !isOwnMessage(message))
@@ -443,10 +447,19 @@ export class FlowTracks {
       const widths = launches.map(({ node }) => node.offsetWidth + 1)
       launches.forEach(({ node, item, lane }, index) => {
         const width = widths[index]
-        this.animate(node, item, width)
+        // Only this lane waits for the handoff. A missing or moving surface
+        // must never interrupt the real message or the rest of the batch.
+        let delay = 0
+        if (item.entry) {
+          try { delay = presentEntry(item.entry, this.viewport, node) }
+          catch { /* Continue with ordinary scrolling. */ }
+          item.entry = undefined
+        }
+        item.live = false
+        this.animate(node, item, width, delay)
         const distance = this.settings.density === 'overlap' ? Math.max(60, width * .58)
           : width + (this.settings.density === 'more' ? 11 : 26)
-        this.readyAt[lane] = now + distance * 1000 / this.speed
+        this.readyAt[lane] = now + delay + distance * 1000 / this.speed
       })
     }
     if (this.pending.length && this.active.size < maxActive) {
@@ -559,9 +572,9 @@ export class FlowTracks {
     ]
   }
 
-  private animate(node: HTMLElement, item: FlowItem, width: number) {
+  private animate(node: HTMLElement, item: FlowItem, width: number, delay: number) {
     const animation = node.animate(this.keyframes(this.width, width), {
-      duration: (this.width + width) * 1000 / this.speed, easing: 'linear', fill: 'both',
+      delay, duration: (this.width + width) * 1000 / this.speed, easing: 'linear', fill: 'both',
     })
     this.active.set(node, { animation, item, launchSpeed: this.speed, width })
     animation.onfinish = () => {

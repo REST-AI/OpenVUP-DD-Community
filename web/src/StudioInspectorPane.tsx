@@ -18,6 +18,7 @@ import {
   STUDIO_FOCUS_CATEGORIES,
 } from './studio-inspector-model.ts'
 import { UidFootprintPanel } from './UidFootprintPanel.tsx'
+import { handleCardPointerMove } from './studio-motion.ts'
 import { clockFormat } from './studio-shared.ts'
 import { TAB_ORDER, type StudioInspectorProps, useStudioInspector } from './use-studio-inspector.ts'
 
@@ -95,15 +96,6 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
   } = useStudioInspector(props)
 
   const identitySettings = createMemo(() => setupForRoom(props.setup, biliId()))
-
-  function handleCardPointerMove(event: PointerEvent) {
-    const el = event.currentTarget as HTMLElement | null
-    if (!el) return
-    const rect = el.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
-    el.style.setProperty('--mx', `${(((event.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`)
-    el.style.setProperty('--my', `${(((event.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`)
-  }
 
   return (
     <aside

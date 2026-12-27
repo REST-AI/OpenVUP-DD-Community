@@ -1,8 +1,16 @@
 import type { LiveChannel } from './live-danmaku.ts'
 
-export type AutoJoinRoom = { id: string; bili?: LiveChannel; autoJoinOrder?: number }
+export type AutoJoinRoom = { id: string; bili?: LiveChannel; autoJoinOrder?: number; restoringPlayback?: boolean }
 export type AutoJoinWall<Room extends AutoJoinRoom> = { rooms: Room[]; handled: ReadonlySet<string>; order: number }
 export type AutoJoinStatus = Record<string, boolean | null>
+
+// A cached live flag can prompt one fresh lookup, never override a known
+// state. Admission still requires live === true and a playable URL below.
+export function initialLookupStates(ids: readonly string[], status: AutoJoinStatus, hints: ReadonlySet<string>) {
+  const lookup = { ...status }
+  for (const id of ids) if (status[id] == null && hints.has(id)) lookup[id] = true
+  return lookup
+}
 
 export function nextAutoJoinWall<Room extends AutoJoinRoom>(
   wall: AutoJoinWall<Room>, eligible: ReadonlySet<string>, status: AutoJoinStatus, ready: readonly LiveChannel[],
@@ -15,13 +23,19 @@ export function nextAutoJoinWall<Room extends AutoJoinRoom>(
   const rooms = wall.rooms.filter(room => room.autoJoinOrder === undefined || !!room.bili
     && eligible.has(room.bili.id) && status[room.bili.id] !== false)
   for (const room of rooms) {
-    if (room.bili && eligible.has(room.bili.id) && status[room.bili.id] === true) handled.add(room.bili.id)
+    if (!room.restoringPlayback && room.bili && eligible.has(room.bili.id) && status[room.bili.id] === true) handled.add(room.bili.id)
   }
   let order = wall.order
   for (const channel of ready) {
     const { id } = channel
     if (!eligible.has(id) || status[id] !== true || channel.live !== true || !channel.playback || handled.has(id)) continue
-    if (rooms.some(room => room.bili?.id === id)) {
+    const existing = rooms.findIndex(room => room.bili?.id === id)
+    if (existing >= 0) {
+      // A restored manual slot can receive its first working stream even on
+      // a full wall. Keep the slot manual and leave rotation order unchanged.
+      if (rooms[existing].restoringPlayback) {
+        rooms[existing] = { ...createRoom(channel, order), autoJoinOrder: undefined }
+      }
       handled.add(id)
       continue
     }

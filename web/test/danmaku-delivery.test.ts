@@ -134,6 +134,8 @@ test('a bridge acknowledgement without a definitive receipt has an unknown deliv
   const replies: Array<Record<string, unknown> | 'abort-after-ready'> = [
     'abort-after-ready',
     { type: 'result', queued: true },
+    { type: 'result', ok: true, delivery: 'unknown' },
+    { type: 'result', ok: false, code: 'rate-limited', delivery: 'unknown' },
     { type: 'result', ok: false, code: 'unavailable' },
     { type: 'result', ok: false, error: '转发服务中断' },
   ]

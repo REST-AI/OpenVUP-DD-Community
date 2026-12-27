@@ -128,6 +128,8 @@ export function DanmakuWall() {
     eventIdentity,
   )
 
+  onSettled(() => feedStore.subscribe(() => ddEngine.uidBank.observe(feedStore.getSnapshot().feed)))
+
   createEffect(eventIdentity, owner => {
     if (!owner) return
     const bus = createDDFocusBus(msg => {
@@ -150,7 +152,7 @@ export function DanmakuWall() {
           }
         }
       } else if (msg.type === 'uid-watch-sync') {
-        update({ highlightUids: msg.highlightUids })
+        preferences.receiveHighlightUids(msg.highlightUids)
       }
     }, undefined, owner)
     focusBusRef = bus
@@ -270,16 +272,13 @@ export function DanmakuWall() {
     await connectByIds(ids, startedIdentity)
   }
 
+  function setHighlightUids(highlightUids: string[]) {
+    update({ highlightUids }, saved => focusBusRef?.post({ type: 'uid-watch-sync', highlightUids: saved }))
+  }
+
   function toggleHighlightUid(uid: string) {
-    let nextUids: string[] = []
-    update(previous => {
-      const exists = previous.highlightUids.includes(uid)
-      nextUids = exists
-        ? previous.highlightUids.filter(item => item !== uid)
-        : [...previous.highlightUids, uid]
-      return { highlightUids: nextUids }
-    })
-    focusBusRef?.post({ type: 'uid-watch-sync', highlightUids: nextUids })
+    const uids = setup().highlightUids
+    setHighlightUids(uids.includes(uid) ? uids.filter(item => item !== uid) : [...uids, uid])
   }
 
   function handleCreateMarker(roomId: string, trigger?: DDEvent) {
@@ -452,6 +451,8 @@ export function DanmakuWall() {
                 </Show>
 
                 <DanmakuOptions
+                  bank={ddEngine.uidBank}
+                  onHighlightChange={setHighlightUids}
                   setup={setup()}
                   update={update}
                   labels={roomMap()}

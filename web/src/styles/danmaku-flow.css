@@ -184,8 +184,8 @@
   user-select: none;
   contain: layout style;
   paint-order: stroke fill;
-  -webkit-text-stroke: 1.5px #05060a;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+  -webkit-text-stroke: min(1.5px, .084em) #05060a;
+  text-shadow: 0 min(1px, .06em) min(3px, .17em) rgba(0, 0, 0, 0.92);
 }
 
 /* Leading room-color bar lets multi-room flights show room identity at 0px while body text enters first. */
@@ -207,6 +207,13 @@
   border-radius: var(--radius-pill);
   border: 1.5px solid rgba(56, 189, 248, 0.92);
   background: rgba(10, 24, 48, 0.68);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .danmaku-flight[data-entry="wheel"] { animation: wheel-entry 120ms ease-out; }
+}
+@keyframes wheel-entry {
+  from { border-color: white; }
 }
 
 .danmaku-flight-origin {
@@ -236,7 +243,7 @@
   max-width: 9em;
   overflow: hidden;
   text-overflow: ellipsis;
-  -webkit-text-stroke-width: 0.85px;
+  -webkit-text-stroke-width: min(.85px, .064em);
 }
 
 .danmaku-flight-count {
@@ -262,16 +269,16 @@
 .danmaku-flight[data-own="true"] .danmaku-flight-count:empty { display: none; }
 
 .danmaku-flow[data-outline="ink"] .danmaku-flight {
-  -webkit-text-stroke-width: 2.8px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  -webkit-text-stroke-width: min(2.8px, .16em);
+  text-shadow: 0 min(1px, .06em) min(2px, .12em) rgba(0, 0, 0, 0.9);
 }
-.danmaku-flow[data-outline="ink"] .danmaku-flight-sender { -webkit-text-stroke-width: 1.4px; }
+.danmaku-flow[data-outline="ink"] .danmaku-flight-sender { -webkit-text-stroke-width: min(1.4px, .106em); }
 
 .danmaku-flow[data-outline="shadow"] .danmaku-flight {
   -webkit-text-stroke-width: 0;
   text-shadow:
-    1px 1px 0 rgba(0, 0, 0, 0.95),
-    2px 2px 2px rgba(0, 0, 0, 0.85);
+    min(1px, .06em) min(1px, .06em) 0 rgba(0, 0, 0, 0.95),
+    min(2px, .12em) min(2px, .12em) min(2px, .12em) rgba(0, 0, 0, 0.85);
 }
 .danmaku-flow[data-outline="shadow"] .danmaku-flight-sender { -webkit-text-stroke-width: 0; }
 

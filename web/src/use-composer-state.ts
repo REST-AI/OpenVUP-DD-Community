@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, untrack } from 'solid-js'
+import type { ReceiptKind } from './ComposerFlight.tsx'
 import type { RoomEmoteCatalog, RoomEmoteItem } from './live-danmaku.ts'
 import {
   DANMAKU_TEXT_TRANSPORT_MAX_LENGTH,
@@ -59,7 +60,7 @@ export function useComposerState(props: ComposerProps) {
   const [emotesLoading, setEmotesLoading] = createSignal(false)
   const [emoteRefreshTick, setEmoteRefreshTick] = createSignal(0)
   const [sending, setSending] = createSignal(false)
-  const [status, setStatus] = createSignal<{ tone: 'info' | 'ok' | 'error'; text: string; unconfirmed?: boolean } | null>(null)
+  const [status, setStatus] = createSignal<{ tone: 'info' | 'ok' | 'error'; text: string; unconfirmed?: boolean; kind?: ReceiptKind } | null>(null)
 
   const fallbackWheelRaw = initialWheelRaw()
   const [wheelConfigs, setWheelConfigs] = createSignal<Record<string, WheelRoomConfig>>(

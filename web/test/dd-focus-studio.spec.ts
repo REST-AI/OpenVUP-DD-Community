@@ -281,6 +281,8 @@ test('morphs Wall Mode into Studio Mode via RoomPulseBadge without remounting <v
 
   // Click sender name/ID -> copies UID directly; click copy button -> copies event content.
   const scRow = page.getByTestId('studio-event-row').filter({ hasText: '五百元高能醒目留言测试' })
+  await expect(scRow).toHaveAttribute('data-card-model', 'L')
+  await expect(scRow).not.toHaveCSS('background-image', /radial-gradient/)
   await scRow.getByTestId('studio-copy-uid-btn').click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { __copiedTexts: string[] }).__copiedTexts)).toContain('3829104')
   await scRow.getByTestId('studio-copy-text-btn').click()

@@ -107,7 +107,9 @@ export function parseDDFocusBusMessage(raw: unknown, ownSenderId?: string): DDFo
     if (!Array.isArray(rec.highlightUids)) return undefined
     const highlightUids: string[] = []
     const seen = new Set<string>()
-    for (const item of rec.highlightUids.slice(0, 1024)) {
+    // Legacy lists can be larger than the current limit. Never turn a
+    // reduction into a truncated replacement in the receiving window.
+    for (const item of rec.highlightUids) {
       const uid = normalizeBiliUid(item)
       if (uid && !seen.has(uid)) {
         seen.add(uid)

@@ -26,7 +26,7 @@ function monogram(name: string): string {
 const [avatarRevision, setAvatarRevision] = createSignal(0)
 defaultAvatarCache.onChange(() => setAvatarRevision(v => v + 1))
 
-function readCachedAvatar(roomId: string, direct?: string): string | undefined {
+export function readCachedAvatar(roomId: string, direct?: string): string | undefined {
   avatarRevision()
   return defaultAvatarCache.read(roomId, direct)
 }

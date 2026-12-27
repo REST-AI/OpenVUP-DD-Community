@@ -160,3 +160,16 @@ test('a soft recovery catches a stalled native player up without changing its so
   assert.ok(video.paused)
   media.dispose()
 })
+
+test('late waiting and playing events cannot clear a fatal network error', async () => {
+  const video = new NativeVideo()
+  const { media, snapshots } = setup(video)
+  await media.play()
+  video.error = { code: 2 } as MediaError
+  video.dispatchEvent(new Event('error'))
+  video.dispatchEvent(new Event('waiting'))
+  video.dispatchEvent(new Event('playing'))
+  assert.equal(snapshots.at(-1)?.state, 'error')
+  assert.equal(snapshots.at(-1)?.failure, 'network')
+  media.dispose()
+})

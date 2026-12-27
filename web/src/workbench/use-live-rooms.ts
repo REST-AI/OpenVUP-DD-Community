@@ -1,3 +1,4 @@
+import type { OwnReceipt } from '../danmaku-entry.ts'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import type { AudienceByRoom } from '../live-feed-store.ts'
 import { roomLabels } from '../danmaku-setup.ts'
@@ -22,10 +23,11 @@ export function useLiveRooms(deps: {
   const {
     showAdd, showAutoJoin, showSources, showTutorial, showFeedback, showSpotlight, superChatOpen,
   } = deps.panels
-  const { setup, liveAccess, eventIdentity, followings } = deps.accountSession
+  const { setup, updateSetup, liveAccess, eventIdentity, followings } = deps.accountSession
   const { playbackSessionKey, resolvePlaybackOverlay } = deps.roomPlayback
 
   const [liveLoading, setLiveLoading] = createSignal(false)
+  const [pendingRestore, setPendingRestore] = createSignal<{ ids: string[]; expired: boolean }>()
   const [notice, setNotice] = createSignal({ message: '', roomRead: false })
   const liveError = () => notice().message
   const setLiveError = (message: string, roomRead = false) => setNotice({ message, roomRead })
@@ -34,7 +36,7 @@ export function useLiveRooms(deps: {
   }
   const [danmakuStates, setDanmakuStates] = createSignal<Record<string, LiveUpdate>>({})
   const [danmakuAudience, setDanmakuAudience] = createSignal<AudienceByRoom>({})
-  const [ownMessageIds, setOwnMessageIds] = createSignal<Set<string>>(new Set())
+  const [ownReceipts, setOwnReceipts] = createSignal<Map<string, OwnReceipt>>(new Map())
   const [roomDraft, setRoomDraft] = createSignal('')
   const [pausing, setPausing] = createSignal(matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [skipRequest, setSkipRequest] = createSignal(0)
@@ -93,15 +95,18 @@ export function useLiveRooms(deps: {
   })
 
   const autoJoinMeta = new WeakMap<LiveChannel, { session: string; publicChannel: LiveChannel }>()
-  useAutoJoin(liveAccess, autoJoinKey, () => liveLoading() || showAdd(), {
-    candidates: (ids, status) => {
-      const currentWall = wall()
+  useAutoJoin<ReturnType<typeof wall>>(liveAccess, autoJoinKey, () => liveLoading() || !!pendingRestore() || showAdd(), {
+    beginPoll: deps.roomPlayback.beginAutoJoinPoll,
+    liveHints: () => new Set(followings()?.anchors.filter(anchor => anchor.live === true).map(anchor => anchor.id)),
+    candidates: (ids, status, currentWall) => {
       const currentRooms = currentWall.rooms
       const limits = autoJoinLimits()
-      const labels = liveLabels()
-      return (currentRooms.every(room => room.autoJoinOrder === undefined) &&
-        (currentRooms.length >= limits.rooms || labels.size >= limits.bili))
-        ? [] : ids.filter(id => status[id] === true && !currentWall.handled.has(id) && !labels.has(id))
+      const present = new Set(currentRooms.flatMap(room => room.bili ? [room.bili.id] : []))
+      const full = currentRooms.every(room => room.autoJoinOrder === undefined) &&
+        (currentRooms.length >= limits.rooms || present.size >= limits.bili)
+      const waiting = new Set(currentRooms.flatMap(room => room.restoringPlayback && room.bili ? [room.bili.id] : []))
+      return ids.filter(id => status[id] === true && !currentWall.handled.has(id) &&
+        (waiting.has(id) || (!full && !present.has(id))))
     },
     channels: readLiveChannels,
     // Live channels without a public URL get a bounded authorized fast probe before admission.
@@ -119,11 +124,24 @@ export function useLiveRooms(deps: {
         return meta && meta.session !== session ? meta.publicChannel : channel
       })
       const previous = wall()
-      const next = nextAutoJoinWall(previous, new Set(ids), status, current,
+      // A broadcast can end between the poll and the stream lookup. Apply
+      // removals and admissions in one write, before checking free slots.
+      const ended = new Set<string>()
+      for (const room of previous.rooms) {
+        if (!room.restoringPlayback || !room.bili) continue
+        const id = room.bili.id
+        if (status[id] === false || current.some(channel => channel.id === id && channel.live === false)) ended.add(id)
+      }
+      const available = ended.size
+        ? { ...previous, rooms: previous.rooms.filter(room => !room.bili || !ended.has(room.bili.id)) }
+        : previous
+      const next = nextAutoJoinWall(available, new Set(ids), status, current,
         autoJoinLimits(), (channel, autoJoinOrder) => ({ ...biliRoom(channel, undefined, autoJoinMeta.get(channel)), autoJoinOrder }))
       setWall(next)
+      if (ended.size) updateSetup(previous => ({ rooms: previous.rooms.filter(id => !ended.has(id)) }))
       // A status poll, a skipped candidate or a full wall is not a successful admission.
       if (next.order > previous.order) clearRoomReadError()
+      return next
     },
   })
 
@@ -134,8 +152,8 @@ export function useLiveRooms(deps: {
   })
 
   return {
-    liveLoading, setLiveLoading, liveError, setLiveError, clearRoomReadError, danmakuStates, setDanmakuStates,
-    danmakuAudience, setDanmakuAudience, ownMessageIds, setOwnMessageIds, roomDraft, setRoomDraft,
+    liveLoading, setLiveLoading, pendingRestore, setPendingRestore, liveError, setLiveError, clearRoomReadError, danmakuStates, setDanmakuStates,
+    danmakuAudience, setDanmakuAudience, ownReceipts, setOwnReceipts, roomDraft, setRoomDraft,
     pausing, setPausing, skipRequest, setSkipRequest, danmakuSurfaces, registerDanmakuSurface,
     liveLabels, ddEngine, composerRooms, knownAnchors, autoJoinCount, reviewAutoJoin,
   }

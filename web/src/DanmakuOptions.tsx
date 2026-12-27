@@ -3,14 +3,17 @@ import { rangeFill } from './range-fill.ts'
 import { NumberField } from './NumberField.tsx'
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 import { ChoiceSelect, choices, roomChoice } from './ChoiceSelect.tsx'
-import { Check } from './icons.tsx'
+import { UidWatchList } from './UidWatchList.tsx'
+import type { UidBank } from './use-uid-bank.ts'
+import { Check, Minus, Plus } from './icons.tsx'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/solid/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/solid/collapsible'
 import {
   areas,
   densities,
   outlines,
-  parseHighlightUidInput,
+  minDanmakuSize,
+  maxDanmakuSize,
   presentationPatch,
   type DanmakuIdentitySettings,
   setupForRoom,
@@ -86,6 +89,9 @@ export function DanmakuIdentityControls(props: {
 
 export function DanmakuOptions(props: {
   setup: DanmakuSetup
+  bank: UidBank
+  onHighlightChange: (uids: string[]) => void
+  active?: boolean
   update: (patch: Partial<DanmakuSetup>) => void
   labels: ReadonlyMap<string, RoomLabel>
   focusedRoomId?: string
@@ -110,9 +116,6 @@ export function DanmakuOptions(props: {
   const [scope, setScope] = createSignal<string | undefined>(undefined)
   const [scopeRemoved, setScopeRemoved] = createSignal(false)
   const [colorRoom, setColorRoom] = createSignal('')
-  const [uidDraft, setUidDraft] = createSignal(props.setup.highlightUids.join('\n'))
-  const [uidNotice, setUidNotice] = createSignal('')
-  const uidInputId = createUniqueId()
   const allowAgentWrite = () => props.allowAgentWrite ?? false
   const roomId = createMemo(() => scope() ?? props.focusedRoomId ?? '')
   const room = createMemo(() => props.labels.get(roomId()))
@@ -127,35 +130,12 @@ export function DanmakuOptions(props: {
       badge: props.setup.roomOverrides[item.value] ? '已单设' : undefined,
     })),
   ])
-  const savedHighlightKey = createMemo(() => props.setup.highlightUids.join('\n'))
 
   createEffect(() => Boolean(scope() && !props.labels.has(scope()!)), removed => {
     if (!removed) return
     setScope('')
     setScopeRemoved(true)
   })
-
-  createEffect(savedHighlightKey, nextKey => {
-    setUidDraft(nextKey)
-  })
-
-  const applyHighlightUids = () => {
-    const { uids, invalid } = parseHighlightUidInput(uidDraft())
-    const normalized = uids.join('\n')
-    setUidDraft(normalized)
-    setUidNotice(
-      invalid.length
-        ? `已忽略无效 UID：${invalid.slice(0, 3).join('、')}${invalid.length > 3 ? ` 等 ${invalid.length} 项` : ''}`
-        : '',
-    )
-    if (normalized !== savedHighlightKey()) props.update({ highlightUids: uids })
-  }
-
-  const clearHighlightUids = () => {
-    setUidDraft('')
-    setUidNotice('')
-    if (props.setup.highlightUids.length) props.update({ highlightUids: [] })
-  }
 
   const setDisplay = (patch: Partial<DanmakuPresentation>) => {
     props.update(presentationPatch(props.setup, room()?.id, patch))
@@ -217,24 +197,36 @@ export function DanmakuOptions(props: {
       </Show>
       <DanmakuIdentityControls settings={display()} onChange={setDisplay} allowAgentWrite={allowAgentWrite()} />
       <Show when={props.onSkip}>
-        <label>
-          字号
+        <div class="danmaku-size">
+          <div class="danmaku-size-head">
+            <span>字号</span>
+            <small>{minDanmakuSize}–{maxDanmakuSize} px　每次 1 px</small>
+            <div class="size-stepper">
+              <button type="button" aria-label="减小弹幕字号" disabled={display().size <= minDanmakuSize}
+                onClick={() => setDisplay({ size: display().size - 1 })}><Minus size={13} /></button>
+              <output>{display().size}px</output>
+              <button type="button" aria-label="增大弹幕字号" disabled={display().size >= maxDanmakuSize}
+                onClick={() => setDisplay({ size: display().size + 1 })}><Plus size={13} /></button>
+            </div>
+          </div>
           <input
             aria-label="弹幕字号"
+            aria-valuetext={display().size + ' 像素'}
             type="range"
-            min={16}
-            max={34}
+            min={minDanmakuSize}
+            max={maxDanmakuSize}
+            step={1}
             value={display().size}
-            style={rangeFill(display().size, 16, 34)}
+            style={rangeFill(display().size, minDanmakuSize, maxDanmakuSize)}
             onInput={onSizeChange}
             onChange={onSizeChange}
           />
-          <output>{display().size}px</output>
-        </label>
+        </div>
         <label>
           速度
           <input
             aria-label="弹幕速度"
+            aria-valuetext={display().speed + ' 像素每秒'}
             type="range"
             min={45}
             max={200}
@@ -249,6 +241,7 @@ export function DanmakuOptions(props: {
           不透明度
           <input
             aria-label="弹幕不透明度"
+            aria-valuetext={display().opacity + '%'}
             type="range"
             min={0}
             max={100}
@@ -370,45 +363,13 @@ export function DanmakuOptions(props: {
   )
 
   const uidEditor = () => (
-    <div class="danmaku-uid-editor">
-      <div class="danmaku-uid-editor-head">
-        <label for={uidInputId}>指定 UID 高亮（全局）</label>
-        <Show when={props.setup.highlightUids.length > 0}>
-          <span class="danmaku-uid-count">{props.setup.highlightUids.length} 个</span>
-        </Show>
-      </div>
-      <p class="capability-note">名单中的 UID 在焦点房间进房时也会提醒。</p>
-      <textarea
-        id={uidInputId}
-        aria-label="指定高亮 UID"
-        rows={2}
-        value={uidDraft()}
-        placeholder="输入 B 站 UID，支持换行、空格或逗号分隔"
-        onInput={event => {
-          setUidDraft(event.currentTarget.value)
-          if (uidNotice()) setUidNotice('')
-        }}
-        onKeyDown={event => {
-          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-            event.preventDefault()
-            applyHighlightUids()
-          }
-        }}
-      />
-      <div class="danmaku-uid-actions">
-        <button class="quiet-button" type="button" onClick={applyHighlightUids}>
-          应用 UID 高亮
-        </button>
-        <Show when={props.setup.highlightUids.length > 0 || uidDraft().trim().length > 0}>
-          <button class="quiet-button" type="button" onClick={clearHighlightUids}>
-            清空
-          </button>
-        </Show>
-      </div>
-      <Show when={uidNotice()}>
-        {notice => <p class="danmaku-uid-notice" role="status">{notice()}</p>}
-      </Show>
-    </div>
+    <UidWatchList
+      uids={props.setup.highlightUids}
+      bank={props.bank}
+      labels={props.labels}
+      active={props.active ?? panelOpen()}
+      onChange={props.onHighlightChange}
+    />
   )
 
   return (

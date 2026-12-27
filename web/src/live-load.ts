@@ -29,6 +29,18 @@ export function isLiveChannel(channel: LiveChannel | undefined): channel is Live
   return Boolean(channel.playback)
 }
 
+// The service can omit failed lookups. Only a positive offline result should
+// remove a saved ID. Desktop can still obtain a signed URL for an unknown row.
+export function planSavedRooms(ids: readonly string[], channels: readonly LiveChannel[], canProbe: boolean) {
+  const byId = new Map(channels.map(channel => [channel.id, channel]))
+  const savedIds = ids.filter(id => byId.get(id)?.live !== false)
+  const rooms = savedIds.flatMap(id => {
+    const channel = byId.get(id)
+    return channel && (canProbe || isLiveChannel(channel)) ? [channel] : []
+  })
+  return { savedIds, rooms }
+}
+
 /**
  * Extract all deduplicated followed room IDs (including offline ones) and
  * ordered probe batches of non-offline (`live === true` or `live === null`)

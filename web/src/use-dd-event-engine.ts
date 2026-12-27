@@ -1,3 +1,5 @@
+import { useUidBank } from './use-uid-bank.ts'
+import { maxHighlightUids } from './danmaku-setup.ts'
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 import {
   DDEventClientStore,
@@ -48,7 +50,8 @@ export function useDDEventEngine(
   })
   onCleanup(unsubscribeStore)
 
-  const highlightKey = createMemo(() => [...new Set(highlightUids())].sort().join(','))
+  const uidBank = useUidBank(identity, highlightUids, (uid, signal) => loadUidFootprint(uid, signal, false))
+  const highlightKey = createMemo(() => [...new Set(highlightUids())].slice(0, maxHighlightUids).sort().join(','))
 
   createEffect(
     () => ({
@@ -111,6 +114,7 @@ export function useDDEventEngine(
             if (engineId && data.engineId && engineId !== data.engineId) store.reset()
             engineId = data.engineId
             store.applySnapshot(data)
+            uidBank.hydrate(store.getSnapshot().mergedEvents)
           } catch { /* Ignore malformed snapshot */ }
         })
 
@@ -121,6 +125,7 @@ export function useDDEventEngine(
             const data = JSON.parse((event as MessageEvent).data) as DDEngineReplayPayload & { engineId?: string }
             engineId = data.engineId
             store.applyReplay(data)
+            if (Array.isArray(data.events)) uidBank.hydrate(data.events)
           } catch { /* Ignore malformed replay */ }
         })
 
@@ -129,7 +134,10 @@ export function useDDEventEngine(
           lastActivity = Date.now()
           try {
             const items = JSON.parse((event as MessageEvent).data) as DDEvent[]
-            if (Array.isArray(items)) store.applyLiveEvents(items)
+            if (Array.isArray(items)) {
+              store.applyLiveEvents(items)
+              uidBank.hydrate(items)
+            }
           } catch { /* Ignore malformed batch */ }
         })
 
@@ -258,9 +266,9 @@ export function useDDEventEngine(
     return stats
   }
 
-  async function loadUidFootprint(uid: string, signal?: AbortSignal): Promise<DDUidFootprint | undefined> {
+  async function loadUidFootprint(uid: string, signal?: AbortSignal, includeHighlights = true): Promise<DDUidFootprint | undefined> {
     const query = new URLSearchParams()
-    const uids = highlightKey()
+    const uids = includeHighlights && highlightKey()
     if (uids) query.set('highlightUids', uids)
     const qs = query.toString()
     const data = await readEngine<{ found: boolean; footprint?: DDUidFootprint }>(
@@ -308,6 +316,7 @@ export function useDDEventEngine(
 
   return {
     snapshot,
+    uidBank,
     acknowledgePulse: (roomId: string) => store.acknowledgePulse(roomId),
     clearUnreadHighCount: () => store.clearUnreadHighCount(),
     searchEngine,

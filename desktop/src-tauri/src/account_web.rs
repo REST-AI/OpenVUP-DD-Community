@@ -80,7 +80,13 @@ fn profile<'a>(
     #[cfg(target_os = "macos")]
     let builder = builder.data_store_identifier(profile_id(_root));
     #[cfg(windows)]
-    let builder = builder.data_directory(_root.join("bilibili-webview"));
+    let builder = {
+        let builder = builder.data_directory(_root.join("bilibili-webview"));
+        match crate::network::browser_args(false, crate::network::direct()) {
+            Some(args) => builder.additional_browser_args(&args),
+            None => builder,
+        }
+    };
     builder
 }
 
