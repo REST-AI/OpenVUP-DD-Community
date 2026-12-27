@@ -1,5 +1,5 @@
 import type { OwnReceipt } from './danmaku-entry.ts'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
 import { X } from './icons.tsx'
@@ -30,7 +30,8 @@ export function LiveOverlay(props: {
   collaborationRoomIds?: ReadonlySet<string>
   superChatOpen: boolean
   superChatFinalFocus?: DialogFinalFocus
-  superChatStackVisible?: boolean
+  superChatStackVisible: boolean
+  onHideSuperChats: () => void
   onOpenSuperChat?: () => void
   onCloseSuperChat: () => void
   onFocusRoom?: (biliRoomId: string) => void
@@ -93,6 +94,11 @@ export function LiveOverlay(props: {
     callback => () => {
       callback?.({})
     },
+  )
+
+  createEffect(
+    () => props.onSuperChatCountChange,
+    callback => () => callback?.(0),
   )
 
   const joined = createMemo(() =>
@@ -192,7 +198,8 @@ export function LiveOverlay(props: {
         messages={groupSuperChats()}
         labels={props.labels}
         filterRoomId={props.collaborationRoomIds ? undefined : props.singleRoomId}
-        visible={props.superChatStackVisible ?? true}
+        visible={props.superChatStackVisible}
+        onHide={props.onHideSuperChats}
         onFocusRoom={props.onFocusRoom}
         onOpenHistory={() => props.onOpenSuperChat?.()}
         onActiveCountChange={props.onSuperChatCountChange}
@@ -233,6 +240,9 @@ export function LiveAlerts(props: { watched: DanmakuSetup['watched'] }) {
   const [alerts, setAlerts] = createSignal<Alert[]>([])
   const previous = new Map<string, boolean>()
   let sequence = 0
+  // Each poll is at least 30s apart, so a burst can share one expiry.
+  let expiry: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(expiry))
   const watchKey = createMemo(() =>
     JSON.stringify(Object.entries(props.watched).sort(([a], [b]) => a.localeCompare(b))),
   )
@@ -256,6 +266,8 @@ export function LiveAlerts(props: { watched: DanmakuSetup['watched'] }) {
         if (changes.length) {
           const additions = changes.map(text => ({ id: ++sequence, text }))
           setAlerts(existing => [...additions, ...existing].slice(0, 5))
+          clearTimeout(expiry)
+          expiry = setTimeout(() => setAlerts([]), 8_000)
         }
       } catch { /* A failed status request cannot establish a transition. */ }
       finally { if (!lifetime.signal.aborted) timer = setTimeout(poll, 30_000) }

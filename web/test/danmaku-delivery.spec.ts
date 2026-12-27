@@ -69,37 +69,87 @@ async function openComposer(
   return page.getByTestId('danmaku-composer')
 }
 
+async function restoreFollow(composer: Locator, target: Locator) {
+  const menu = await openChoice(target)
+  const sw = composer.getByTestId('composer-follow-switch')
+  await expect(sw).toHaveAttribute('aria-checked', 'false')
+  await sw.click()
+  await expect(sw).toHaveAttribute('aria-checked', 'true')
+  await target.click()
+  await expect(menu).toBeHidden()
+  await expect(target).toHaveAttribute('data-choice', 'follow')
+}
+
+async function fillWheelLines(wheel: Locator, lines: string, returnToRun = true) {
+  await wheel.getByTestId('wheel-subtab-bank').click()
+  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill(lines)
+  if (returnToRun) await wheel.getByTestId('wheel-subtab-run').click()
+}
+
+async function openWordbank(composer: Locator) {
+  const wheel = composer.getByTestId('wheel-panel')
+  if (!(await wheel.isVisible())) {
+    await composer.getByRole('button', { name: '打开独轮车' }).click()
+  }
+  await wheel.getByTestId('wheel-subtab-bank').click()
+  await wheel.getByTestId('open-wordbank-config-btn').click()
+  return composer.getByTestId('wordbank-config-panel')
+}
+
 const pickerRooms = Array.from({ length: 16 }, (_, index) => ({
   id: index === 15 ? '999999999996' : String(24101 + index),
   name: index === 15 ? '海盐的周末音乐直播间与朋友一起弹琴合唱' : ['星野澪', '小柚', '青禾', '青禾'][index] ?? `主播${index}`,
   title: '测试', live: true,
 }))
 
-test('room picker distinguishes namesakes, stays pinned as focus catches up and restores follow without sending', async ({ page }) => {
+test('room picker distinguishes namesakes, stays pinned as focus catches up, supports rolling ID copy and restores follow without sending', async ({ page }) => {
   const sent: BridgeSendPayload[] = []
   const posts = await trackServerDanmakuPosts(page)
   await installMockBridge(page, payload => {
     sent.push(payload)
     return { ok: true, messageId: '9192' }
   })
+  await page.addInitScript(() => {
+    let copied = ''
+    Object.defineProperty(window, '__copiedRoomId', { get: () => copied })
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => { copied = text } },
+    })
+  })
   const composer = await openComposer(page, undefined, pickerRooms.slice(0, 5))
   const target = composer.getByRole('combobox', { name: '目标直播间' })
   const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
   await draft.fill('晚上好')
   await expect(composer.locator('select')).toHaveCount(0)
-  await expect(target).toContainText('跟随')
+  // Micro bar: only 2 pure icon triggers (emotes + wheel), no top-level library button, no roomId on unique trigger name.
+  await expect(composer.getByRole('button', { name: '打开弹幕词库' })).toHaveCount(0)
+  await expect(target).toHaveAttribute('data-follow', 'true')
+  await expect(target).not.toContainText('24101')
   const menu = await openChoice(target)
-  await expect(menu.getByRole('option', { selected: true })).toContainText('24101')
+  await expect(composer.getByTestId('composer-follow-switch')).toHaveAttribute('aria-checked', 'true')
+  await expect(menu.locator('.floating-pill-thumb')).toBeVisible()
+  await expect(menu.getByRole('option', { selected: true })).toHaveAttribute('data-value', '24101')
   await expect(menu.getByRole('option', { name: /青禾 24103/ })).toBeVisible()
+  // Rolling ID hover & click copies ID without switching rooms or closing the menu.
+  const copyBtn = menu.getByTestId('rolling-room-id-24102')
+  await menu.getByRole('option', { name: /小柚 24102/ }).hover()
+  await copyBtn.click()
+  await expect(copyBtn).toHaveClass(/is-copied/)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copiedRoomId: string }).__copiedRoomId)).toBe('24102')
+  await expect(menu).toBeVisible()
+  await expect(target).toHaveAttribute('data-value', '24101')
+
   await menu.getByRole('option', { name: /青禾 24104/ }).click()
   await expect(menu).toBeHidden()
   await expect(target).toHaveAttribute('data-value', '24104')
-  await expect(target).toContainText('固定')
+  await expect(target).toHaveAttribute('data-follow', 'false')
+  // Duplicate room name disambiguates with room ID in trigger.
   await expect(target).toContainText('24104')
   await page.getByRole('article', { name: '青禾', exact: true }).last().getByRole('button', { name: '选择 青禾' }).click()
   const same = await openChoice(target)
-  await expect(same.getByRole('option', { name: /恢复跟随点选 青禾 24104/ })).toBeVisible()
-  await expect(same.getByRole('option', { selected: true })).toHaveAccessibleName(/青禾 24104 固定/)
+  await expect(composer.getByTestId('composer-follow-switch')).toHaveAttribute('aria-checked', 'false')
+  await expect(same.getByRole('option', { selected: true })).toHaveAttribute('data-value', '24104')
   await page.keyboard.press('Escape')
   await expect(target).toBeFocused()
   await page.getByRole('article', { name: '小柚', exact: true }).getByRole('button', { name: '选择 小柚' }).click()
@@ -109,9 +159,9 @@ test('room picker distinguishes namesakes, stays pinned as focus catches up and 
   await composer.getByRole('button', { name: '发送', exact: true }).click()
   await expect(composer.getByTestId('composer-status')).toContainText('青禾 24104')
   expect(sent.map(({ roomId, text }) => [roomId, text])).toEqual([['24104', '晚上好']])
-  await choose(target, 'follow')
+  await restoreFollow(composer, target)
   await expect(target).toHaveAttribute('data-value', '24102')
-  await expect(target).toContainText('跟随')
+  await expect(target).toHaveAttribute('data-follow', 'true')
   await page.getByRole('article', { name: '星野澪', exact: true }).getByRole('button', { name: '选择 星野澪' }).click()
   await expect(target).toHaveAttribute('data-value', '24101')
   expect(posts).toHaveLength(0)
@@ -126,7 +176,7 @@ test('a removed pin cannot redirect a pending draft until the viewer reselects a
   const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
   await expect(target).toHaveAttribute('data-value', '24101')
   await choose(target, '24101')
-  await expect(target).toContainText('固定')
+  await expect(target).toHaveAttribute('data-follow', 'false')
   await page.getByRole('button', { name: '选择 小柚', exact: true }).click()
   await expect(target).toHaveAttribute('data-value', '24101')
   await draft.fill('留给原房间')
@@ -138,7 +188,7 @@ test('a removed pin cannot redirect a pending draft until the viewer reselects a
   await expect(composer.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
   await draft.press('Enter')
   await expect(draft).toHaveValue('留给原房间')
-  await choose(target, 'follow')
+  await restoreFollow(composer, target)
   await expect(target).toHaveAttribute('data-value', '24102')
   await expect(draft).toHaveValue('留给原房间')
   expect(sent).toHaveLength(0)
@@ -216,7 +266,7 @@ for (const outcome of ['confirmed', 'unconfirmed'] as const) {
       await expect(status).toContainText('直播间核对')
       await expect(draft).toHaveValue('晚些回复')
       await expect(target).toContainText('重新选房')
-      await choose(target, 'follow')
+      await restoreFollow(composer, target)
       await page.clock.fastForward(3_100)
       await expect(status).toContainText('直播间核对')
       await draft.fill('新草稿')
@@ -239,14 +289,15 @@ test('room picker keeps the pinned action and full room ID within a short viewpo
   await draft.fill('不应发送')
   await target.press('Enter')
   const menu = page.getByRole('listbox', { name: '目标直播间' })
-  await expect(menu.getByRole('option')).toHaveCount(17) // follow + every room, including the current one
+  await expect(menu.getByRole('option')).toHaveCount(16) // full room list; follow switch lives independently above
+  await expect(composer.getByTestId('composer-follow-switch')).toBeInViewport()
   await expect(menu).toBeInViewport({ ratio: 1 })
   await page.keyboard.press('End')
   const last = menu.getByRole('option').last()
   await expect(last).toHaveAttribute('data-highlighted', '')
   await expect(last).toHaveAttribute('aria-selected', 'false')
   await expect(target).toHaveAttribute('data-value', '24101')
-  await expect(menu.getByRole('option').first()).toBeInViewport()
+  await expect(composer.getByTestId('composer-follow-switch')).toBeInViewport()
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
   await expect(target).toBeFocused()
@@ -259,10 +310,7 @@ test('room picker keeps the pinned action and full room ID within a short viewpo
   await page.keyboard.press('Enter')
   await expect(menu).toBeHidden()
   await expect(target).toHaveAttribute('data-value', '999999999996')
-  await expect(target).toContainText('固定')
-  const number = target.getByText('999999999996', { exact: true })
-  await expect(number).toBeVisible()
-  expect(await number.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await expect(target).toHaveAttribute('data-follow', 'false')
   await target.click()
   const send = composer.getByRole('button', { name: '发送', exact: true })
   const box = await send.boundingBox()
@@ -438,7 +486,7 @@ test('send flight keeps a collapsed wheel local to its own echo and preserves a 
   const composer = await openComposer(page, undefined, rooms.slice(0, 1))
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   const wheel = composer.getByTestId('wheel-panel')
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('再来一首')
+  await fillWheelLines(wheel, '再来一首')
   const run = async (n: number) => {
     await wheel.getByRole('button', { name: '启动独轮车' }).click()
     await expect.poll(() => sent.length).toBe(n)
@@ -714,7 +762,7 @@ test('a removed room cancels a queued draft before another room releases the sen
   const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   const wheel = composer.getByTestId('wheel-panel')
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('占用队列')
+  await fillWheelLines(wheel, '占用队列')
   await wheel.getByRole('spinbutton', { name: '独轮车发送上限' }).fill('1')
   await wheel.getByRole('checkbox', { name: '防重复微调' }).uncheck()
   await wheel.getByRole('button', { name: '启动独轮车' }).click()
@@ -758,6 +806,220 @@ async function expectWheelAction(button: Locator) {
   })).toBe(true)
 }
 
+// Sample through the pending and receipt frames. Ignore only a tool's own
+// entrance animation, never the dock, focus controls or page scroll.
+async function watchComposer(page: Page) {
+  await expect(page.locator('.wall[data-controls-animating="true"]')).toHaveCount(0)
+  const monitor = await page.evaluateHandle(async () => {
+    const dock = document.querySelector('.danmaku-composer')!
+    const island = document.querySelector('.focus-stage-bar, .dual-focus')
+    await Promise.all([dock, island].flatMap(el => el?.getAnimations().map(a => a.finished) ?? []))
+    const input = dock.querySelector('.composer-input-wrap')!
+    const send = dock.querySelector('.composer-send-btn') as HTMLElement
+    const buttonLeft = send.offsetLeft
+    const initial = new Map<Element, number[]>()
+    const failures = new Set<string>()
+    const scroll = window.scrollY
+    let frame = 0
+    function sample() {
+      if (window.scrollY !== scroll) failures.add('page scrolled')
+      const tool = dock.querySelector('.composer-popover')
+      const receipt = dock.querySelector('.composer-status')
+      for (const el of [dock, input, island, tool]) {
+        if (!el || (el === tool && el.getAnimations().some(a => a.playState === 'running'))) continue
+        const { left, top, width, height } = el.getBoundingClientRect()
+        // Switching wheel subtabs intentionally changes the content height.
+        const box = el.matches('.wheel-popover') ? [left, top + height, width] : [left, top, width, height]
+        const start = initial.get(el)
+        if (!start) initial.set(el, box)
+        else if (box.some((v, i) => Math.abs(v - start[i]) > 0.5)) {
+          failures.add(el.className + ': ' + start + ' -> ' + box)
+        }
+      }
+      if (receipt) {
+        const r = receipt.getBoundingClientRect()
+        if (r.top < 0 || !receipt.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) {
+          failures.add('receipt obscured')
+        }
+        if (tool && r.bottom > tool.getBoundingClientRect().top) failures.add('receipt overlaps tool')
+      }
+      if (island) {
+        const bar = island.getBoundingClientRect()
+        const lower = dock.getBoundingClientRect()
+        if (bar.bottom > lower.top) failures.add('island overlaps dock')
+        const overlay = tool ?? receipt
+        if (island.matches('.focus-stage-bar') && getComputedStyle(island).position !== 'sticky') {
+          if (Math.abs(lower.top - bar.bottom - 8) > 0.5) failures.add('unexpected gap below island')
+          if (overlay && overlay.getBoundingClientRect().bottom > bar.top) failures.add('island covered')
+          if (tool && !tool.getAnimations().some(a => a.playState === 'running')
+            && Math.abs(bar.top - tool.getBoundingClientRect().bottom - 8) > 0.5) failures.add('unexpected gap above island')
+        } else if (overlay && overlay.getBoundingClientRect().top < bar.bottom) {
+          failures.add('header controls covered')
+        }
+      }
+      if (send.offsetLeft !== buttonLeft) failures.add('send moved')
+    }
+    function tick() {
+      sample()
+      frame = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => {
+      cancelAnimationFrame(frame)
+      sample()
+      return [...failures]
+    }
+  })
+  return async () => {
+    expect(await monitor.evaluate(stop => stop())).toEqual([])
+    await monitor.dispose()
+  }
+}
+
+const teaPack = { scope: 'general', emotes: [{ token: '[喝茶]', unique: 'tea', dmType: 0 }] }
+
+for (const keepOpen of [false, true]) {
+  test.describe(keepOpen ? 'open picker' : 'closed picker', () => {
+    test.use({ deviceScaleFactor: keepOpen ? 1 : 1.5 })
+    test('stable composer with three pins, a text emote and consecutive mouse sends', async ({ page }) => {
+      await page.setViewportSize(keepOpen ? { width: 1536, height: 864 } : { width: 2560, height: 1439 })
+      const channels = [...rooms, ...pickerRooms.slice(0, 7)]
+      const sent: BridgeSendPayload[] = []
+      let reply!: (result: BridgeSendReply) => void
+      await installMockBridge(page, payload => {
+        sent.push(payload)
+        return new Promise(resolve => { reply = resolve })
+      })
+      const composer = await openComposer(page, undefined, channels, [teaPack])
+      for (const room of channels.slice(0, 3)) {
+        await page.getByTestId('sidebar-sources-section').getByRole('button', { name: '加入主焦点 ' + room.name, exact: true }).click()
+      }
+      if (!keepOpen) await page.getByRole('button', { name: '隐藏观看控制' }).click()
+      const bar = page.getByTestId('topbar-multi-focus')
+      const more = bar.getByRole('button', { name: '多焦点更多操作' })
+      await expect(page.getByTestId('multi-focus-island')).toHaveCount(0)
+      await expect(page.getByTestId('pane-board').locator('[data-pinned="true"]')).toHaveCount(3)
+      await expectWheelAction(more)
+      const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
+      const status = composer.getByTestId('composer-status')
+      const check = await watchComposer(page)
+      await composer.getByRole('button', { name: '打开房间表情包' }).click()
+      const picker = composer.getByTestId('emote-picker')
+      await picker.getByRole('button', { name: '插入表情 [喝茶]' }).click()
+      await expect(input).toHaveValue('[喝茶]')
+      expect(sent).toHaveLength(0)
+      const close = picker.getByRole('button', { name: '关闭表情包' })
+      if (!keepOpen) await close.click()
+      for (const n of [1, 2]) {
+        if (n === 2) {
+          await input.fill('第二条')
+          await expect(status).toBeVisible()
+        }
+        await composer.getByRole('button', { name: '发送', exact: true }).click()
+        await expect.poll(() => sent.length).toBe(n)
+        await expect(status).toHaveCount(0)
+        await expect(input).toBeFocused()
+        await expectWheelAction(more)
+        reply({ ok: true })
+        await expect(status).toContainText('已发往「测试一台」')
+        await expect(input).toBeEmpty()
+        await expectWheelAction(more)
+        if (n === 1 && keepOpen) await close.click()
+      }
+      await expect(status).toHaveCount(0)
+      await check()
+      await more.click()
+      await bar.getByRole('menuitem', { name: '重置比例' }).click()
+      await expect(more).toBeFocused()
+      expect(sent.map(p => [p.text, p.dmType ?? 0])).toEqual([['[喝茶]', 0], ['第二条', 0]])
+    })
+  })
+}
+
+for (const count of [1, 2]) {
+  test(`stable composer on Enter with a rejected draft and ${count} room(s)`, async ({ page }) => {
+    await installMockBridge(page, () => ({ ok: false, code: 'muted', error: '本房间已禁言。'.repeat(16) }))
+    const channels = rooms.slice(0, count)
+    const composer = await openComposer(page, undefined, channels, [teaPack])
+    if (count === 2) {
+      for (const room of channels) {
+        await page.getByTestId('sidebar-sources-section').getByRole('button', { name: '加入主焦点 ' + room.name, exact: true }).click()
+      }
+      await expect(page.getByTestId('topbar-dual-focus')).toBeVisible()
+    }
+    const check = await watchComposer(page)
+    await composer.getByRole('button', { name: '打开房间表情包' }).click()
+    await composer.getByRole('button', { name: '插入表情 [喝茶]' }).click()
+    const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
+    await input.press('Enter')
+    const status = composer.getByTestId('composer-status')
+    await expect(status).toHaveAttribute('data-result', 'rejected')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('[喝茶]')
+    await expect(status).toHaveCount(0)
+    await check()
+  })
+}
+
+test('stable composer on Enter across narrow wrapping thresholds and a scrolled wall', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const pending: ((result: BridgeSendReply) => void)[] = []
+  await installMockBridge(page, () => new Promise(resolve => { pending.push(resolve) }))
+  const composer = await openComposer(page, undefined, pickerRooms)
+  const input = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  const status = composer.getByTestId('composer-status')
+  await page.evaluate(() => window.scrollTo(0, 260))
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
+  for (const width of [390, 380, 381, 560, 561, 640, 641]) {
+    await page.setViewportSize({ width, height: 844 })
+    await input.fill('测试' + width)
+    const check = await watchComposer(page)
+    await input.press('Enter')
+    await expect.poll(() => pending.length).toBe(1)
+    await expect(input).toBeFocused()
+    await expect(input).not.toBeEditable()
+    pending.shift()!({ ok: false, delivery: 'unknown', error: '等待服务回应超时'.repeat(20) })
+    await expect(status).toContainText('直播间核对')
+    await expect(input).toHaveValue('测试' + width)
+    await expect(input).toBeFocused()
+    await check()
+  }
+})
+
+test('stable composer keeps batch actions usable through direct sticker, wheel and library feedback', async ({ page }) => {
+  const channels = [...longWheelRooms, pickerRooms[0]]
+  const sent: BridgeSendPayload[] = []
+  await installMockBridge(page, payload => {
+    sent.push(payload)
+    return { ok: false, code: 'rate-limited' }
+  })
+  const composer = await openComposer(page, undefined, channels, [{
+    scope: 'room', emotes: [{ token: '[鼓掌]', unique: 'clap', dmType: 1, unlocked: true }],
+  }])
+  for (const room of channels) {
+    await page.getByTestId('pane-board').getByRole('button', { name: '选择 ' + room.name, exact: true }).click({ modifiers: ['Control'] })
+  }
+  const action = page.getByTestId('multi-focus-island').getByRole('button', { name: '同屏聚焦 (3)' })
+  await expectWheelAction(action)
+  const check = await watchComposer(page)
+  const status = composer.getByTestId('composer-status')
+  await composer.getByRole('button', { name: '打开房间表情包' }).click()
+  await composer.getByRole('button', { name: '发送房间表情 [鼓掌]' }).click()
+  await expect(status).toHaveAttribute('data-result', 'limited')
+  await expectWheelAction(action)
+  await expect(status).toHaveCount(0)
+  await expect(composer.getByRole('textbox', { name: '发送弹幕内容' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(composer.getByTestId('emote-picker')).toHaveCount(0)
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  await expectWheelAction(action)
+  await openWordbank(composer)
+  await expectWheelAction(composer.getByRole('button', { name: '关闭弹幕词库' }))
+  await expectWheelAction(action)
+  await check()
+  expect(sent.map(p => p.dmType)).toEqual([1])
+})
+
 for (const [width, height] of [[390, 420], [1440, 900]]) {
   test(`a following wheel with its settings room gone keeps stop in view at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height })
@@ -775,7 +1037,7 @@ for (const [width, height] of [[390, 420], [1440, 900]]) {
     await choose(target, second.id)
     await toggle.click()
     const wheel = composer.getByTestId('wheel-panel')
-    await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('跟随一台')
+    await fillWheelLines(wheel, '跟随一台')
     await wheel.getByRole('checkbox', { name: '跟随当前焦点房间' }).check()
     await wheel.getByRole('button', { name: '启动独轮车' }).click()
     const row = wheel.getByTestId('wheel-job-' + second.id)
@@ -786,8 +1048,13 @@ for (const [width, height] of [[390, 420], [1440, 900]]) {
     await wheel.getByRole('button', { name: '关闭独轮车面板' }).click()
     await choose(target, first.id)
     await input.fill('一台的草稿')
-    await page.getByRole('article', { name: second.name, exact: true }).hover()
-    await page.getByRole('button', { name: '移除 ' + second.name, exact: true }).click()
+    const settingsRoom = page.getByRole('article', { name: second.name, exact: true })
+    // Compact tiles expose secondary actions on their toolbar, not the video.
+    await settingsRoom.getByRole('button', { name: '选择 ' + second.name, exact: true }).hover()
+    const remove = settingsRoom.getByRole('button', { name: '移除 ' + second.name, exact: true })
+    await expectWheelAction(remove)
+    await remove.click()
+    await expect(settingsRoom).toHaveCount(0)
     await toggle.click()
     await expect(owner).toBeVisible()
     await expect(owner).toBeDisabled()
@@ -831,7 +1098,7 @@ async function startWheelPair(page: Page, channels: typeof rooms, followFirst = 
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   for (const room of channels.slice(0, 2)) {
     await choose(target, room.id)
-    await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill(room.id)
+    await fillWheelLines(wheel, room.id)
     await wheel.getByRole('spinbutton', { name: '独轮车基础间隔' }).fill('60')
     if (followFirst && room === channels[0]) await wheel.getByRole('checkbox', { name: '跟随当前焦点房间' }).check()
     await wheel.getByRole('button', { name: '启动独轮车' }).click()
@@ -905,16 +1172,19 @@ test('a collapsed wheel leaves multi-focus controls clickable and stops only the
   await expectWheelAction(focus)
   await focus.click()
   await expect(board.locator('[data-pinned="true"]')).toHaveCount(3)
-  await expectGap()
-  const sound = bar.getByTitle('切换到 ' + second.name + ' 声音焦点')
+  await expect(bar).toHaveCount(0)
+  const menu = page.getByTestId('topbar-multi-focus').getByRole('button', { name: '多焦点更多操作' })
+  await expectWheelAction(menu)
+  await menu.click()
+  const sound = page.getByRole('menuitem', { name: '切换到 ' + second.name + ' 声音焦点' })
   await expectWheelAction(sound)
   await sound.click()
-  await expect(bar.locator('.focus-chip.is-active')).toContainText(second.name)
+  await expect(board.getByRole('article', { name: second.name, exact: true })).toHaveClass(/tile-selected/)
   const stopFirst = pill.getByRole('button', { name: new RegExp('^停止 ' + first.name) })
   await expectWheelAction(stopFirst)
   await stopFirst.click()
   await expect(pill.getByRole('button', { name: '停止独轮车', exact: true })).toBeVisible()
-  await expectGap()
+  await expectWheelAction(menu)
   await pill.getByRole('button', { name: '展开面板' }).click()
   await expect(wheel.getByTestId('wheel-job-' + first.id)).toHaveCount(0)
   const remaining = wheel.getByRole('button', { name: fixed, exact: true })
@@ -941,7 +1211,7 @@ test('a collapsed wheel keeps stop and multi-focus reachable as failed receipts 
   const wheel = composer.getByTestId('wheel-panel')
   for (const room of channels) {
     await choose(target, room.id)
-    await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill(room.id)
+    await fillWheelLines(wheel, room.id)
     await wheel.getByRole('spinbutton', { name: '独轮车基础间隔' }).fill('60')
     await wheel.getByRole('button', { name: '启动独轮车' }).click()
     await expect.poll(() => sent).toContain(room.id)
@@ -996,7 +1266,7 @@ test('the wheel retries the rate-limited line after retryAfterMs, follows focus 
   await choose(manualTarget, '1002')
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   const wheel = composer.getByTestId('wheel-panel')
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('第一句\n第二句')
+  await fillWheelLines(wheel, '第一句\n第二句')
   await wheel.getByRole('spinbutton', { name: '独轮车基础间隔' }).fill('3')
   await choose(wheel.getByRole('combobox', { name: '独轮车随机抖动' }), '0')
   await wheel.getByRole('checkbox', { name: '防重复微调' }).uncheck()
@@ -1059,7 +1329,7 @@ test('the wheel stops after an unknown or missing bridge receipt and never repea
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   const wheel = composer.getByTestId('wheel-panel')
   const start = wheel.getByRole('button', { name: '启动独轮车' })
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('检查回执')
+  await fillWheelLines(wheel, '检查回执')
   await start.click()
   await expect(wheel.getByRole('status')).toContainText('直播间核对')
   await expect(start).toBeVisible()
@@ -1089,7 +1359,7 @@ test('a long upstream cooldown stops the wheel without an early retry', async ({
   const composer = await openComposer(page)
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   const wheel = composer.getByTestId('wheel-panel')
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('等上游冷却')
+  await fillWheelLines(wheel, '等上游冷却')
   await wheel.getByRole('button', { name: '启动独轮车' }).click()
   await expect(wheel.getByRole('status')).toContainText('等待超过 24 小时')
   await expect(wheel.getByRole('button', { name: '启动独轮车' })).toBeVisible()
@@ -1097,6 +1367,135 @@ test('a long upstream cooldown stops the wheel without an early retry', async ({
   await page.clock.fastForward(86_400_000)
   expect(count).toBe(1)
   expect(serverPosts).toHaveLength(0)
+})
+
+test('wheel shortcuts stay bound to the source room after edits, collapse, focus changes and manual retargeting', async ({ page }) => {
+  const sent: BridgeSendPayload[] = []
+  const posts = await trackServerDanmakuPosts(page)
+  await installMockBridge(page, payload => {
+    sent.push(payload)
+    return { ok: true }
+  })
+  const composer = await openComposer(page)
+  const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  const target = composer.getByRole('combobox', { name: '目标直播间' })
+  const panel = await openWordbank(composer)
+  const phrase = '测试一台，晚上好'
+  await panel.getByLabel('词库文件').setInputFiles({
+    name: 'chat.txt', mimeType: 'text/plain', buffer: Buffer.from('{主播}，晚上好'),
+  })
+  await expect(panel.getByRole('status')).toContainText('已导入 1 条日常模板')
+  await expect(panel.getByTestId('library-line')).toHaveText(phrase)
+  await panel.getByRole('button', { name: '同步到独轮车' }).click()
+  const wheel = composer.getByTestId('wheel-panel')
+  const insert = async () => {
+    await wheel.getByTestId('wheel-subtab-bank').click()
+    await wheel.getByRole('button', { name: phrase, exact: true }).click()
+    await expect(draft).toHaveValue(phrase)
+    await expect(draft).toBeFocused()
+  }
+  await insert()
+  await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+  await page.getByTestId('pane-board').getByRole('button', { name: '选择 测试二台', exact: true }).click()
+  await page.getByRole('button', { name: '打开发送弹幕面板' }).click()
+  await expect(target).toHaveAttribute('data-value', '1002')
+  await expect(draft).toBeEmpty()
+  await draft.press('Enter')
+
+  await choose(target, '1001')
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  await insert()
+  await draft.press('End')
+  await draft.pressSequentially('!')
+  await choose(target, '1002')
+  await expect(draft).toBeEmpty()
+  await draft.press('Enter')
+  await choose(target, '1001')
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  await insert()
+  expect(sent).toEqual([])
+  await draft.press('Enter')
+  await expect(draft).toBeEmpty()
+  expect(sent.map(p => [p.roomId, p.text])).toEqual([['1001', phrase]])
+
+  // Removing the pinned source must never redirect an inserted phrase to the remaining room.
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  await insert()
+  const source = page.getByRole('article', { name: '测试一台', exact: true })
+  await source.getByRole('button', { name: '选择 测试一台', exact: true }).hover()
+  await source.getByRole('button', { name: '移除 测试一台', exact: true }).click()
+  await expect(source).toHaveCount(0)
+  await expect(draft).toBeEmpty()
+  await expect(target).toHaveAttribute('data-value', '1002')
+  await expect(composer).not.toContainText('草稿已保留')
+  await draft.press('Enter')
+  expect(sent).toHaveLength(1)
+  expect(posts).toEqual([])
+})
+
+test('a pending send protects the draft from shortcuts and text emotes without stealing focus on success', async ({ page }) => {
+  const sent: BridgeSendPayload[] = []
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  await installMockBridge(page, async payload => {
+    sent.push(payload)
+    await pending
+    return { ok: true }
+  })
+  const composer = await openComposer(page, undefined, rooms, [teaPack])
+  const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  await draft.fill('只发一次')
+  await draft.press('Enter')
+  await expect.poll(() => sent.length).toBe(1)
+  await draft.press('Enter')
+  await composer.getByRole('button', { name: '打开房间表情包' }).click()
+  await expect(composer.getByRole('button', { name: '插入表情 [喝茶]' })).toBeDisabled()
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  const wheel = composer.getByTestId('wheel-panel')
+  await fillWheelLines(wheel, '下一条', false)
+  const shortcut = wheel.getByRole('button', { name: '下一条', exact: true })
+  await expect(shortcut).toBeDisabled()
+  await expect(draft).toHaveValue('只发一次')
+  const editor = wheel.getByRole('textbox', { name: '独轮车弹幕词库' })
+  await editor.focus()
+  finish()
+  await expect(draft).toBeEmpty()
+  await expect(editor).toBeFocused()
+  await expect(shortcut).toBeEnabled()
+  await shortcut.click()
+  await expect(draft).toHaveValue('下一条')
+  await expect(draft).toBeFocused()
+  expect(sent.map(p => p.text)).toEqual(['只发一次'])
+})
+
+test('copying a room ID or syncing the library cannot dismiss an unconfirmed receipt when collapsed', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } })
+  })
+  await installMockBridge(page, () => ({ ok: false, code: 'unavailable', delivery: 'unknown' }))
+  const composer = await openComposer(page)
+  const draft = composer.getByRole('textbox', { name: '发送弹幕内容' })
+  const status = composer.getByTestId('composer-status')
+  await draft.fill('先核对')
+  await draft.press('Enter')
+  await expect(status).toContainText('直播间核对')
+  const target = composer.getByRole('combobox', { name: '目标直播间' })
+  const menu = await openChoice(target)
+  const copy = menu.getByTestId('rolling-room-id-1002')
+  await copy.click()
+  await expect(copy).toHaveClass(/is-copied/)
+  await target.click()
+  await expect(status).toContainText('直播间核对')
+  const panel = await openWordbank(composer)
+  await panel.getByRole('button', { name: '同步到独轮车' }).click()
+  await expect(composer.getByTestId('wheel-panel')).toBeVisible()
+  await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+  const collapsed = page.getByTestId('danmaku-composer-collapsed')
+  await expect(collapsed).toContainText('直播间核对')
+  await collapsed.getByRole('button', { name: '查看草稿' }).click()
+  await expect(status).toContainText('直播间核对')
+  await expect(draft).toHaveValue('先核对')
+  await expect(draft).toBeFocused()
 })
 
 test('library import is room-scoped and rehearsal advances without sending', async ({ page }) => {
@@ -1107,9 +1506,7 @@ test('library import is room-scoped and rehearsal advances without sending', asy
     return { ok: true, messageId: '1988' }
   })
   const composer = await openComposer(page)
-  const openLibrary = composer.getByRole('button', { name: '打开弹幕词库' })
-  await openLibrary.click()
-  const panel = composer.getByRole('region', { name: '弹幕词库' })
+  const panel = await openWordbank(composer)
   const importButton = panel.getByRole('button', { name: '导入文件' })
   await expect(importButton).toBeInViewport()
   await importButton.click({ trial: true })
@@ -1148,7 +1545,7 @@ test('library import is room-scoped and rehearsal advances without sending', asy
   await choose(room, '1001')
   await expect(draft).toHaveValue('')
   await choose(room, '1002')
-  await openLibrary.click()
+  await openWordbank(composer)
   await choose(panel.getByLabel('词库来源'), 'archive')
   await expect(line).toHaveText('二台原文')
   await panel.getByRole('button', { name: '带入发送框' }).click()
@@ -1163,8 +1560,7 @@ test('an active local rehearsal follows room cues without losing its playback in
   await page.clock.install({ time: new Date(now) })
   const items = ['开唱了', '好听'].map((text, i) => ({ id: String(i), text, roomId: '1001', occurredAt: now }))
   const composer = await openComposer(page, 'retry: 60000\nevent: danmaku-batch\ndata: ' + JSON.stringify(items) + '\n\n')
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
-  const panel = composer.getByRole('region', { name: '弹幕词库' })
+  const panel = await openWordbank(composer)
   await expect(panel.getByTestId('library-line')).toHaveText('测试一台唱得真好听')
   await choose(panel.getByLabel('本地排练间隔'), '10')
   await panel.getByRole('button', { name: '本地排练' }).click()
@@ -1202,7 +1598,7 @@ test('audio scene analysis is loaded on demand and releases the room worker on c
   const composer = await openComposer(page, 'retry: 60000\n\n', rooms.map(room => ({
     ...room, playback: 'http://127.0.0.1:8765/studio/master.m3u8',
   })))
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
+  await openWordbank(composer)
   await expect(composer.getByRole('button', { name: '本地排练' })).toBeVisible()
   expect(models).toHaveLength(0)
   await page.getByRole('button', { name: '开启声音' }).click()
@@ -1233,8 +1629,7 @@ test('the cheer template previews an unlocked room sticker and submits its uniqu
       ] }],
     } : { maxLength: 20, packs: [] } })
   })
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
-  const panel = composer.getByRole('region', { name: '弹幕词库' })
+  const panel = await openWordbank(composer)
   await choose(panel.getByLabel('词库来源'), 'song')
   await panel.getByLabel('词库文件').setInputFiles({ name: 'song.txt', mimeType: 'text/plain', buffer: Buffer.from('{应援表情}') })
   await expect(panel.getByTestId('library-line')).toHaveText('[打call]')
@@ -1269,7 +1664,7 @@ test('a muted room keeps the manual draft intact and stops the wheel immediately
   await expect(draft).toHaveValue('禁言留稿')
   await composer.getByRole('button', { name: '打开独轮车' }).click()
   const wheel = composer.getByTestId('wheel-panel')
-  await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('禁言停车')
+  await fillWheelLines(wheel, '禁言停车')
   await page.clock.install()
   await wheel.getByRole('button', { name: '启动独轮车' }).click()
   await expect(wheel.getByRole('status')).toContainText('已停止')
@@ -1355,8 +1750,7 @@ test('local replay emotes render on the initial wall, stay distinct from unlocke
   expect(serverPosts).toHaveLength(0)
 
   // Support library separates local replay stickers, shows thumbnail strip, previews {应援表情}, and previews captured local history image
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
-  const panel = composer.getByRole('region', { name: '弹幕词库' })
+  const panel = await openWordbank(composer)
   await expect(panel.getByLabel('本地回放应援表情')).toHaveAttribute('data-value', 'replay_01')
   await expect(panel.getByLabel('本房应援表情')).toHaveCount(0)
   await expect.poll(() => panel.getByTestId('library-emote-strip').locator('img').first().evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(8)
@@ -1366,7 +1760,7 @@ test('local replay emotes render on the initial wall, stay distinct from unlocke
   await panel.getByRole('button', { name: '带入发送框' }).click()
   await expect(composer.getByRole('textbox', { name: '发送弹幕内容' })).toHaveValue('[表情01]')
 
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
+  await openWordbank(composer)
   await panel.getByRole('button', { name: '载入本房最近弹幕' }).click()
   await expect.poll(() => panel.getByTestId('library-line').locator('img').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(8)
   await expect(panel).toContainText('历史图片仅供预览')
@@ -1675,6 +2069,7 @@ test('renders SSE gifts distinctly on both watchboard and standalone wall withou
   await expect(watchGift1).not.toContainText('送礼观众甲')
   await expect(watchGift1).toContainText('送出 小花花 ×3')
 
+  await page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' }).click()
   const watchScStack = page.getByTestId('superchat-stack')
   await expect(watchScStack).toBeVisible()
   await expect(watchScStack).toContainText('醒目留言 · 1')
@@ -2220,13 +2615,14 @@ test('per-room wheels run concurrently with live line editing and manual send in
 
   // Start wheel in room 1001 with 3s interval, 0 jitter.
   await choose(roomSelect, '1001')
-  await wheelBox.fill('A首句')
+  await fillWheelLines(wheel, 'A首句')
   await intervalInput.fill('3')
   await choose(jitterSelect, '0')
   await wheel.getByRole('button', { name: '启动独轮车' }).click()
   await expect.poll(() => sent.some(item => item.roomId === '1001' && item.text.startsWith('A首句'))).toBe(true)
 
   // Edit room 1001 wheel lines while it is running -> next turn uses edited text.
+  await wheel.getByTestId('wheel-subtab-bank').click()
   await expect(wheelBox).toBeEnabled()
   await wheelBox.fill('A改写后')
 
@@ -2238,7 +2634,7 @@ test('per-room wheels run concurrently with live line editing and manual send in
   await expect.poll(() => sent.some(item => item.roomId === '1002' && item.text === 'B手动弹幕')).toBe(true)
 
   // Start a second independent wheel in room 1002 concurrently.
-  await wheelBox.fill('B独轮车')
+  await fillWheelLines(wheel, 'B独轮车')
   await intervalInput.fill('3')
   await choose(jitterSelect, '0')
   await wheel.getByRole('button', { name: '启动独轮车' }).click()

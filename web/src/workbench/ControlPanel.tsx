@@ -81,8 +81,8 @@ export function ControlPanel(props: {
     restrictedAudioCount, ambient, setAmbient, master, setMaster, mutes,
   } = props.mediaSettings
   const {
-    sampleMenu, setSampleMenu, platformKeys, dialogRefs, showWelcome, superChatStackVisible,
-    setSuperChatStackVisible, activeSuperChatCount, composerOpen,
+    sampleMenu, setSampleMenu, platformKeys, dialogRefs, showWelcome, superChatOverlay,
+    updateSuperChatOverlay, activeSuperChatCount, composerOpen,
     composerFollowMode, setComposerFollowMode, composerFollowModeLabel, sidebarTab, selectSidebarTab,
   } = props.panels
   const { showControls, controlsRefs, setControlsOpen } = props.controlsMotion
@@ -447,11 +447,19 @@ export function ControlPanel(props: {
                 {status => <p class={status().className} role="status">{status().text}</p>}
               </Show>
               <SwitchRow
-                label="显示实时醒目留言堆叠"
+                label="显示醒目留言卡片和回溯条"
                 capability="danmaku.superchat-stack"
-                checked={superChatStackVisible()}
-                onCheckedChange={setSuperChatStackVisible}
+                checked={superChatOverlay().visible}
+                onCheckedChange={visible => updateSuperChatOverlay({ visible })}
               />
+              <Show when={superChatOverlay().visible}>
+                <ControlSlider
+                  label="醒目留言不透明度"
+                  value={superChatOverlay().opacity}
+                  max={100}
+                  onChange={opacity => updateSuperChatOverlay({ opacity })}
+                />
+              </Show>
               <div class="section-row-actions">
                 <button
                   class="quiet-button compact-btn"

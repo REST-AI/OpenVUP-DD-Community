@@ -17,6 +17,7 @@ export function RoomPulseBadge(props: {
           class={`room-pulse-badge is-tier-${pulse().event.tier}`}
           data-testid="room-pulse-badge"
           data-pulse-tier={pulse().event.tier}
+          data-kind={pulse().event.kind}
           onPointerDown={event => event.stopPropagation()}
         >
           <button

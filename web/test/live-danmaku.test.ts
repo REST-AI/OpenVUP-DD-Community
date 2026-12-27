@@ -16,6 +16,8 @@ import { readRoomEntry } from '../server/room-entry.ts'
 import { readSetup, saveSetup, session, writeAccountJson } from '../server/dd-account.ts'
 import { commentParts, normalizeBiliUid, parseLiveGift, parseRoomId, parseRoomIds } from '../src/live-danmaku.ts'
 import { defaultSetup, maxHighlightUids, mergeMessages, parseSetup, roomLabels, setupForRoom } from '../src/danmaku-setup.ts'
+import { hasDuplicateRoomName } from '../src/danmaku-wheel.ts'
+import { resolveWheelLinesFromLibrary } from '../src/support-library.ts'
 import { backendHttp } from './backend-http.ts'
 
 test('cross-pane preference is independent of the master switch and preserves legacy visibility', () => {
@@ -754,4 +756,47 @@ test('validates the OpenVUP session and keeps saved settings isolated by account
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('hasDuplicateRoomName only flags genuinely colliding room display names', () => {
+  const list = [
+    { biliId: '24101', name: '星野澪' },
+    { biliId: '24103', name: '青禾' },
+    { biliId: '24104', name: '青禾' },
+  ]
+  assert.equal(hasDuplicateRoomName(list, '24101'), false)
+  assert.equal(hasDuplicateRoomName(list, '24103'), true)
+  assert.equal(hasDuplicateRoomName(list, '24104'), true)
+  assert.equal(hasDuplicateRoomName(list, '99999'), false)
+  assert.equal(hasDuplicateRoomName(list, undefined), false)
+})
+
+test('resolveWheelLinesFromLibrary excludes unfilled templates and image-only archive rows', () => {
+  const mixed = resolveWheelLinesFromLibrary({
+    lines: ['{主播}唱得真好听', '好喜欢《{歌名}》', '{关键词}！'],
+    archive: false,
+    variables: { 主播: '星野澪', 关键词: '', 歌名: '' },
+  })
+  assert.deepEqual(mixed, {
+    lines: ['星野澪唱得真好听'],
+    missingVars: ['歌名', '关键词'],
+    skippedMissing: 2,
+    skippedImages: 0,
+  })
+
+  const imagesOnly = resolveWheelLinesFromLibrary({
+    lines: [
+      '[/api/dd/live/emote-assets/c6f3177115ef915da729d1b25708b696.png]',
+      '[https://i0.hdslb.com/bfs/live/cheer.png]',
+      '   ',
+    ],
+    archive: true,
+    variables: { 主播: '星野澪', 关键词: '', 歌名: '' },
+  })
+  assert.deepEqual(imagesOnly, {
+    lines: [],
+    missingVars: [],
+    skippedMissing: 0,
+    skippedImages: 2,
+  })
 })

@@ -1,3 +1,4 @@
+import { tryLocalUuid } from '../local-id.ts'
 import type { Room } from '../RoomTile.tsx'
 import { liveApi, type LiveChannel, type PlaybackRenewal } from '../live-danmaku.ts'
 
@@ -12,11 +13,19 @@ const templates = [
   { key: 'arcade', name: '游戏实况' },
 ]
 
+let localRoomSequence = 0
+
+// Samples and direct playlists only need distinct keys within this wall.
+// Keep these separate from request, authentication and feedback identifiers.
+export function localRoomId() {
+  return tryLocalUuid() || `local-room-${++localRoomSequence}`
+}
+
 export function fixtures(count: number): Room[] {
   return Array.from({ length: count }, (_, index) => {
     const source = templates[index % templates.length]
     return {
-      id: crypto.randomUUID(),
+      id: localRoomId(),
       name: source.name + (count > 3 ? ' ' + (index + 1) : ''),
       url: new URL(source.key + '/master.m3u8', fixtureBase.replace(/\/?$/, '/')).href,
       fixture: true,

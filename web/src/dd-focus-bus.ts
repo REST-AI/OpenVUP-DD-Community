@@ -1,3 +1,4 @@
+import { tryLocalUuid } from './local-id.ts'
 import { normalizeBiliUid, roomIdPattern, type LiveRoom } from './live-danmaku.ts'
 
 export const DD_FOCUS_BUS_NAME = 'openvup-dd:focus-bus'
@@ -127,9 +128,7 @@ export function createDDFocusBus(
   channelFactory?: (name: string) => BroadcastChannelLike | undefined,
   scope?: string,
 ) {
-  const senderId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `dd-${Math.random().toString(36).slice(2)}`
+  const senderId = tryLocalUuid() || `dd-${Math.random().toString(36).slice(2)}`
 
   let channel: BroadcastChannelLike | undefined
   const channelName = scope ? `${DD_FOCUS_BUS_NAME}:${scope}` : DD_FOCUS_BUS_NAME

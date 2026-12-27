@@ -596,6 +596,31 @@ test('desktop auto-restore reuses session without calling authorize, handles acc
   expect(await page.evaluate(() => (window as unknown as { __ddDesktopMock: { calls: { forget: number } } }).__ddDesktopMock.calls.forget)).toBe(1)
 })
 
+test('signed-in desktop distinguishes an empty room emote pack from missing login and preserves notices', async ({ page }) => {
+  await mockBaseRoutes(page)
+  await page.route('https://**/*', route => route.abort())
+  const rooms = ['24101', '24103'].map(id => ({ id, name: '模拟台' + id, title: '样本', live: true }))
+  await page.route('**/api/dd/live/channels*', route => route.fulfill({ json: { rooms } }))
+  await installSyntheticDesktopBridge(page, {
+    phase: 'ready', authorized: true, sendAuthorized: false, account: { uid: '9001', name: '表情测试号' },
+    updatedAt: 1000, error: null, purgePending: false, anchors: [],
+    emotesByRoom: {
+      '24101': { ok: true, catalog: { roomId: '24101', packs: [] } },
+      '24103': { ok: true, catalog: { roomId: '24103', packs: [], notice: '本场表情暂不可用' } },
+    },
+  })
+  await page.goto('/?samples=3')
+  await expect(page.getByTestId('desktop-bili-trigger')).toContainText('表情测试号')
+  await page.getByRole('button', { name: '接入 16 路直播' }).click()
+  await page.getByRole('button', { name: '打开发送弹幕面板' }).click()
+  const composer = page.getByTestId('danmaku-composer')
+  await composer.getByRole('button', { name: '打开房间表情包' }).click()
+  const hint = composer.getByTestId('emote-picker').locator('.composer-popover-hint')
+  await expect(hint).toHaveText('当前直播间暂无可用的专属表情。')
+  await choose(composer.getByRole('combobox', { name: '目标直播间' }), '24103')
+  await expect(hint).toHaveText('本场表情暂不可用')
+})
+
 test('desktop text limit stays separate from the emote catalog and clears on revoke', async ({ page }) => {
   await mockBaseRoutes(page)
   const danmakuPostRequests: string[] = []
@@ -936,7 +961,9 @@ test('desktop danmaku send: authorization toggle, plain text & room emote sends,
   const wheelPanel = page.getByTestId('wheel-panel')
   const startWheelBtn = wheelPanel.getByRole('button', { name: '启动独轮车' })
   await expect(startWheelBtn).toBeEnabled()
+  await wheelPanel.getByTestId('wheel-subtab-bank').click()
   await wheelPanel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('桌面独轮车第一句')
+  await wheelPanel.getByTestId('wheel-subtab-run').click()
   await wheelPanel.getByRole('spinbutton', { name: '独轮车发送上限' }).fill('1')
   const beforeWheelCalls = await page.evaluate(() =>
     (window as unknown as { __ddDesktopMock: { calls: { sendDanmaku: unknown[] } } }).__ddDesktopMock.calls.sendDanmaku.length,
@@ -946,7 +973,8 @@ test('desktop danmaku send: authorization toggle, plain text & room emote sends,
     (window as unknown as { __ddDesktopMock: { calls: { sendDanmaku: unknown[] } } }).__ddDesktopMock.calls.sendDanmaku.length,
   )).toBe(beforeWheelCalls + 1)
   await expect(wheelPanel.getByRole('button', { name: '启动独轮车' })).toBeVisible()
-  await wheelPanel.getByRole('button', { name: '词库与排练' }).click()
+  await wheelPanel.getByTestId('wheel-subtab-bank').click()
+  await wheelPanel.getByTestId('open-wordbank-config-btn').click()
   const rehearseBtn = composer.getByRole('button', { name: '本地排练' })
   await expect(rehearseBtn).toBeEnabled()
   await rehearseBtn.click()

@@ -41,11 +41,14 @@ class GroupsPanel {
   }
 }
 
-async function openGroups(page: Page, count: number, groups: string[][] = []) {
+async function openGroups(page: Page, count: number, groups: string[][] = [], ended?: string) {
   const rooms = Array.from({ length: count }, (_, i) => ({
     id: id(i + 1), name: i < 2 ? '青禾' : i === 2 ? '小柚' : i === 3 ? '凛月' : '海盐的周末音乐直播间与朋友们一起唱歌 ' + i,
-    live: false, title: '',
+    live: true, title: '',
   }))
+  // Startup only restores rooms that are live. Include a former room when
+  // testing that the saved selection is pruned before the picker opens.
+  if (ended) rooms.push({ id: ended, name: '已下播', live: false, title: '' })
   await page.addInitScript(setup => {
     const key = 'openvup-dd:danmaku-setup'
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(setup))
@@ -90,9 +93,11 @@ test('gives setup guidance without rooms and preserves disconnected groups by ro
 })
 
 test('identifies same-name rooms, loads portraits with a fallback and creates a group from the keyboard', async ({ page }) => {
-  const view = await openGroups(page, 3)
+  const view = await openGroups(page, 3, [], id(4))
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('openvup-dd:danmaku-setup')!).rooms)).toEqual(trio)
   await view.create.press('Enter')
   await expect(view.pick(1)).toBeFocused()
+  await expect(view.pick(4)).toHaveCount(0)
   await expect(view.pick(1).locator('img')).toHaveAttribute('src', /100000000001.png/)
   await expect(view.pick(2).getByText('青', { exact: true })).toBeVisible()
   await view.picker.getByText('#' + id(1)).click()
@@ -417,6 +422,7 @@ test('binds live rooms, plays the focused feed, and scopes interactions to the g
   await expect(grouped.locator('[data-room="7103"]')).toHaveCount(0)
   await page.getByTestId('sidebar-tab-danmaku').click()
   await expect(page.getByRole('link', { name: '查看联动组互动' })).toHaveAttribute('href', '?view=danmaku&mode=events&rooms=7101%2C7102&follow=0')
+  await page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' }).click()
   const stack = page.getByTestId('superchat-stack')
   await stack.getByRole('button', { name: '展开 2' }).click()
   await expect(stack.getByText('联动甲SC')).toBeVisible()

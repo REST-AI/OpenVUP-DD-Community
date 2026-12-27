@@ -3,7 +3,7 @@ import { ChoiceSelect, choices } from './ChoiceSelect.tsx'
 import { ChevronLeft, ChevronRight, Download, FileText, X } from './icons.tsx'
 import { codePointLength } from './danmaku-wheel.ts'
 import {
-  archiveImage, buildArchiveExample, buildTxtTemplate, fillTemplate, historyLines, libraryPresets, readBank, recentSongCue, saveBanks,
+  archiveImage, buildArchiveExample, buildTxtTemplate, fillTemplate, historyLines, libraryPresets, readBank, recentSongCue, resolveWheelLinesFromLibrary, saveBanks,
   type LibraryScene, type LibrarySource, type RoomHistory, type TextBanks,
 } from './support-library.ts'
 import { emoteUrl, type RoomEmoteCatalog, type RoomEmoteItem } from './live-danmaku.ts'
@@ -36,6 +36,7 @@ export function SupportLibrary(props: {
   maxLength: number
   sending: boolean
   onDraft: (line: string, emote?: RoomEmoteItem) => void
+  onApplyToWheel?: (lines: string[], skippedMissing: number) => void
   onClose: () => void
 }) {
   const [source, setSource] = createSignal<LibrarySource>(initialSource())
@@ -218,11 +219,18 @@ export function SupportLibrary(props: {
   const previewResetKey = createMemo(() => lines() && !busy() ? `${key()}:${version()}` : undefined)
 
   return (
-    <section class="composer-popover library-popover" aria-label="弹幕词库">
+    <section
+      class="composer-popover wordbank-config-panel library-popover"
+      aria-label="弹幕词库"
+      data-testid="wordbank-config-panel"
+    >
       <div class="composer-popover-head">
-        <span>弹幕词库 · <strong>{props.displayRoom ?? props.host}</strong></span>
-        <button type="button" class="icon-button" aria-label="关闭弹幕词库" onClick={() => props.onClose()}>
-          <X size={14} />
+        <span>
+          <strong>词库配置</strong>
+          <small class="composer-popover-sub">{props.displayRoom ?? props.host}</small>
+        </span>
+        <button type="button" class="icon-button composer-mini-icon-btn" aria-label="关闭弹幕词库" onClick={() => props.onClose()}>
+          <X size={13} />
         </button>
       </div>
       <div class="library-actions">
@@ -413,6 +421,8 @@ export function SupportLibrary(props: {
           maxLength={props.maxLength}
           sending={props.sending}
           onDraft={props.onDraft}
+          onApplyToWheel={props.onApplyToWheel}
+          onNotice={setNotice}
         />
       </Show>
     </section>
@@ -429,6 +439,8 @@ function LibraryPreview(props: {
   maxLength: number
   sending: boolean
   onDraft: (line: string, emote?: RoomEmoteItem) => void
+  onApplyToWheel?: (lines: string[], skippedMissing: number) => void
+  onNotice: (message: string) => void
   playing: boolean
   setPlaying: (value: boolean) => void
   seconds: number
@@ -517,6 +529,40 @@ function LibraryPreview(props: {
           >
             {props.playing ? '停止排练' : '本地排练'}
           </button>
+          <Show when={props.onApplyToWheel}>
+            {apply => (
+              <button
+                class="quiet-button compact-btn"
+                type="button"
+                disabled={props.playing || !props.lines.length}
+                onClick={() => {
+                  const result = resolveWheelLinesFromLibrary({
+                    lines: props.lines,
+                    archive: props.archive,
+                    variables: {
+                      主播: props.host,
+                      关键词: props.keyword,
+                      歌名: props.songName,
+                      应援表情: props.sticker?.token ?? '[打call]',
+                    },
+                  })
+                  if (!result.lines.length) {
+                    if (result.missingVars.length) {
+                      props.onNotice(`请先填写${result.missingVars.join('、')}后再同步到独轮车。`)
+                    } else if (result.skippedImages > 0) {
+                      props.onNotice('当前词库没有可同步的文本词条（已跳过历史图片）。')
+                    } else {
+                      props.onNotice('当前词库没有可同步的文本词条。')
+                    }
+                    return
+                  }
+                  apply()(result.lines, result.skippedMissing)
+                }}
+              >
+                同步到独轮车
+              </button>
+            )}
+          </Show>
           <button
             class="add-button"
             type="button"

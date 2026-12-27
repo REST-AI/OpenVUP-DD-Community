@@ -1,5 +1,5 @@
 import { choose } from './choice.ts'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 
 const tinyPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQmcAAAAASUVORK5CYII=',
@@ -79,7 +79,9 @@ test('support library exposes format guide, downloadable templates, and validate
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
   await page.getByRole('button', { name: '打开发送弹幕面板' }).click()
   const composer = page.getByRole('region', { name: '发送弹幕' })
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
+  await composer.getByRole('button', { name: '打开独轮车' }).click()
+  await composer.getByTestId('wheel-subtab-bank').click()
+  await composer.getByTestId('open-wordbank-config-btn').click()
   const panel = composer.getByRole('region', { name: '弹幕词库' })
 
   await panel.getByRole('button', { name: '格式与模板' }).click()
@@ -194,7 +196,23 @@ test('5-room single focus stacks 4 secondary panes full-height and gates danmaku
   }
 })
 
-test('add-source supports manual follow refresh, Ctrl multi-select batch add, and prominent auto-join UI with avatars', async ({ page }) => {
+async function batchAdd(dialog: Locator, first: RegExp, second: RegExp, roomIds: [string, string]) {
+  // macOS turns Control-click into a context menu. Use the platform's primary modifier.
+  const tray = dialog.getByTestId('batch-selection-tray')
+  await dialog.getByRole('option', { name: first }).click({ modifiers: ['ControlOrMeta'] })
+  await expect(tray).toContainText('已多选 1 个直播间')
+  await dialog.getByRole('option', { name: second }).click({ modifiers: ['ControlOrMeta'] })
+  await expect(tray).toContainText('已多选 2 个直播间')
+  await expect(tray.getByRole('listitem')).toHaveText([first, second])
+  const [request] = await Promise.all([
+    dialog.page().waitForRequest('**/api/dd/live/channels?*'),
+    dialog.getByRole('button', { name: '批量添加 (2)' }).click(),
+  ])
+  expect(new URL(request.url()).searchParams.get('rooms')?.split(',')).toEqual(roomIds)
+  await expect(dialog).toHaveCount(0)
+}
+
+test('add-source supports manual follow refresh, Ctrl/⌘ multi-select batch add, and prominent auto-join UI with avatars', async ({ page }) => {
   const avatarA = 'https://i0.hdslb.com/bfs/face/avatar-a.png'
   const avatarB = 'https://i0.hdslb.com/bfs/face/avatar-b.png'
   await page.route('https://i0.hdslb.com/bfs/face/*.png', route => route.fulfill({
@@ -276,7 +294,7 @@ test('add-source supports manual follow refresh, Ctrl multi-select batch add, an
   await autoJoinDialog.getByRole('button', { name: '取消' }).click()
   await expect(autoJoinDialog).toHaveCount(0)
 
-  // Open Add Room modal: manual refresh + Ctrl multi-select batch add
+  // Open Add Room modal: manual refresh + multi-select batch add
   await page.getByRole('button', { name: '添加直播源', exact: true }).click()
   const addDialog = page.getByRole('dialog', { name: '添加直播源' })
   await expect(addDialog.getByText('已同步 2 位关注主播')).toBeVisible()
@@ -287,12 +305,7 @@ test('add-source supports manual follow refresh, Ctrl multi-select batch add, an
   await expect(addDialog.getByText('已同步 3 位关注主播')).toBeVisible()
   await expect(addDialog.getByRole('option', { name: /刷新新增主播丙/ })).toBeVisible()
 
-  // Ctrl+click two anchors to multi-select and batch add
-  await addDialog.getByRole('option', { name: /头像主播甲/ }).click({ modifiers: ['Control'] })
-  await addDialog.getByRole('option', { name: /刷新新增主播丙/ }).click({ modifiers: ['Control'] })
-  await expect(addDialog.getByTestId('batch-selection-tray')).toContainText('已多选 2 个直播间')
-  await addDialog.getByRole('button', { name: '批量添加 (2)' }).click()
-  await expect(addDialog).toHaveCount(0)
+  await batchAdd(addDialog, /头像主播甲/, /刷新新增主播丙/, ['8001', '8003'])
 
   await expect(page.getByRole('article', { name: '头像主播甲', exact: true })).toBeVisible()
   await expect(page.getByRole('article', { name: '刷新新增主播丙', exact: true })).toBeVisible()
@@ -538,10 +551,7 @@ test('avatar recovers after initial 500 failure or modal-close abort and sources
   await page.getByRole('button', { name: '添加直播源', exact: true }).click()
   await expect(addDialog.locator(`img[src="${avatarAbort}"]`)).toBeVisible()
   await expect(addDialog.locator(`img[src="${avatarRetry}"]`)).toBeVisible()
-  await addDialog.getByRole('option', { name: /恢复头像甲/ }).click({ modifiers: ['Control'] })
-  await addDialog.getByRole('option', { name: /恢复头像乙/ }).click({ modifiers: ['Control'] })
-  await addDialog.getByRole('button', { name: '批量添加 (2)' }).click()
-  await expect(addDialog).toHaveCount(0)
+  await batchAdd(addDialog, /恢复头像甲/, /恢复头像乙/, ['8101', '8102'])
 
   // 4. SourcesPanel immediately reflects both newly added anchors and their recovered avatars.
   await page.getByTestId('sidebar-open-sources-btn').click()

@@ -112,8 +112,6 @@
   .room-grid.focused-wall.dual-columns .pane-slot[data-pinned="true"] { grid-column: span 1; }
   .focus-stage-bar { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
   .focus-bar-chips { flex: 1 0 100%; }
-  .focus-bar-hint { display: none; }
-  .focus-reset-ratio-btn { display: none; }
 }
 
 @media (max-width: 1120px) {

@@ -1,8 +1,6 @@
 import { receiptKind, ReceiptIcon } from './ComposerFlight.tsx'
-import { NumberField } from './NumberField.tsx'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
-import { BookOpen, Check, Play, Repeat, Send, Smile, Square, X } from './icons.tsx'
-import { Checkbox, CheckboxIndicator } from '@ui-sdk/solid/checkbox'
+import { Gift, Repeat, Send, Smile, Square, SuperChatIcon, X } from './icons.tsx'
 import { Toggle, ToggleGroup } from '@ui-sdk/solid/toggle'
 import type { RoomEmoteItem, SendDanmakuResult } from './live-danmaku.ts'
 import {
@@ -12,15 +10,14 @@ import {
   sendDanmaku,
   updateDraftText,
 } from './danmaku-send.ts'
-import {
-  codePointLength,
-  defaultWheelPresets,
-  maxWheelIntervalSec,
-  minWheelIntervalSec,
-  type WheelMode,
-} from './danmaku-wheel.ts'
-import { ChoiceSelect, choices, type Choice } from './ChoiceSelect.tsx'
+import { codePointLength } from './danmaku-wheel.ts'
+import { ComposerRoomPicker } from './ComposerRoomPicker.tsx'
+import { EmoteMiniPopover } from './EmoteMiniPopover.tsx'
+import { WheelDeckPopover } from './WheelDeckPopover.tsx'
 import { SupportLibrary } from './SupportLibrary.tsx'
+import { GiftDockPopover } from './GiftDockPopover.tsx'
+import { SuperChatComposerPopover } from './SuperChatComposerPopover.tsx'
+import { resolveCommerceAccount } from './commerce-client.ts'
 import {
   type PanelTab,
   unknownSendFailure,
@@ -31,9 +28,6 @@ import { useComposerState } from './use-composer-state.ts'
 import { useWheelJobs } from './use-wheel-jobs.ts'
 
 export type { ComposerRoom } from './composer-types.ts'
-
-const wheelModes = choices({ sequential: '顺序循环', random: '随机抽取', single: '单句重复' })
-const wheelJitters = choices({ 0: '关闭', 1: '±1 秒', 2: '±2 秒' })
 
 export function DanmakuComposer(props: ComposerProps) {
   const state = useComposerState(props)
@@ -49,6 +43,40 @@ export function DanmakuComposer(props: ComposerProps) {
     replayPacks, generalPacks, hasVisualEmotes, activeReplayDraft, draftPreviewEmote,
     desktopExpectedAccountUid,
   } = state
+
+  const [roomPickerOpen, setRoomPickerOpen] = createSignal(false)
+  const [commerceTargetId, setCommerceTargetId] = createSignal<string | undefined>(undefined)
+  const [commerceTargetRemoved, setCommerceTargetRemoved] = createSignal(false)
+
+  const commerceAccount = createMemo(() =>
+    resolveCommerceAccount(props.desktopMode, props.desktopAccountStatus),
+  )
+
+  // Keep locked commerce target strictly decoupled from watch-focus switches.
+  // If the locked room leaves the wall, flag it removed and require explicit re-selection.
+  createEffect(
+    () => ({ locked: commerceTargetId(), rooms: props.rooms }),
+    ({ locked, rooms }) => {
+      if (!locked) return
+      const exists = rooms.some(room => room.biliId === locked)
+      if (!exists) setCommerceTargetRemoved(true)
+    },
+  )
+
+  function openCommerceTab(next: 'gift' | 'superchat') {
+    if (tab() === next) {
+      setTab('none')
+      return
+    }
+    if (!commerceTargetId()) {
+      const seed = targetBiliId() ?? autoTargetBiliId() ?? props.rooms[0]?.biliId
+      if (seed) {
+        setCommerceTargetId(seed)
+        setCommerceTargetRemoved(false)
+      }
+    }
+    setTab(next)
+  }
 
   function rawRoomName(id?: string) {
     return props.rooms.find(room => room.biliId === id)?.name
@@ -66,24 +94,13 @@ export function DanmakuComposer(props: ComposerProps) {
     const message = sending() ? '固定的房间已移除，正在等待回执。' : '固定的房间已移除，草稿已保留。请重新选房。'
     return { tone: 'error', kind: receipt?.kind, text: receipt ? `${receipt.text} ${message}` : message }
   })
-  const targets = createMemo(() => {
-    const automatic = props.rooms.find(room => room.biliId === autoTargetBiliId())
-    const options: Choice[] = []
-    if (automatic) {
-      const follow = props.followMode === 'clicked' ? '跟随点选' : '跟随主焦点'
-      options.push({
-        value: 'follow', label: automatic.name, roomId: automatic.biliId, pinned: true,
-        action: manualTargetId() !== undefined ? `恢复${follow}` : follow, badge: '跟随',
-      })
-    }
-    for (const room of props.rooms) {
-      const same = room.biliId === autoTargetBiliId()
-      options.push({
-        value: room.biliId, label: room.name, roomId: room.biliId, badge: '固定',
-        menuBadge: same ? (manualTargetId() === room.biliId ? '已固定' : '固定此房') : undefined,
-      })
-    }
-    return options
+
+  // Opening an auxiliary popover closes the room picker; switching rooms keeps the active popover open.
+  createEffect(() => tab(), current => {
+    if (current !== 'none') setRoomPickerOpen(false)
+  })
+  createEffect(() => props.open, open => {
+    if (!open) setRoomPickerOpen(false)
   })
 
   // A room may leave and rejoin while a wheel request owns the send queue. Losing
@@ -100,7 +117,8 @@ export function DanmakuComposer(props: ComposerProps) {
   let inputRef: HTMLInputElement | undefined
   let emotesToggleRef: HTMLButtonElement | undefined
   let wheelToggleRef: HTMLButtonElement | undefined
-  let libraryToggleRef: HTMLButtonElement | undefined
+  let giftToggleRef: HTMLButtonElement | undefined
+  let scToggleRef: HTMLButtonElement | undefined
 
   const wheelAlerts = createMemo(() => Object.values(wheelJobs()).filter(job => job.alert))
   const closedNotice = createMemo(() => !props.open && status()?.tone === 'error' ? status() : null)
@@ -128,6 +146,28 @@ export function DanmakuComposer(props: ComposerProps) {
   })
 
   const { stopWheelJob, stopAllWheelJobs, startWheelForRoom } = useWheelJobs(props, state)
+
+  // A tool's feedback must not replace an unresolved delivery warning.
+  function showToolStatus(message: NonNullable<ReturnType<typeof status>>) {
+    setStatus(previous => previous?.unconfirmed ? previous : message)
+  }
+
+  // Wheel shortcuts may contain resolved room history and host names, just
+  // like phrases inserted directly from the library.
+  function insertRoomDraft(roomId: string | undefined, line: string, emote?: RoomEmoteItem) {
+    if (!roomId || roomId !== targetBiliId() || sendInFlight || sending()) return
+    setLibraryDraftRoom(roomId)
+    setSelectedEmote(emote ? { emote, originRoomId: roomId } : null)
+    setDraft({
+      text: line,
+      replayDraft: emote && emote.dmType === 0 && emote.url && line === emote.token
+        ? { roomId, emote, start: 0, end: line.length }
+        : null,
+    })
+    setStatus(null)
+    setTab('none')
+    inputRef?.focus({ preventScroll: true })
+  }
 
   async function submitDanmaku(event?: SubmitEvent, directEmote?: RoomEmoteItem) {
     event?.preventDefault()
@@ -168,6 +208,9 @@ export function DanmakuComposer(props: ComposerProps) {
       return
     }
 
+    // Focus the draft before disabling the send/sticker button. A late
+    // reply must not steal focus from a tool opened while waiting.
+    inputRef?.focus({ preventScroll: true })
     sendInFlight = true
     setStatus(null)
     setSending(true)
@@ -208,7 +251,6 @@ export function DanmakuComposer(props: ComposerProps) {
           setDraft({ text: '', replayDraft: null })
           setSelectedEmote(null)
         }
-        inputRef?.focus()
       } else {
         const message = result.delivery === 'unknown'
           ? (result.error.includes('直播间核对') ? result.error : `请到直播间核对后再发。原因：${result.error}`)
@@ -224,6 +266,7 @@ export function DanmakuComposer(props: ComposerProps) {
   }
 
   function handleEmoteClick(emote: RoomEmoteItem, isReplay = false) {
+    if (sendInFlight || sending()) return
     const biliId = targetBiliId()
     if (!isReplay && emote.dmType === 1) {
       const blockReason = desktopBlockReason()
@@ -238,15 +281,14 @@ export function DanmakuComposer(props: ComposerProps) {
       void submitDanmaku(undefined, emote)
     } else if (isReplay) {
       if (!biliId) return
-      setLibraryDraftRoom(undefined)
       setDraft(previous => applyReplayEmotePick(previous, biliId, emote))
       setSelectedEmote({ emote, originRoomId: biliId })
       setStatus(null)
-      inputRef?.focus()
+      inputRef?.focus({ preventScroll: true })
     } else {
       setDraft(previous => updateDraftText(previous, previous.text ? `${previous.text}${emote.token}` : emote.token))
       setSelectedEmote({ emote, originRoomId: biliId ?? '' })
-      inputRef?.focus()
+      inputRef?.focus({ preventScroll: true })
     }
   }
 
@@ -256,9 +298,13 @@ export function DanmakuComposer(props: ComposerProps) {
     if (event.key !== 'Escape' || event.defaultPrevented || currentTab === 'none') return
     event.preventDefault()
     event.stopPropagation()
-    const trigger = currentTab === 'emotes' ? emotesToggleRef
-      : currentTab === 'wheel' ? wheelToggleRef
-        : libraryToggleRef
+    const trigger = currentTab === 'emotes'
+      ? emotesToggleRef
+      : currentTab === 'gift'
+        ? giftToggleRef
+        : currentTab === 'superchat'
+          ? scToggleRef
+          : wheelToggleRef
     setTab('none')
     trigger?.focus()
   }
@@ -293,7 +339,14 @@ export function DanmakuComposer(props: ComposerProps) {
     const id = followsFocus ? focusId() : targetBiliId()
     return props.rooms.find(r => r.biliId === id) ?? targetRoom()
   })
-  const tabValue = createMemo<PanelTab[]>(() => tab() === 'none' ? [] : [tab()])
+
+  // Treat standalone wordbank config ('library') as keeping the wheel icon pressed.
+  const tabValue = createMemo<PanelTab[]>(() => {
+    const current = tab()
+    if (current === 'none' || current === 'gift' || current === 'superchat') return []
+    if (current === 'library') return ['wheel']
+    return [current]
+  })
   const libraryRoomId = createMemo(() => tab() === 'library' ? targetRoom()?.biliId : undefined)
 
   return (
@@ -395,493 +448,299 @@ export function DanmakuComposer(props: ComposerProps) {
             data-agent-hidden=""
             onKeyDown={handleComposerKeyDown}
           >
-            <Show when={tab() === 'emotes'}>
-              <div class="composer-popover emote-popover" role="region" aria-label="直播间表情包" data-testid="emote-picker">
-                <div class="composer-popover-head">
-                  <span>
-                    <strong>{roomName(targetBiliId())}</strong> 表情包
-                    <small class="emote-auto-badge">随房间自动切换</small>
-                  </span>
-                  <button type="button" class="icon-button" aria-label="关闭表情包" onClick={() => setTab('none')}>
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <Show
-                  when={!emotesLoading()}
-                  fallback={<p class="composer-popover-empty">正在加载该直播间表情…</p>}
-                >
-                  <div class="emote-packs-scroll">
-                    <For
-                      each={roomPacks()}
-                      keyed={pack => pack.id}
-                      fallback={(
-                        <div class="composer-popover-hint-row">
-                          <p class="composer-popover-hint">
-                            {catalog()?.notice ?? (
-                              props.desktopMode
-                                ? '请先在顶部工具栏完成本机 B 站登录，以读取房间专属表情；切换房间时会自动同步对应专属表情。'
-                                : '请在直播桥接扩展中点击「授权读取直播间表情」，切换房间时会自动同步对应专属表情。'
-                            )}
-                          </p>
-                          <button
-                            type="button"
-                            class="quiet-button compact-btn"
-                            onClick={() => setEmoteRefreshTick(t => t + 1)}
-                          >
-                            刷新表情
-                          </button>
-                        </div>
-                      )}
-                    >
-                      {pack => (
-                        <div class="emote-pack">
-                          <h4>{pack().name} <span>房间专属</span></h4>
-                          <div class="emote-grid">
-                            <For each={pack().emotes} keyed={emote => emote.unique}>
-                              {emote => (
-                                <button
-                                  type="button"
-                                  class="emote-item is-room"
-                                  disabled={emote().unlocked === false || sending()}
-                                  title={emote().unlocked === false
-                                    ? `${emote().token}（未解锁）`
-                                    : desktopBlockReason()
-                                      ? `${emote().token}（${desktopBlockReason()}）`
-                                      : `点击直接发送 ${emote().token}`}
-                                  aria-label={desktopBlockReason() ? `查看房间表情 ${emote().token}` : `发送房间表情 ${emote().token}`}
-                                  onClick={() => handleEmoteClick(emote())}
-                                >
-                                  <Show when={emote().url} fallback={<span>{emote().token}</span>}>
-                                    {url => <img src={url()} alt={emote().token} referrerpolicy="no-referrer" />}
-                                  </Show>
-                                  <small>{emote().token.replace(/^\[|\]$/g, '')}</small>
-                                </button>
-                              )}
-                            </For>
-                          </div>
-                        </div>
-                      )}
-                    </For>
-
-                    <For each={replayPacks()} keyed={pack => pack.id}>
-                      {pack => (
-                        <div class="emote-pack" data-testid="replay-emote-pack">
-                          <h4>{pack().name} <span class="is-replay">仅本地回放</span></h4>
-                          <div class="emote-grid">
-                            <For each={pack().emotes} keyed={emote => emote.unique}>
-                              {emote => (
-                                <button
-                                  type="button"
-                                  class={['emote-item', 'is-replay', { 'is-selected': activeReplayDraft()?.emote.unique === emote().unique }]}
-                                  disabled={sending()}
-                                  title={`带入发送框（仅本地预览与回显） ${emote().token}`}
-                                  aria-label={`选择本地回放表情 ${emote().token}`}
-                                  onClick={() => handleEmoteClick(emote(), true)}
-                                >
-                                  <Show when={emote().url} fallback={<span>{emote().token}</span>}>
-                                    {url => <img src={url()} alt={emote().token} referrerpolicy="no-referrer" />}
-                                  </Show>
-                                  <small>{emote().token.replace(/^\[|\]$/g, '')}</small>
-                                </button>
-                              )}
-                            </For>
-                          </div>
-                        </div>
-                      )}
-                    </For>
-
-                    <For each={generalPacks()} keyed={pack => pack.id}>
-                      {pack => (
-                        <div class="emote-pack">
-                          <h4>{pack().name}</h4>
-                          <div class="emote-grid is-text">
-                            <For each={pack().emotes} keyed={emote => emote.unique}>
-                              {emote => (
-                                <button
-                                  type="button"
-                                  class="emote-item"
-                                  aria-label={`插入表情 ${emote().token}`}
-                                  onClick={() => handleEmoteClick(emote())}
-                                >
-                                  <Show when={emote().url} fallback={<span>{emote().token}</span>}>
-                                    {url => <img src={url()} alt={emote().token} referrerpolicy="no-referrer" />}
-                                  </Show>
-                                </button>
-                              )}
-                            </For>
-                          </div>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-              </div>
-            </Show>
-
-            <Show when={libraryRoomId()} keyed>
-              {roomId => (
-                <SupportLibrary
-                  catalog={catalog()}
-                  mixer={props.mixer}
-                  mixerRoomId={targetRoom()?.roomId ?? ''}
-                  roomId={roomId}
-                  displayRoom={roomName(roomId)}
-                  host={targetRoom()?.host || targetRoom()?.name || ''}
-                  history={props.history}
-                  maxLength={effectiveTextMaxLength()}
-                  sending={sending()}
-                  onClose={() => setTab('none')}
-                  onDraft={(line, emote) => {
-                    setLibraryDraftRoom(roomId)
-                    setSelectedEmote(emote ? { emote, originRoomId: roomId } : null)
-                    setDraft({
-                      text: line,
-                      replayDraft: emote && emote.dmType === 0 && emote.url && line === emote.token
-                        ? { roomId, emote, start: 0, end: line.length }
-                        : null,
-                    })
-                    setStatus(null)
-                    setTab('none')
-                    inputRef?.focus()
-                  }}
-                />
-              )}
-            </Show>
-
-            <Show when={tab() === 'wheel'}>
-              <div class="composer-popover wheel-popover" role="region" aria-label="独轮车控制面板" data-testid="wheel-panel">
-                <div class="composer-popover-head">
-                  <span>
-                    <Repeat size={13} aria-hidden="true" />
-                    <strong>独轮车 · {roomName(targetBiliId()) ?? ''}</strong>
-                    <small class="emote-auto-badge">
-                      {currentWheelRunning() ? `运行中 · ${wheelPhaseForJob(currentWheelJob())}` : '安全间隔 ≥ 3s'}
-                    </small>
-                  </span>
-                  <button type="button" class="icon-button" aria-label="关闭独轮车面板" onClick={() => setTab('none')}>
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <Show when={runningWheelJobs().length > 0}>
-                  <div class="wheel-running-jobs" data-testid="wheel-running-jobs">
-                    <For each={runningWheelJobs()} keyed={job => job.jobRoomId}>
-                      {job => (
-                        <div class="wheel-running-job-item" data-testid={`wheel-job-${job().jobRoomId}`}>
-                          <button
-                            type="button"
-                            class="quiet-button compact-btn"
-                            title={wheelJobLabel(job())}
-                            disabled={!props.rooms.some(room => room.biliId === job().jobRoomId)}
-                            onClick={() => setManualTargetId(job().jobRoomId)}
-                          >
-                            <Show when={multipleWheels()}>
-                              <bdi>{job().jobRoomId}</bdi>
-                            </Show>
-                            <span class="wheel-job-name">{wheelJobLabel(job(), multipleWheels())}</span>
-                            <span>· 已发 {job().sentCount} · {wheelPhaseForJob(job())}</span>
-                          </button>
-                          <button
-                            type="button"
-                            class="wheel-stop-mini"
-                            aria-label={`停止 ${wheelJobLabel(job())} 独轮车`}
-                            onClick={() => stopWheelJob(job().jobRoomId, '已手动停止独轮车。')}
-                          >
-                            <Square size={10} />停
-                          </button>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-
-                <div class="wheel-presets" role="group" aria-label="独轮车预设">
-                  <button type="button" class="quiet-button compact-btn" onClick={() => setTab('library')}>词库与排练</button>
-                  <For each={defaultWheelPresets} keyed={preset => preset.id}>
-                    {preset => (
-                      <button
-                        type="button"
-                        class="quiet-button compact-btn"
-                        onClick={() => updateWheelConfig(targetBiliId(), { raw: preset().lines.join('\n') })}
-                      >
-                        {preset().name}
-                      </button>
-                    )}
-                  </For>
-                </div>
-
-                <label class="wheel-field">
-                  <span>弹幕词库（每行一条，共 {wheelLines().length} 条{currentWheelRunning() ? ' · 运行中修改将用于后续轮次' : ''}）</span>
-                  <textarea
-                    aria-label="独轮车弹幕词库"
-                    rows={4}
-                    value={wheelRaw()}
-                    placeholder="每行输入一条弹幕文案"
-                    onInput={event => updateWheelConfig(targetBiliId(), { raw: event.currentTarget.value })}
-                  />
-                </label>
-
-                <div class="wheel-grid">
-                  <ChoiceSelect
-                    label="顺序模式"
-                    ariaLabel="独轮车顺序模式"
-                    value={wheelMode()}
-                    disabled={currentWheelRunning()}
-                    options={wheelModes}
-                    onChange={value => updateWheelConfig(targetBiliId(), { mode: value as WheelMode })}
-                  />
-                  <NumberField
-                    label="基础间隔（秒）"
-                    ariaLabel="独轮车基础间隔"
-                    min={minWheelIntervalSec}
-                    max={maxWheelIntervalSec}
-                    value={wheelInterval()}
-                    disabled={currentWheelRunning()}
-                    onInput={input => {
-                      const next = Math.max(minWheelIntervalSec, Math.min(maxWheelIntervalSec, Number(input.value) || minWheelIntervalSec))
-                      updateWheelConfig(targetBiliId(), { interval: next })
-                      if (String(next) !== input.value) input.value = String(next)
-                    }}
-                  />
-                  <ChoiceSelect
-                    label="随机抖动"
-                    ariaLabel="独轮车随机抖动"
-                    value={String(wheelJitter())}
-                    disabled={currentWheelRunning()}
-                    options={wheelJitter() > 2
-                      ? [...wheelJitters, { value: String(wheelJitter()), label: `±${wheelJitter()} 秒` }]
-                      : wheelJitters}
-                    onChange={value => updateWheelConfig(targetBiliId(), { jitter: Number(value) })}
-                  />
-                  <NumberField
-                    label="上限（0不限）"
-                    ariaLabel="独轮车发送上限"
-                    min={0}
-                    max={200}
-                    value={wheelMaxCount()}
-                    disabled={currentWheelRunning()}
-                    onInput={input => {
-                      const next = Math.max(0, Math.min(200, Math.floor(Number(input.value) || 0)))
-                      updateWheelConfig(targetBiliId(), { maxCount: next })
-                      if (String(next) !== input.value) input.value = String(next)
-                    }}
-                  />
-                </div>
-
-                <div class="wheel-switches">
-                  <div class="danmaku-checkbox">
-                    <Checkbox
-                      id={antiDupId}
-                      class="sdk-checkbox"
-                      aria-label="防重复微调"
-                      checked={wheelAntiDup()}
-                      disabled={currentWheelRunning()}
-                      onCheckedChange={value => updateWheelConfig(targetBiliId(), { antiDup: value === true })}
-                    >
-                      <CheckboxIndicator class="sdk-checkbox-indicator">
-                        <Check size={11} strokeWidth={3} aria-hidden="true" />
-                      </CheckboxIndicator>
-                    </Checkbox>
-                    <label for={antiDupId}>防重复微调</label>
-                  </div>
-                  <div class="danmaku-checkbox">
-                    <Checkbox
-                      id={followFocusId}
-                      class="sdk-checkbox"
-                      aria-label="跟随当前焦点房间"
-                      checked={wheelFollowFocus()}
-                      disabled={currentWheelRunning()}
-                      onCheckedChange={value => updateWheelConfig(targetBiliId(), { followFocus: value === true })}
-                    >
-                      <CheckboxIndicator class="sdk-checkbox-indicator">
-                        <Check size={11} strokeWidth={3} aria-hidden="true" />
-                      </CheckboxIndicator>
-                    </Checkbox>
-                    <label for={followFocusId}>跟随当前焦点房间</label>
-                  </div>
-                </div>
-
+            <div class="composer-overlays">
+              <Show when={notice()} fallback={(
                 <Show when={desktopBlockReason()}>
                   {reason => (
-                    <p class="wheel-status-line" role="status" data-testid="wheel-desktop-blocked-note">
+                    <p class="composer-status is-info" role="status" data-testid="composer-readonly-note">
                       {reason()}
                     </p>
                   )}
                 </Show>
-
-                <Show when={!desktopBlockReason() && (currentWheelJob()?.note || currentWheelJob()?.lastLine)}>
-                  <p class="wheel-status-line" role="status">
-                    已发 {currentWheelJob()?.sentCount ?? 0} 条{currentWheelJob()?.note ? ` · ${currentWheelJob()?.note}` : ''}
-                  </p>
-                </Show>
-
-                <div class="wheel-footer">
-                  <span class="wheel-target-hint">
-                    目标：{roomName(currentWheelTargetRoom()?.biliId)}
-                  </span>
-                  <Show
-                    when={currentWheelRunning()}
-                    fallback={(
-                      <button
-                        type="button"
-                        class="add-button"
-                        disabled={!canManualSend() || !wheelLines().length || !targetBiliId()}
-                        title={desktopBlockReason()}
-                        onClick={() => startWheelForRoom(targetBiliId())}
-                      >
-                        <Play size={12} />启动独轮车
-                      </button>
-                    )}
-                  >
-                    <button
-                      type="button"
-                      class="wheel-stop-btn"
-                      onClick={() => {
-                        const biliId = targetBiliId()
-                        if (biliId) stopWheelJob(biliId, '已手动停止独轮车。')
-                      }}
-                    >
-                      <Square size={12} />停止独轮车
-                    </button>
-                  </Show>
-                </div>
-              </div>
-            </Show>
-
-            <form class="composer-bar" onSubmit={event => void submitDanmaku(event)}>
-              <ChoiceSelect
-                kind="target"
-                ariaLabel="目标直播间"
-                value={missingTarget() ? '' : manualTargetId() ?? 'follow'}
-                placeholder="重新选房"
-                options={targets()}
-                onChange={value => {
-                  setManualTargetId(value === 'follow' ? undefined : value)
-                  if (!status()?.unconfirmed) setStatus(null)
-                }}
-              />
-
-              <ToggleGroup
-                class="composer-tool-group"
-                aria-label="发送弹幕辅助面板"
-                value={tabValue()}
-                disabled={!targetBiliId()}
-                deselectable
-                onValueChange={next => setTab((next[0] as PanelTab | undefined) ?? 'none')}
-              >
-                <Toggle
-                  ref={el => { emotesToggleRef = el }}
-                  value="emotes"
-                  class={'icon-button composer-tool-btn' + (tab() === 'emotes' ? ' is-active' : '') + (hasVisualEmotes() ? ' has-emotes' : '')}
-                  aria-label="打开房间表情包"
-                  title="直播间表情包（自动切换）"
-                >
-                  <Smile size={16} />
-                  <span class="composer-tool-label">表情</span>
-                </Toggle>
-
-                <Toggle
-                  ref={el => { wheelToggleRef = el }}
-                  value="wheel"
-                  class={'icon-button composer-tool-btn' + (tab() === 'wheel' ? ' is-active' : '') + (hasRunningWheel() ? ' is-running' : '')}
-                  aria-label="打开独轮车"
-                  title={hasRunningWheel()
-                    ? `独轮车运行中（${runningWheelJobs().length} 个房间，累计已发 ${totalWheelSentCount()} 条）`
-                    : '独轮车定时打call'}
-                >
-                  <Repeat size={15} />
-                  <Show when={multipleWheels()}>
-                    <span class="composer-tool-label">{runningWheelJobs().length}</span>
-                  </Show>
-                </Toggle>
-
-                <Toggle
-                  ref={el => { libraryToggleRef = el }}
-                  value="library"
-                  class={'icon-button composer-tool-btn' + (tab() === 'library' ? ' is-active' : '')}
-                  aria-label="打开弹幕词库"
-                  title="弹幕词库"
-                >
-                  <BookOpen size={15} />
-                  <span class="composer-tool-label">词库</span>
-                </Toggle>
-              </ToggleGroup>
-
-              <div class={['composer-input-wrap', { 'has-draft-emote': Boolean(draftPreviewEmote()) }]}>
-                <Show when={draftPreviewEmote()}>
-                  {emote => (
-                    <span class="composer-draft-emote" data-testid="composer-draft-emote" title={`已选表情 ${emote().token}`}>
-                      <img src={emote().url} alt={emote().token} referrerpolicy="no-referrer" />
-                    </span>
-                  )}
-                </Show>
-                <input
-                  ref={el => {
-                    inputRef = el
-                    queueMicrotask(() => { if (el.isConnected) el.focus({ preventScroll: true }) })
-                  }}
-                  type="text"
-                  aria-label="发送弹幕内容"
-                  value={text()}
-                  maxlength={DANMAKU_TEXT_TRANSPORT_MAX_LENGTH * 2 + 20}
-                  disabled={sending()}
-                  placeholder={`向 ${roomName(targetBiliId()) ?? '直播间'} 发送弹幕…`}
-                  onInput={event => {
-                    const nextValue = event.currentTarget.value
-                    setLibraryDraftRoom(undefined)
-                    setDraft(previous => updateDraftText(previous, nextValue))
-                    if (status()?.tone === 'error') setStatus(null)
-                  }}
-                />
-                <span class={['composer-counter', { 'is-over': draftTooLong() }]}>
-                  {stickerDraft()
-                    ? '表情'
-                    : authoritativeTextLimit() !== undefined
-                      ? `${codePointLength(text().trim())}/${authoritativeTextLimit()}`
-                      : `${codePointLength(text().trim())}`}
-                </span>
-              </div>
-
-              <button
-                type="submit"
-                class="add-button composer-send-btn"
-                disabled={!targetBiliId() || !canManualSend() || sending() || !text().trim() || draftTooLong()}
-                title={desktopBlockReason()}
-              >
-                <Send size={13} strokeWidth={1.8} />{sending() ? '发送中' : '发送'}
-              </button>
-
-              <button
-                type="button"
-                class="icon-button"
-                aria-label="收起发送弹幕面板"
-                title="收起"
-                onClick={() => { setTab('none'); props.onOpenChange(false) }}
-              >
-                <X size={15} />
-              </button>
-            </form>
-
-            <Show when={notice()} fallback={(
-              <Show when={desktopBlockReason()}>
-                {reason => (
-                  <p class="composer-status is-info" role="status" data-testid="composer-readonly-note">
-                    {reason()}
+              )}>
+                {current => (
+                  <p class={`composer-status is-${current().tone}`} role="status" data-testid="composer-status"
+                    data-result={current().kind}>
+                    <Show when={current().kind}>
+                      <span aria-hidden="true"><ReceiptIcon kind={current().kind} /></span>
+                    </Show>
+                    {current().text}
                   </p>
                 )}
               </Show>
-            )}>
-              {current => (
-                <p class={`composer-status is-${current().tone}`} role="status" data-testid="composer-status"
-                  data-result={current().kind}>
-                  <Show when={current().kind}>
-                    <span aria-hidden="true"><ReceiptIcon kind={current().kind} /></span>
+
+              <Show when={tab() === 'emotes'}>
+                <EmoteMiniPopover
+                  roomName={roomName(targetBiliId())}
+                  loading={emotesLoading()}
+                  sending={sending()}
+                  desktopMode={props.desktopMode}
+                  desktopSignedIn={Boolean(activeDesktopAccountUid() && props.desktopAccountStatus?.authorized && !props.desktopAccountStatus.purgePending)}
+                  desktopBlockReason={desktopBlockReason()}
+                  catalog={catalog()}
+                  roomPacks={roomPacks()}
+                  replayPacks={replayPacks()}
+                  generalPacks={generalPacks()}
+                  activeReplayEmoteUnique={activeReplayDraft()?.emote.unique}
+                  onRefresh={() => setEmoteRefreshTick(t => t + 1)}
+                  onPickEmote={(emote, isReplay) => handleEmoteClick(emote, isReplay)}
+                  onClose={() => setTab('none')}
+                />
+              </Show>
+
+              <Show when={libraryRoomId()} keyed>
+                {roomId => (
+                  <SupportLibrary
+                    catalog={catalog()}
+                    mixer={props.mixer}
+                    mixerRoomId={targetRoom()?.roomId ?? ''}
+                    roomId={roomId}
+                    displayRoom={roomName(roomId)}
+                    host={targetRoom()?.host || targetRoom()?.name || ''}
+                    history={props.history}
+                    maxLength={effectiveTextMaxLength()}
+                    sending={sending()}
+                    onClose={() => setTab('none')}
+                    onApplyToWheel={(lines, skippedMissing) => {
+                      updateWheelConfig(roomId, { raw: lines.join('\n') })
+                      const suffix = skippedMissing > 0 ? `（已跳过 ${skippedMissing} 条缺变量的模板）` : ''
+                      showToolStatus({ tone: 'ok', text: `已同步 ${lines.length} 条词句至独轮车${suffix}` })
+                      setTab('wheel')
+                    }}
+                    onDraft={(line, emote) => insertRoomDraft(roomId, line, emote)}
+                  />
+                )}
+              </Show>
+
+              <Show when={tab() === 'wheel'}>
+                <WheelDeckPopover
+                  targetBiliId={targetBiliId()}
+                  targetRoomName={roomName(targetBiliId())}
+                  targetWheelRoomName={roomName(currentWheelTargetRoom()?.biliId)}
+                  rooms={props.rooms}
+                  runningWheelJobs={runningWheelJobs()}
+                  multipleWheels={multipleWheels()}
+                  currentWheelJob={currentWheelJob()}
+                  currentWheelRunning={currentWheelRunning()}
+                  canManualSend={canManualSend()}
+                  sending={sending()}
+                  desktopBlockReason={desktopBlockReason()}
+                  wheelRaw={wheelRaw()}
+                  wheelMode={wheelMode()}
+                  wheelInterval={wheelInterval()}
+                  wheelJitter={wheelJitter()}
+                  wheelMaxCount={wheelMaxCount()}
+                  wheelAntiDup={wheelAntiDup()}
+                  wheelFollowFocus={wheelFollowFocus()}
+                  wheelLines={wheelLines()}
+                  antiDupId={antiDupId}
+                  followFocusId={followFocusId}
+                  wheelJobLabel={wheelJobLabel}
+                  wheelPhaseForJob={wheelPhaseForJob}
+                  onUpdateConfig={patch => updateWheelConfig(targetBiliId(), patch)}
+                  onSelectRoom={biliId => setManualTargetId(biliId)}
+                  onStartWheel={() => startWheelForRoom(targetBiliId())}
+                  onStopWheel={biliId => stopWheelJob(biliId, '已手动停止独轮车。')}
+                  onInsertPhrase={phrase => insertRoomDraft(targetBiliId(), phrase)}
+                  onOpenWordbankConfig={() => setTab('library')}
+                  onClose={() => setTab('none')}
+                />
+              </Show>
+
+              <Show when={tab() === 'gift'}>
+                <GiftDockPopover
+                  account={commerceAccount()}
+                  rooms={props.rooms}
+                  targetRoomId={commerceTargetId()}
+                  watchFocusRoomId={autoTargetBiliId()}
+                  targetRemoved={commerceTargetRemoved()}
+                  onSelectTarget={biliId => {
+                    setCommerceTargetId(biliId)
+                    setCommerceTargetRemoved(false)
+                  }}
+                  onClose={() => {
+                    setTab('none')
+                    giftToggleRef?.focus()
+                  }}
+                />
+              </Show>
+
+              <Show when={tab() === 'superchat'}>
+                <SuperChatComposerPopover
+                  account={commerceAccount()}
+                  rooms={props.rooms}
+                  targetRoomId={commerceTargetId()}
+                  watchFocusRoomId={autoTargetBiliId()}
+                  targetRemoved={commerceTargetRemoved()}
+                  onSelectTarget={biliId => {
+                    setCommerceTargetId(biliId)
+                    setCommerceTargetRemoved(false)
+                  }}
+                  onClose={() => {
+                    setTab('none')
+                    scToggleRef?.focus()
+                  }}
+                />
+              </Show>
+            </div>
+
+            <div class="composer-dock-row">
+              <form class="composer-bar" onSubmit={event => void submitDanmaku(event)}>
+                <ComposerRoomPicker
+                  rooms={props.rooms}
+                  autoTargetBiliId={autoTargetBiliId()}
+                  manualTargetId={manualTargetId()}
+                  missingTarget={missingTarget()}
+                  followMode={props.followMode}
+                  open={roomPickerOpen()}
+                  onOpenChange={open => setRoomPickerOpen(open)}
+                  onSelectManual={biliId => {
+                    setManualTargetId(biliId)
+                    if (!status()?.unconfirmed) setStatus(null)
+                  }}
+                  onToggleFollow={follow => {
+                    if (follow) {
+                      setManualTargetId(undefined)
+                      if (!status()?.unconfirmed) setStatus(null)
+                    }
+                  }}
+                  onCopiedRoomId={room => {
+                    if (props.open && roomPickerOpen()) showToolStatus({ tone: 'ok', text: `已复制 ${room.name} 房号 ${room.biliId}` })
+                  }}
+                  onCopyRoomIdFailed={room => {
+                    if (props.open && roomPickerOpen()) showToolStatus({ tone: 'error', text: `无法写入剪贴板，请手动复制 ${room.name} 房号 ${room.biliId}` })
+                  }}
+                  onRequestFocusInput={() => inputRef?.focus({ preventScroll: true })}
+                />
+
+                <div class={['composer-input-wrap', { 'has-draft-emote': Boolean(draftPreviewEmote()) }]}>
+                  <Show when={draftPreviewEmote()}>
+                    {emote => (
+                      <span class="composer-draft-emote" data-testid="composer-draft-emote" title={`已选表情 ${emote().token}`}>
+                        <img src={emote().url} alt={emote().token} referrerpolicy="no-referrer" />
+                      </span>
+                    )}
                   </Show>
-                  {current().text}
-                </p>
-              )}
-            </Show>
+                  <input
+                    ref={el => {
+                      inputRef = el
+                      queueMicrotask(() => { if (el.isConnected) el.focus({ preventScroll: true }) })
+                    }}
+                    type="text"
+                    aria-label="发送弹幕内容"
+                    value={text()}
+                    maxlength={DANMAKU_TEXT_TRANSPORT_MAX_LENGTH * 2 + 20}
+                    readonly={sending()}
+                    placeholder={`发弹幕到 ${roomName(targetBiliId()) ?? '直播间'}…`}
+                    onInput={event => {
+                      const nextValue = event.currentTarget.value
+                      // Appending text to a room phrase does not make it portable.
+                      if (!nextValue.trim()) setLibraryDraftRoom(undefined)
+                      setDraft(previous => updateDraftText(previous, nextValue))
+                      if (status()?.tone === 'error') setStatus(null)
+                    }}
+                  />
+                  <span class={['composer-counter', { 'is-over': draftTooLong() }]}>
+                    {stickerDraft()
+                      ? '表情'
+                      : authoritativeTextLimit() !== undefined
+                        ? `${codePointLength(text().trim())}/${authoritativeTextLimit()}`
+                        : `${codePointLength(text().trim())}`}
+                  </span>
+
+                  <ToggleGroup
+                    class="composer-tool-group is-inline-tools"
+                    aria-label="发送弹幕辅助面板"
+                    value={tabValue()}
+                    disabled={!targetBiliId()}
+                    deselectable
+                    onValueChange={next => {
+                      const chosen = (next[0] as PanelTab | undefined) ?? 'none'
+                      setTab(chosen)
+                    }}
+                  >
+                    <Toggle
+                      ref={el => { emotesToggleRef = el }}
+                      value="emotes"
+                      class={'icon-button composer-tool-btn is-inline' + (tab() === 'emotes' ? ' is-active' : '') + (hasVisualEmotes() ? ' has-emotes' : '')}
+                      aria-label="打开房间表情包"
+                      title="房间表情"
+                    >
+                      <Smile size={14.5} strokeWidth={1.75} />
+                    </Toggle>
+
+                    <Toggle
+                      ref={el => { wheelToggleRef = el }}
+                      value="wheel"
+                      class={'icon-button composer-tool-btn is-inline' + (tab() === 'wheel' || tab() === 'library' ? ' is-active' : '') + (hasRunningWheel() ? ' is-running' : '')}
+                      aria-label="打开独轮车"
+                      title={hasRunningWheel()
+                        ? `独轮车运行中（${runningWheelJobs().length} 个房间，累计已发 ${totalWheelSentCount()} 条）`
+                        : '独轮车与词库'}
+                    >
+                      <Repeat size={14.5} strokeWidth={1.75} />
+                      <Show when={hasRunningWheel()}>
+                        <i class="composer-tool-run-dot" aria-hidden="true" />
+                      </Show>
+                    </Toggle>
+                  </ToggleGroup>
+                </div>
+
+                <button
+                  type="submit"
+                  class="add-button composer-send-btn"
+                  aria-label={sending() ? '发送中' : '发送'}
+                  disabled={!targetBiliId() || !canManualSend() || sending() || !text().trim() || draftTooLong()}
+                  title={desktopBlockReason()}
+                >
+                  <Send size={12.5} strokeWidth={1.85} />
+                  <span class="composer-send-label">{sending() ? '发送中' : '发送'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="icon-button composer-close-btn"
+                  aria-label="收起发送弹幕面板"
+                  title="收起"
+                  onClick={() => { setTab('none'); setRoomPickerOpen(false); props.onOpenChange(false) }}
+                >
+                  <X size={14} strokeWidth={1.8} />
+                </button>
+              </form>
+
+              <div
+                class="composer-commerce-island"
+                role="group"
+                aria-label="直播间消费入口"
+                data-testid="commerce-island"
+              >
+                <button
+                  ref={el => { giftToggleRef = el }}
+                  type="button"
+                  class={['icon-button composer-tool-btn composer-commerce-btn', { 'is-active': tab() === 'gift' }]}
+                  aria-label="打开礼物与背包"
+                  aria-pressed={tab() === 'gift' ? 'true' : 'false'}
+                  title="礼物与背包"
+                  data-testid="open-gift-dock"
+                  onClick={() => openCommerceTab('gift')}
+                >
+                  <Gift size={15} strokeWidth={1.75} />
+                </button>
+                <span class="composer-commerce-sep" aria-hidden="true" />
+                <button
+                  ref={el => { scToggleRef = el }}
+                  type="button"
+                  class={['icon-button composer-tool-btn composer-commerce-btn', { 'is-active': tab() === 'superchat' }]}
+                  aria-label="打开醒目留言"
+                  aria-pressed={tab() === 'superchat' ? 'true' : 'false'}
+                  title="醒目留言（SC）"
+                  data-testid="open-sc-composer"
+                  onClick={() => openCommerceTab('superchat')}
+                >
+                  <SuperChatIcon size={15} strokeWidth={1.75} />
+                </button>
+              </div>
+            </div>
           </section>
         </Match>
       </Switch>

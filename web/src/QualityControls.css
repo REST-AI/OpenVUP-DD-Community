@@ -40,10 +40,11 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
-  box-shadow: var(--shadow-glass);
+  opacity: .62;
   color: var(--text-primary);
 }
 
+.quality-reduction:is(:hover, :focus-within) { opacity: 1; }
 .quality-reduction h2 { margin: 0; font-size: 14px; }
 .quality-reduction ul { margin: 8px 0 10px; max-height: 140px; overflow: auto; padding-inline-start: 20px; }
 .quality-reduction-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }

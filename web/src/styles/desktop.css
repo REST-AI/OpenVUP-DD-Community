@@ -20,6 +20,7 @@
   }
 
   .room-grid {
+    --pane-padding: 5px;
     --wall-height: calc(100dvh - var(--topbar-height) - 20px);
     display: block;
     position: relative;
@@ -33,7 +34,7 @@
     top: var(--pane-y);
     width: var(--pane-width);
     height: var(--pane-height);
-    padding: 5px;
+    padding: var(--pane-padding);
     min-height: 0;
   }
 
@@ -122,6 +123,25 @@
   .room-grid.focused-wall.focused-shelf {
     grid-template-columns: repeat(var(--shelf-columns, 5), minmax(0, 1fr));
     grid-template-rows: var(--stage-band-height);
+    --stage-radius: calc(var(--tile-radius) + var(--pane-padding));
+    /* A radius directly on the scroller loses painted tiles at 150% on macOS.
+       Cut out just the four corners where the shelf could show through the
+       rounded sticky backdrop. The scrollport itself stays rectangular. */
+    --corner-y: calc(var(--stage-band-height) - var(--stage-radius));
+    --corner-size: var(--stage-radius) var(--stage-radius);
+    mask:
+      linear-gradient(black, black),
+      radial-gradient(circle at bottom right, transparent calc(var(--stage-radius) - .5px), black var(--stage-radius))
+        left top / var(--corner-size) no-repeat,
+      radial-gradient(circle at bottom left, transparent calc(var(--stage-radius) - .5px), black var(--stage-radius))
+        right top / var(--corner-size) no-repeat,
+      radial-gradient(circle at top right, transparent calc(var(--stage-radius) - .5px), black var(--stage-radius))
+        left var(--corner-y) / var(--corner-size) no-repeat,
+      radial-gradient(circle at top left, transparent calc(var(--stage-radius) - .5px), black var(--stage-radius))
+        right var(--corner-y) / var(--corner-size) no-repeat;
+    /* Classic scrollbars reserve space outside the sticky grid tracks. */
+    mask-origin: border-box, content-box, content-box, content-box, content-box;
+    mask-composite: exclude;
     grid-auto-rows: min-content;
   }
 
@@ -135,8 +155,8 @@
     align-self: start;
     width: 100%;
     height: var(--stage-band-height);
-    pointer-events: none;
-    background: linear-gradient(180deg, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 90%, transparent) 92%, transparent 100%);
+    border-radius: var(--stage-radius);
+    background: var(--bg-canvas);
   }
 
   .focused-shelf .pane-slot[data-pinned="true"] {
@@ -235,12 +255,9 @@
     content: "";
     position: absolute;
     border-radius: var(--radius-pill);
-    background: rgba(130, 170, 255, 0.56);
-    transition: background var(--duration-fast) var(--apple-ease);
-  }
-
-  :root[data-theme="light"] .focus-divider::before {
-    background: rgba(0, 122, 255, 0.36);
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--apple-ease);
   }
 
   .focus-divider-stage::before,
@@ -255,8 +272,8 @@
 
   .focus-divider:hover::before,
   .focus-divider:focus-visible::before,
-  .focus-resizing .focus-divider::before {
-    background: var(--accent);
+  .focus-divider[data-resizing]::before {
+    opacity: 1;
   }
 
   .tile { display: flex; flex-direction: column; min-height: 0; }
@@ -305,14 +322,12 @@
   .topbar .quiet-button { padding: 0 7px; gap: 4px; }
   .workbench-topbar .quiet-button svg { display: none; }
   .topbar .add-button { padding: 0 9px; gap: 4px; }
-  .focus-bar-hint { display: none; }
 }
 
 @media (max-width: 1060px) {
   .topbar .quiet-button svg { display: none; }
   .wordmark { font-size: 12.5px; gap: 5px; }
   .dd-app-mark { width: 22px; height: 22px; }
-  .focus-bar-rest { display: none; }
 }
 
 @media (min-width: 961px) and (max-width: 1536px) {

@@ -487,7 +487,11 @@ test('sweeps 0..32 room counts in auto layout across controls close/open without
     await toggle.click()
     if (count > 0) {
       const lastTile = page.getByTestId('room').last()
-      await lastTile.hover()
+      if (count === 32) {
+        await lastTile.locator('.tile-video').hover()
+        await expect(lastTile.locator('.remove-button')).toBeHidden()
+      }
+      await lastTile.locator('.tile-toolbar').hover()
       await lastTile.locator('.remove-button').click()
     }
   }

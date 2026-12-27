@@ -7,7 +7,7 @@ import { planSavedRooms, resolveQuickJoinChannels } from '../live-load.ts'
 import { primeAnchorAvatars } from '../avatar-cache.ts'
 import type { RoomSource } from '../AddRoomModal.tsx'
 import type { Anchor } from '../anchor-search.ts'
-import { fixtures, roomLimit, biliRoom, readLiveChannels, RoomReadError } from './room-sources.ts'
+import { fixtures, localRoomId, roomLimit, biliRoom, readLiveChannels, RoomReadError } from './room-sources.ts'
 import type { WallState } from './use-wall-state.ts'
 import type { MediaSettings } from './use-media-settings.ts'
 import type { Panels } from './use-panels.ts'
@@ -228,7 +228,7 @@ export function useRoomActions(deps: {
       if (!existing && labels.size >= maxLiveRooms) throw new Error('已接入 16 个 B 站直播间，请先移除一路。')
       room = biliRoom(channel, name || existing?.name || channel.name, playbackMeta)
     } else {
-      room = { id: crypto.randomUUID(), name: name || source.url.hostname, url: source.url.href }
+      room = { id: localRoomId(), name: name || source.url.hostname, url: source.url.href }
     }
     const currentRooms = rooms()
     const exists = currentRooms.some(entry => entry.id === room.id)

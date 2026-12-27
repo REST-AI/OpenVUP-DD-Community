@@ -11,6 +11,7 @@ export function SuperChatStack(props: {
   labels: RoomLabels
   filterRoomId?: string
   visible?: boolean
+  onHide?: () => void
   onFocusRoom?: (biliRoomId: string) => void
   onOpenHistory: () => void
   onActiveCountChange?: (count: number) => void
@@ -44,6 +45,9 @@ export function SuperChatStack(props: {
   )
 
   const isVisible = () => props.visible ?? true
+  createEffect(() => isVisible() && active().length > 0, visible => {
+    if (!visible) setExpanded(false)
+  })
   const displayed = createMemo(() => (expanded() ? active() : active().slice(0, 1)))
 
   return (
@@ -80,6 +84,14 @@ export function SuperChatStack(props: {
             >
               <History size={13} aria-hidden="true" />历史
             </button>
+            <Show when={props.onHide}>
+              <button type="button" class="sc-stack-btn"
+                title="隐藏卡片和回溯条，可在弹幕与事件中恢复"
+                aria-label="隐藏醒目留言卡片和回溯条"
+                onClick={() => props.onHide?.()}>
+                <X size={13} aria-hidden="true" />隐藏
+              </button>
+            </Show>
           </div>
         </div>
 

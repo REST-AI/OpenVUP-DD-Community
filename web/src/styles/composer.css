@@ -1,4 +1,4 @@
-/* ── Docked Danmaku Composer, Auto-Switch Emotes & 独轮车 ────────────────── */
+/* ── Composer v2: Micro Bar, R1 Room Picker + Rolling ID, S2 Floating Pill ── */
 .composer-top-btn.is-active {
   border-color: var(--accent-border);
   background: var(--accent-soft);
@@ -20,7 +20,7 @@
 @keyframes composer-float-in {
   from {
     opacity: 0;
-    transform: translate3d(-50%, 10px, 0) scale(0.985);
+    transform: translate3d(-50%, 8px, 0) scale(0.985);
   }
   to {
     opacity: 1;
@@ -28,6 +28,18 @@
   }
 }
 
+@keyframes composer-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* ── Collapsed Running-Wheel Strip & Alerts ─────────────────────────────── */
 .composer-wheel-strip {
   position: absolute;
   left: 50%;
@@ -43,10 +55,9 @@
   align-items: center;
   gap: 6px;
   pointer-events: auto;
-  animation: composer-float-in 190ms var(--snappy-ease) both;
+  animation: composer-float-in 190ms var(--grab-ease) both;
 }
 
-/* Only the receipts scroll. Keep stop actions reachable even when several jobs fail. */
 .composer-alerts {
   display: flex;
   flex-direction: column;
@@ -59,18 +70,28 @@
   overscroll-behavior: contain;
 }
 
+/* Keep the stop button and unconfirmed receipts available without frosting the video. */
+.composer-wheel-strip:not(:hover, :focus-within) :is(.composer-alert, .wheel-live-pill),
+.danmaku-composer .composer-status:not(.is-error) {
+  opacity: .65;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
 .composer-alert {
   display: flex;
   flex: none;
   align-items: center;
   gap: 6px;
   width: max-content;
-  max-width: min(480px, 100%);
+  max-width: min(460px, 100%);
   padding: 5px 10px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
-  background: var(--surface-glass-strong);
+  background: var(--composer-pop-bg);
   backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
   color: var(--text-primary);
   overflow-wrap: anywhere;
   font-size: 12px;
@@ -90,10 +111,10 @@
   padding: 4px 8px 4px 13px;
   border-radius: var(--radius-pill);
   border: 1px solid rgba(48, 209, 88, 0.45);
-  background: var(--surface-glass-strong);
+  background: var(--composer-bar-bg);
   backdrop-filter: blur(36px) saturate(1.85);
   -webkit-backdrop-filter: blur(36px) saturate(1.85);
-  box-shadow: var(--shadow-glass), var(--specular-top);
+  box-shadow: var(--composer-bar-ring);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 560;
@@ -101,7 +122,6 @@
   white-space: nowrap;
 }
 
-/* Keep the emergency actions outside the truncating label and the per-room list. */
 .wheel-live-pill > span,
 .wheel-room-stops span,
 .wheel-job-name {
@@ -132,12 +152,13 @@
 
 .wheel-room-stops .quiet-button { gap: 4px; }
 
-/* Names can truncate to the same prefix. Keep the job's original room ID visible. */
 .wheel-room-stops bdi,
 .wheel-running-job-item bdi {
   flex: none;
   color: var(--text-secondary);
   font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .wheel-live-pill i {
@@ -162,84 +183,509 @@
   color: #fff;
   font-size: 11px;
   font-weight: 600;
+  transition: transform 110ms var(--snappy-ease), opacity var(--duration-fast) var(--apple-ease);
 }
+.wheel-stop-mini:active:not(:disabled) { transform: scale(0.96); }
 
+/* ── Main Micro Composer Container & Concentric Bar ─────────────────────── */
 .danmaku-composer {
   --composer-bottom: 48px;
-  --composer-available: calc(100dvh - var(--topbar-height) - var(--composer-bottom) - var(--composer-height, 46px) - 18px);
+  --composer-lift: 0px;
+  /* A sticky island consumes space at the top, a floating one at the bottom. */
+  --composer-space: calc(100dvh - var(--topbar-height) - var(--composer-bottom) - var(--composer-height, 40px) - var(--focus-bar-height, 0px) - 36px);
+  /* Leave room for both wheel stop buttons in a short window. */
+  --receipt-limit: clamp(32px, calc(var(--composer-space) - 156px), 80px);
+  --composer-available: calc(var(--composer-space) - var(--receipt-limit) - 6px);
   position: absolute;
   left: 50%;
   bottom: var(--composer-bottom);
   transform: translateX(-50%);
   z-index: 20;
-  width: min(680px, calc(100% - 28px));
+  width: min(626px, calc(100% - 28px));
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
   pointer-events: auto;
-  animation: composer-float-in 190ms var(--snappy-ease) both;
+  -webkit-font-smoothing: antialiased;
+  animation: composer-float-in 190ms var(--grab-ease) both;
+}
+
+.composer-dock-row {
+  position: relative;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
 }
 
 .composer-bar {
+  position: relative;
+  z-index: 24;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--surface-glass-strong), var(--bg-canvas) 40%);
-  backdrop-filter: blur(38px) saturate(1.9);
-  -webkit-backdrop-filter: blur(38px) saturate(1.9);
-  box-shadow: var(--shadow-dialog), var(--specular-top);
+  gap: 5px;
+  min-height: 40px;
+  padding: 5px;
+  border-radius: 20px; /* Concentric: inner 15px + padding 5px */
+  border: 0;
+  background: var(--composer-bar-bg);
+  backdrop-filter: blur(36px) saturate(1.85);
+  -webkit-backdrop-filter: blur(36px) saturate(1.85);
+  box-shadow: var(--composer-bar-ring);
 }
 
-.composer-bar .dd-choice[data-kind="target"] {
+.danmaku-composer .anchor-avatar {
+  outline: 1px solid var(--composer-img-outline);
+  outline-offset: -1px;
+}
+
+/* ── R1 Room Picker Trigger & Concentric Popover ────────────────────────── */
+.composer-room-picker {
+  position: relative;
   flex: none;
-  gap: 4px;
-  height: 32px;
-  max-width: 160px;
-  padding: 2px 7px 2px 5px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-card);
+  display: flex;
+  align-items: center;
 }
-.composer-bar .dd-choice-copy {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  line-height: 1.13;
-}
-.composer-bar .dd-choice-name { font-size: 11px; }
-.composer-bar .dd-choice-id { font-size: 10px; }
-.composer-bar .dd-choice-badge { font-size: 9.5px; padding-inline: 3px; }
 
-.composer-tool-group {
+.composer-room-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  height: 30px;
+  max-width: 114px;
+  min-width: 0;
+  padding: 0 8px 0 6px;
+  border-radius: 15px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+  transition: background-color 130ms var(--apple-ease),
+              border-color 130ms var(--apple-ease),
+              color 130ms var(--apple-ease),
+              transform 110ms var(--snappy-ease);
+}
+
+.composer-room-trigger.has-duplicate {
+  max-width: 140px;
+}
+
+.composer-room-trigger:hover:enabled {
+  background: var(--composer-hover-bg);
+  border-color: var(--border-default);
+}
+
+.composer-room-trigger:active:enabled {
+  transform: scale(0.96);
+}
+
+.composer-room-trigger[aria-expanded="true"]:enabled {
+  background: var(--composer-pill-bg);
+  border-color: var(--composer-pill-border);
+  box-shadow: var(--composer-pill-shadow);
+}
+
+.composer-room-trigger.is-missing {
+  max-width: 118px;
+  padding-left: 10px;
+  color: var(--status-warn);
+  background: color-mix(in srgb, var(--status-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--status-warn) 52%, transparent);
+}
+:root[data-theme="light"] .composer-room-trigger.is-missing {
+  color: #a15c00;
+}
+
+.composer-room-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.composer-room-trigger-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-room-mode-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  transition: background-color 150ms var(--apple-ease), opacity 150ms var(--apple-ease);
+}
+
+.composer-room-mode-dot.is-pinned {
+  background: var(--text-muted);
+  opacity: 0.6;
+}
+
+.composer-room-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 180ms var(--grab-ease), color 130ms var(--apple-ease);
+}
+
+.composer-room-trigger[aria-expanded="true"] .composer-room-chevron {
+  transform: rotate(180deg);
+  color: var(--text-primary);
+}
+
+.composer-room-popover {
+  position: absolute;
+  left: -5px;
+  bottom: calc(100% + 13px + var(--composer-lift));
+  z-index: 26;
+  width: 224px;
+  padding: 5px;
+  border-radius: 15px 15px 15px 18px; /* Concentric with bar left arc */
+  background: var(--composer-pop-bg);
+  backdrop-filter: blur(40px) saturate(1.9);
+  -webkit-backdrop-filter: blur(40px) saturate(1.9);
+  box-shadow: var(--composer-pop-ring);
+  transform-origin: bottom left;
+}
+
+.composer-room-popover.is-open {
+  animation: composer-pop-in 200ms var(--grab-ease) both;
+}
+
+.composer-room-follow-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  margin-bottom: 5px;
+  border-radius: 10px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.composer-room-follow-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.composer-room-follow-copy strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.composer-micro-switch {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--composer-inset-bg);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+  transition: background-color 180ms var(--apple-ease), box-shadow 180ms var(--apple-ease);
+}
+
+.composer-micro-switch::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transform: translateX(0);
+  transition: transform 200ms var(--grab-ease);
+}
+
+.composer-micro-switch[aria-checked="true"] {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.composer-micro-switch[aria-checked="true"]::after {
+  transform: translateX(12px);
+}
+
+.composer-micro-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* ── S2 Floating Glass Pill List ────────────────────────────────────────── */
+.floating-pill-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pill-gap, 2px);
+  padding: var(--pill-pad-top, 0px) var(--pill-pad-x, 0px);
+  outline: none;
+}
+
+.composer-room-listbox {
+  max-height: min(214px, calc(var(--composer-available) - 52px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.floating-pill-thumb {
+  position: absolute;
+  left: var(--pill-pad-x, 0px);
+  right: var(--pill-pad-x, 0px);
+  top: var(--pill-pad-top, 0px);
+  height: var(--pill-item-h, 32px);
+  border-radius: 10px;
+  background: var(--composer-pill-bg);
+  border: 1px solid var(--composer-pill-border);
+  box-shadow: var(--composer-pill-shadow);
+  z-index: 0;
+  pointer-events: none;
+  transition: transform 220ms var(--grab-ease);
+}
+
+.composer-room-option {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  flex: none;
+  padding: 0 7px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 130ms var(--apple-ease), color 130ms var(--apple-ease);
+}
+
+.composer-room-option:hover:not(.is-selected),
+.composer-room-option.is-highlighted:not(.is-selected) {
+  background: var(--composer-hover-bg);
+  color: var(--text-primary);
+}
+
+.composer-room-option.is-selected {
+  color: var(--text-primary);
+  font-weight: 580;
+}
+
+.composer-room-listbox:focus-visible .composer-room-option.is-highlighted {
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.composer-room-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-room-option-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--accent);
+  opacity: 0;
+  transform: scale(0.35);
+  filter: blur(3px);
+  transition: opacity 160ms cubic-bezier(0.2, 0, 0, 1),
+              transform 180ms cubic-bezier(0.2, 0, 0, 1),
+              filter 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.composer-room-option.is-selected .composer-room-option-check {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+
+/* ── Rolling Room ID Tumbler ────────────────────────────────────────────── */
+.rolling-id-pill {
+  position: relative;
+  flex: none;
+  height: 22px;
+  min-width: 56px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  transition: background-color 130ms var(--apple-ease),
+              border-color 130ms var(--apple-ease),
+              transform 110ms var(--snappy-ease);
+}
+
+.rolling-id-pill:active {
+  transform: scale(0.96);
+}
+
+.rolling-id-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--focus-ring);
+}
+
+.rolling-id-face {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 5px;
+  white-space: nowrap;
+  transition: transform 180ms var(--grab-ease), opacity 150ms var(--apple-ease);
+}
+
+.rolling-id-face.is-idle {
+  font-size: 10px;
+  font-weight: 540;
+  color: var(--text-muted);
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.rolling-id-pill.is-always-id .rolling-id-face.is-idle {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+}
+
+.rolling-id-face.is-id {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 560;
+  color: var(--text-primary);
+  transform: translateY(105%);
+  opacity: 0;
+}
+
+.rolling-id-face.is-copied-face {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--status-live);
+  transform: translateY(105%);
+  opacity: 0;
+}
+
+:root[data-theme="light"] .rolling-id-face.is-copied-face {
+  color: #147239;
+}
+
+.composer-room-option:hover .rolling-id-pill,
+.rolling-id-pill:focus-visible {
+  background: var(--surface-card);
+  border-color: var(--border-subtle);
+}
+
+.composer-room-option:hover .rolling-id-face.is-idle,
+.rolling-id-pill:focus-visible .rolling-id-face.is-idle {
+  transform: translateY(-105%);
+  opacity: 0;
+}
+
+.composer-room-option:hover .rolling-id-face.is-id,
+.rolling-id-pill:focus-visible .rolling-id-face.is-id {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.rolling-id-pill:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.rolling-id-pill.is-copied .rolling-id-face.is-idle,
+.rolling-id-pill.is-copied .rolling-id-face.is-id {
+  transform: translateY(-105%);
+  opacity: 0;
+}
+
+.rolling-id-pill.is-copied .rolling-id-face.is-copied-face {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .rolling-id-pill {
+    background: var(--surface-card);
+    border-color: var(--border-subtle);
+  }
+  .rolling-id-face.is-idle {
+    display: none;
+  }
+  .rolling-id-face.is-id {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* ── Micro Icon-Only Tool Group & Input ─────────────────────────────────── */
+.composer-tool-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex-shrink: 0;
 }
 
 .composer-tool-btn {
-  width: auto;
-  min-width: 28px;
-  padding: 0 7px;
-  gap: 4px;
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 15px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color 130ms var(--apple-ease),
+              border-color 130ms var(--apple-ease),
+              color 130ms var(--apple-ease),
+              transform 110ms var(--snappy-ease);
 }
 
-.composer-tool-label {
-  font-size: 11px;
-  font-weight: 560;
-  white-space: nowrap;
+.composer-tool-btn:hover:not(:disabled) {
+  background: var(--composer-hover-bg);
+  color: var(--text-primary);
+}
+
+.composer-tool-btn:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .composer-tool-btn.has-emotes:not(.is-active) {
-  border-color: var(--accent-border);
+  color: var(--text-primary);
 }
 
 .composer-tool-btn.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--composer-pill-bg);
+  border-color: var(--composer-pill-border);
+  box-shadow: var(--composer-pill-shadow);
+  color: var(--text-primary);
 }
 
 .composer-tool-btn.is-running {
@@ -247,17 +693,39 @@
   color: var(--status-live);
 }
 
+.composer-tool-run-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--status-live);
+}
+
 .composer-input-wrap {
   position: relative;
   flex: 1;
-  min-width: 0;
+  min-width: 112px;
+  height: 30px;
+  padding: 0 3px 0 10px;
+  border-radius: 15px;
+  border: 1px solid var(--border-subtle);
+  background: var(--composer-inset-bg);
   display: flex;
   align-items: center;
+  gap: 4px;
+  transition: border-color 140ms var(--apple-ease), box-shadow 140ms var(--apple-ease);
+}
+
+.composer-input-wrap:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .composer-draft-emote {
-  position: absolute;
-  left: 6px;
+  flex: none;
+  margin-inline-start: -5px;
   width: 22px;
   height: 22px;
   display: inline-flex;
@@ -265,68 +733,114 @@
   justify-content: center;
   border-radius: 6px;
   background: var(--surface-card);
+  outline: 1px solid var(--composer-img-outline);
+  outline-offset: -1px;
   pointer-events: none;
 }
 
 .composer-draft-emote img {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   object-fit: contain;
 }
 
-.composer-input-wrap.has-draft-emote input {
-  padding-left: 32px;
-}
-
 .composer-input-wrap input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
-  height: 30px;
-  padding: 0 46px 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-0);
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .composer-input-wrap input:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .composer-counter {
-  position: absolute;
-  right: 10px;
+  flex: none;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
   pointer-events: none;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .composer-counter.is-over { color: var(--status-danger); font-weight: 600; }
-.composer-send-btn { height: 28px; padding: 0 12px; }
+
+.composer-send-label {
+  /* Some CJK fonts round each glyph up at fractional sizes. Keep the
+     label's allocation fixed as 发送 changes to 发送中. */
+  display: inline-flex;
+  justify-content: center;
+  flex: none;
+  width: 3em;
+  white-space: nowrap;
+}
+
+.composer-send-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 15px;
+  font-size: 11.5px;
+  gap: 4px;
+}
+
+.composer-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+}
+
+/* ── Status Receipt Pill ────────────────────────────────────────────────── */
+/* Only the dock contributes to --composer-height. Stack receipts above
+   tools, with a constant tool height limit even while a send is pending. */
+.composer-overlays {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 8px + var(--composer-lift));
+  height: var(--composer-space);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.composer-overlays > * {
+  pointer-events: auto;
+  flex: none;
+}
 
 .composer-status {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: 15;
+  align-self: flex-end;
   margin: 0;
   padding: 5px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
-  background: var(--surface-glass-strong);
+  background: var(--composer-pop-bg);
   backdrop-filter: blur(32px) saturate(1.8);
   -webkit-backdrop-filter: blur(32px) saturate(1.8);
   font-size: 11.5px;
   color: var(--text-primary);
-  box-shadow: var(--shadow-glass), var(--specular-top);
+  box-shadow: var(--composer-pop-ring);
   max-width: min(340px, 100%);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-height: var(--receipt-limit);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+/* The room menu opens from inside the dock and can coexist with a tool. */
+.danmaku-composer:has(.composer-room-popover) .composer-status {
+  margin-bottom: auto;
 }
 
 .composer-status.is-ok { border-color: rgba(48, 209, 88, 0.45); color: var(--status-live); }
@@ -334,107 +848,134 @@
   border-color: rgba(255, 69, 58, 0.45);
   border-radius: var(--radius-lg);
   color: #fecaca;
-  line-height: 1.4;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  overflow-wrap: anywhere;
 }
 :where(:root[data-theme="light"]) .composer-status.is-error { color: var(--status-danger); }
 :root[data-theme="light"] .composer-status.is-ok { color: #147239; }
 
+/* ── Micro Auxiliary Popovers (Emotes / Wheel Deck / Wordbank Config) ───── */
 .composer-popover {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  width: min(360px, 100%);
+  position: relative;
+  width: min(268px, 100%);
   max-height: var(--composer-available);
   overflow-y: auto;
   overscroll-behavior: contain;
   z-index: 16;
-  padding: 12px;
+  padding: 8px;
   border-radius: 16px;
-  border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--surface-glass-strong), var(--bg-canvas) 68%);
+  border: 0;
+  background: var(--composer-pop-bg);
   backdrop-filter: blur(40px) saturate(1.9);
   -webkit-backdrop-filter: blur(40px) saturate(1.9);
-  box-shadow: var(--shadow-dialog), var(--specular-top);
-  animation: sc-card-in 180ms var(--snappy-ease) both;
+  box-shadow: var(--composer-pop-ring);
+  transform-origin: bottom left;
+  animation: composer-pop-in 200ms var(--grab-ease) both;
 }
 
 .wheel-popover {
-  width: min(410px, 100%);
+  width: min(296px, 100%);
 }
 
-.composer-popover-hint-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--track-bg);
+.wordbank-config-panel {
+  width: min(384px, 100%);
+  padding: 10px;
 }
-
-.composer-popover-hint-row .composer-popover-hint { margin: 0; }
 
 .composer-popover-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
-  font-size: 12.5px;
+  margin-bottom: 8px;
+  padding: 2px 2px 0;
+  font-size: 12px;
 }
 
-.composer-popover-head > span strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .composer-popover-head > span {
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
-.emote-auto-badge {
-  flex: none;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
+.composer-popover-head > span strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.composer-popover-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.composer-popover-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.composer-mini-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+}
+
+.composer-phase-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
   font-weight: 560;
 }
 
+.composer-popover-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.composer-popover-hint-row .composer-popover-hint { margin: 0; }
+
 .composer-popover-empty,
 .composer-popover-hint {
-  margin: 0 0 8px;
-  font-size: 11.5px;
+  margin: 0 0 6px;
+  font-size: 11px;
   color: var(--text-secondary);
   line-height: 1.45;
 }
 
+/* Emote Mini Grid */
 .emote-packs-scroll {
-  max-height: 230px;
+  max-height: 224px;
   overflow-y: auto;
   display: grid;
-  gap: 10px;
+  gap: 8px;
   scrollbar-width: thin;
 }
 
 .emote-pack h4 {
-  margin: 0 0 6px;
-  font-size: 11px;
+  margin: 0 0 5px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .emote-pack h4 span {
@@ -442,7 +983,7 @@
   border-radius: 4px;
   background: var(--status-live-soft);
   color: var(--status-live);
-  font-size: 10px;
+  font-size: 9.5px;
 }
 
 .emote-pack h4 span.is-replay {
@@ -454,19 +995,14 @@
   color: #92400e;
 }
 
-.emote-item.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .emote-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .emote-grid.is-text {
-  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
 }
 
 .emote-item {
@@ -474,26 +1010,123 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 6px 4px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
+  gap: 2px;
+  padding: 5px 3px;
+  border-radius: 8px;
+  border: 1px solid transparent;
   background: var(--surface-card);
   color: var(--text-primary);
-  font-size: 11.5px;
-  transition: background var(--duration-fast) var(--apple-ease), transform 110ms var(--snappy-ease);
+  font-size: 11px;
+  transition: background-color 120ms var(--apple-ease),
+              border-color 120ms var(--apple-ease),
+              transform 110ms var(--snappy-ease);
 }
 
-.emote-item:hover:not(:disabled) { background: var(--press-wash); border-color: var(--accent-border); }
-.emote-item:active:not(:disabled) { transform: scale(0.95); }
-.emote-item img { width: 34px; height: 34px; object-fit: contain; }
-.emote-item small { font-size: 10px; color: var(--text-secondary); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emote-item:hover:not(:disabled) {
+  background: var(--composer-hover-bg);
+  border-color: var(--border-default);
+}
 
-/* 独轮车 Popover */
+.emote-item:active:not(:disabled) { transform: scale(0.96); }
+
+.emote-item.is-selected {
+  background: var(--composer-pill-bg);
+  border-color: var(--composer-pill-border);
+  box-shadow: var(--composer-pill-shadow);
+}
+
+.emote-item img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 4px;
+  outline: 1px solid var(--composer-img-outline);
+  outline-offset: -1px;
+}
+
+.emote-item small {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Wheel Deck Sub-Tabs & Wordbank Sub-View ────────────────────────────── */
+.wheel-subtab-rail {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--composer-inset-bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.wheel-subtab-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  height: calc(100% - 4px);
+  border-radius: 8px;
+  background: var(--composer-pill-bg);
+  border: 1px solid var(--composer-pill-border);
+  box-shadow: var(--composer-pill-shadow);
+  pointer-events: none;
+  transition: transform 220ms var(--grab-ease);
+}
+
+.wheel-subtab-btn {
+  position: relative;
+  z-index: 1;
+  height: 24px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  transition: color 140ms var(--apple-ease);
+}
+
+.wheel-subtab-btn:hover { color: var(--text-primary); }
+.wheel-subtab-btn.is-active { color: var(--text-primary); font-weight: 600; }
+
+.wheel-source-summary {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  font-size: 11px;
+  color: var(--text-secondary);
+  transition: background-color 130ms var(--apple-ease), border-color 130ms var(--apple-ease);
+}
+
+.wheel-source-summary:hover {
+  background: var(--composer-hover-bg);
+  border-color: var(--border-default);
+}
+
+.wheel-source-summary strong {
+  color: var(--text-primary);
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+}
+
 .wheel-running-jobs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
   margin-bottom: 8px;
 }
 
@@ -515,7 +1148,6 @@
   flex: none;
 }
 
-/* On very narrow walls move the timer below the room, keeping the full ID. */
 @media (max-width: 380px) {
   .wheel-running-job-item .quiet-button:has(bdi) {
     display: grid;
@@ -528,7 +1160,6 @@
   .wheel-running-job-item .quiet-button > span:last-child { grid-column: 1 / -1; }
 }
 
-/* A running job can still follow focus after its settings room leaves. */
 .wheel-running-job-item .quiet-button:disabled {
   opacity: 1;
   color: var(--text-secondary);
@@ -538,27 +1169,77 @@
 .wheel-presets {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.wheel-presets .quiet-button.is-active {
+  background: var(--composer-pill-bg);
+  border-color: var(--composer-pill-border);
+  box-shadow: var(--composer-pill-shadow);
+  color: var(--text-primary);
+}
+
+.wheel-phrase-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-bottom: 8px;
+  max-height: 76px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.wheel-phrase-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 11px;
+  transition: background-color 120ms var(--apple-ease),
+              border-color 120ms var(--apple-ease),
+              transform 110ms var(--snappy-ease);
+}
+
+.wheel-phrase-chip:hover {
+  background: var(--composer-hover-bg);
+  border-color: var(--border-default);
+}
+
+.wheel-phrase-chip:active {
+  transform: scale(0.96);
+}
+
+.wheel-bank-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
 .wheel-field {
   display: grid;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 4px;
+  font-size: 11px;
   color: var(--text-secondary);
-  margin-bottom: 9px;
+  margin-bottom: 8px;
 }
 
 .wheel-field textarea {
   width: 100%;
   resize: vertical;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
-  background: var(--surface-0);
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--composer-inset-bg);
   color: var(--text-primary);
-  padding: 7px 9px;
-  font-size: 12px;
+  padding: 6px 8px;
+  font-size: 11.5px;
   line-height: 1.45;
 }
 
@@ -566,7 +1247,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
-  gap: 8px;
+  gap: 7px;
   margin-bottom: 8px;
 }
 
@@ -574,7 +1255,7 @@
 .wheel-grid > label {
   display: grid;
   gap: 4px;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
 }
 
@@ -582,10 +1263,10 @@
   width: 100%;
   min-width: 0;
   height: 28px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-default);
-  background: var(--surface-0);
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--composer-inset-bg);
   color: var(--text-primary);
   font-size: 11.5px;
 }
@@ -594,8 +1275,8 @@
 .wheel-switches {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
-  font-size: 11.5px;
+  gap: 12px;
+  font-size: 11px;
   color: var(--text-secondary);
   margin-bottom: 8px;
 }
@@ -608,46 +1289,54 @@
 .wheel-status-line {
   margin: 0 0 8px;
   padding: 5px 8px;
-  border-radius: var(--radius-xs);
-  background: var(--track-bg);
+  border-radius: 8px;
+  background: var(--surface-card);
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .wheel-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-top: 8px;
+  gap: 8px;
+  padding-top: 7px;
   border-top: 1px solid var(--border-subtle);
 }
 
 .wheel-target-hint {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wheel-stop-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 29px;
-  padding: 0 13px;
+  height: 28px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--status-danger);
   color: #fff;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  transition: transform 110ms var(--snappy-ease), opacity 130ms var(--apple-ease);
 }
+.wheel-stop-btn:active { transform: scale(0.96); }
 
+/* ── Responsive Breakpoints ─────────────────────────────────────────────── */
 @media (max-width: 640px) {
-  .composer-bar .dd-choice[data-kind="target"] { max-width: 146px; padding-left: 9px; }
-  .composer-bar .anchor-avatar { display: none; }
+  .composer-room-trigger { max-width: 98px; }
+  .composer-room-trigger .anchor-avatar { display: none; }
+  .composer-send-label { display: none; }
+  .composer-send-btn { width: 30px; padding: 0; }
 }
 
-/* Below desktop wall height the video grid can end far above the viewport edge. */
 @media (min-width: 961px) and (max-height: 599px) {
   .workspace:not(.controls-hidden) .wall { --composer-aside: calc(var(--inspector-width) + 10px); }
   .workspace[data-mirror-layout="true"] .wall :is(.danmaku-composer, .composer-wheel-strip) {
@@ -658,18 +1347,18 @@
     bottom: var(--composer-bottom);
     position: fixed;
     left: calc((100% - var(--composer-aside, 0px)) / 2);
-    width: min(680px, calc(100% - var(--composer-aside, 0px) - 44px));
+    width: min(626px, calc(100% - var(--composer-aside, 0px) - 44px));
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 380px) {
   .wheel-live-pill { border-radius: 16px; }
-  .composer-bar { border-radius: 19px; }
+  .composer-bar { flex-wrap: wrap; border-radius: 16px; }
   .composer-tool-group { margin-inline-start: auto; }
-  .composer-input-wrap { flex-basis: calc(100% - 116px); }
+  .composer-input-wrap { flex-basis: calc(100% - 76px); }
 }
 
-/* Use the button's own glyph. The final tangent follows the scrolling text. */
+/* ── Send Flight & Receipt Stamp ────────────────────────────────────────── */
 .composer-flight {
   position: fixed;
   left: 0;
@@ -689,13 +1378,6 @@
   to { offset-distance: 100%; transform: scale(.65); opacity: 0; }
 }
 
-/* A receipt must not sit behind an open picker or block its controls. */
-.composer-popover ~ .composer-status[data-result] {
-  position: relative;
-  bottom: auto;
-  order: -1;
-  align-self: flex-end;
-}
 .composer-status[data-result] > span { display: inline-flex; margin-right: 5px; vertical-align: middle; }
 .composer-status:is([data-result="limited"], [data-result="unknown"]) {
   color: var(--status-warn);

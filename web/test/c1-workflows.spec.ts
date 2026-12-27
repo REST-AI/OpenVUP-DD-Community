@@ -215,8 +215,8 @@ test('short windows keep composer tools reachable and Escape dismisses just the 
   await wheel.getByRole('button', { name: '增加上限' }).press('Space')
   await expect(limit).toHaveValue('1')
   await expect(wheel.getByRole('checkbox', { name: '防重复微调' })).toBeVisible()
-  await close.click()
-  await composer.getByRole('button', { name: '打开弹幕词库' }).click()
+  await wheel.getByTestId('wheel-subtab-bank').click()
+  await wheel.getByTestId('open-wordbank-config-btn').click()
   const closeLibrary = composer.getByRole('button', { name: '关闭弹幕词库' })
   await expectClickable(closeLibrary)
   await choose(composer.getByRole('combobox', { name: '词库来源' }), 'chat')
@@ -266,7 +266,7 @@ test('multi-focus swap remains reachable while composing', async ({ page }) => {
     return composer.getBoundingClientRect().top - el.getBoundingClientRect().bottom
   })).toBeGreaterThanOrEqual(0)
   const swap = bar.getByRole('button', { name: '互换' })
-  for (const name of ['打开房间表情包', '打开弹幕词库', '打开独轮车']) {
+  for (const name of ['打开房间表情包', '打开独轮车']) {
     const trigger = page.getByRole('button', { name })
     await trigger.click()
     const tools = page.locator('.composer-popover')
@@ -378,7 +378,9 @@ test('portrait focus controls stay in the sticky header after scrolling with too
   for (const room of rooms.slice(0, 2)) await panel.getByRole('button', { name: '加入主焦点 ' + room.name, exact: true }).click()
   await dock.getByRole('button', { name: '收起控制' }).click()
   await page.keyboard.press('/')
-  await page.getByRole('button', { name: '打开弹幕词库' }).click()
+  await page.getByRole('button', { name: '打开独轮车' }).click()
+  await page.getByTestId('wheel-subtab-bank').click()
+  await page.getByTestId('open-wordbank-config-btn').click()
   await expect(page.locator('.composer-popover')).toBeVisible()
   await page.mouse.move(32, 320)
   await page.mouse.wheel(0, 620)
@@ -670,3 +672,146 @@ test('watch bank separates room IDs from hosts and pages through local records w
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('openvup-dd:danmaku-setup')!))
   expect(stored.highlightUids ?? []).toEqual([])
 })
+
+// On a high-DPI wall Chromium can report correct rectangles while the
+// compositor drops entire tiles. Sample the mock video fill away from labels.
+async function checkPaintedRooms(page: Page, board: Locator, path?: string) {
+  const png = await page.screenshot({ path, animations: 'disabled' })
+  const samples = await board.evaluate(async (wall, data) => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + data
+    await image.decode()
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+    return Array.from(wall.querySelectorAll('.tile-video'), video => {
+      const box = video.getBoundingClientRect()
+      return [.2, .8].map(fraction => {
+        const x = Math.floor((box.x + box.width * fraction) * image.naturalWidth / innerWidth)
+        const y = Math.floor((box.y + box.height * fraction) * image.naturalHeight / innerHeight)
+        ctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1)
+        return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+      })
+    })
+  }, png.toString('base64'))
+  expect(samples).toHaveLength(9)
+  for (const [index, points] of samples.entries()) {
+    for (const rgb of points) {
+      expect(rgb.every((value, i) => Math.abs(value - [6, 7, 9][i]) <= 4),
+        'Room ' + (index + 1) + ' expected #060709 video fill, got ' + rgb).toBe(true)
+    }
+  }
+}
+
+for (const scale of [1, 1.5]) {
+  test.describe(`watch stage at ${scale * 100}%`, () => {
+    test.use({ deviceScaleFactor: scale, hasTouch: true, viewport: { width: 2560, height: 1439 } })
+
+    test('three pinned rooms keep the shelf covered and controls in the header', async ({ page }, info) => {
+      await openWall(page, 9)
+      const board = page.getByTestId('pane-board')
+      const sources = page.getByTestId('sidebar-sources-section')
+      const pinned = board.locator('[data-pinned="true"]')
+      for (const [index, room] of rooms.slice(0, 3).entries()) {
+        await sources.getByRole('button', { name: '加入主焦点 ' + room.name, exact: true }).click()
+        await expect(pinned).toHaveCount(index + 1)
+        await expect(page.getByTestId('multi-focus-island')).toHaveCount(0)
+      }
+      const header = page.getByRole('banner')
+      const bar = header.getByTestId('topbar-multi-focus')
+      const menu = bar.getByRole('button', { name: '多焦点更多操作' })
+      const split = board.getByRole('separator', { name: '主焦点区域宽度比例' })
+      const shelf = board.getByRole('separator', { name: '主画面高度' })
+      const backdrop = board.locator('.focus-stage-backdrop')
+      const handleOpacity = () => split.evaluate(el => getComputedStyle(el, '::before').opacity)
+      await expect(board).toHaveAttribute('data-focus-mode', 'shelf')
+      await expect(board.locator('[data-rail="true"]')).toHaveCount(6)
+      await expect.poll(handleOpacity).toBe('0')
+      await expect(backdrop).toHaveCSS('border-radius', '17px')
+      await expect(backdrop).toHaveCSS('background-image', 'none')
+      await expect(board).toHaveCSS('border-radius', '0px')
+      await expect(board).toHaveCSS('mask-image', /radial-gradient/)
+      await expect(board).toHaveCSS('mask-composite', /exclude/)
+      await expect.poll(() => pinned.evaluateAll(items => items.every(slot => {
+        const tile = slot.querySelector('article')!
+        const style = getComputedStyle(tile)
+        const toolbar = getComputedStyle(tile.querySelector('.tile-toolbar')!)
+        return style.borderRadius === '12px' && style.borderWidth === '1px'
+          && toolbar.borderBottomLeftRadius === '11px' && toolbar.borderBottomRightRadius === '11px'
+          && getComputedStyle(slot).padding === '5px'
+      }))).toBe(true)
+
+      await header.getByRole('button', { name: '打开发送弹幕面板' }).click()
+      await expect(page.getByTestId('danmaku-composer')).toBeVisible()
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+        await expectClickable(menu)
+        await expect(backdrop).toHaveCSS('background-color', theme === 'dark' ? 'rgb(15, 16, 20)' : 'rgb(242, 242, 246)')
+        await checkPaintedRooms(page, board, process.env.DD_WATCH_EVIDENCE ? info.outputPath(theme + '.png') : undefined)
+      }
+      await split.hover()
+      await expect.poll(handleOpacity).toBe('1')
+      const box = (await split.boundingBox())!
+      await page.mouse.down()
+      await page.mouse.move(box.x - 100, box.y + box.height / 2, { steps: 5 })
+      await page.mouse.up()
+      await expect.poll(async () => Number(await split.getAttribute('aria-valuenow'))).toBeLessThan(50)
+      await split.press('Home')
+      await expect(split).toHaveAttribute('aria-valuenow', '50')
+      await split.press('ArrowRight')
+      await expect(split).toHaveAttribute('aria-valuenow', '53')
+      await menu.click()
+      await bar.getByRole('menuitem', { name: '重置比例' }).click()
+      await expect(split).toHaveAttribute('aria-valuenow', '50')
+      await bar.getByRole('radio', { name: '上下叠放' }).click()
+      await expect(board).toHaveAttribute('data-focus-mode', 'rail')
+      await expect(backdrop).toHaveCount(0)
+      await bar.getByRole('radio', { name: '左右并排' }).click()
+      await page.getByRole('button', { name: '收起发送弹幕面板' }).click()
+      await header.getByRole('button', { name: '隐藏观看控制' }).click()
+      await expect(sources).toBeHidden()
+      await page.setViewportSize({ width: 1550, height: 650 })
+      await expect.poll(() => board.evaluate(el => el.clientWidth)).toBeGreaterThan(1450)
+
+      // Drive the real touch pointer capture path, including release outside the original strip.
+      const cdp = await page.context().newCDPSession(page)
+      await shelf.hover({ trial: true, position: { x: 100, y: 7 } })
+      const stage = (await board.boundingBox())!
+      const edge = (await shelf.boundingBox())!
+      const x = edge.x + 100
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: edge.y + edge.height / 2 }] })
+      await expect(shelf).toHaveAttribute('data-resizing')
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: stage.y + stage.height * .8 }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: stage.y + stage.height * .9 }] })
+      await expect(shelf).toHaveAttribute('aria-valuenow', '82')
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await cdp.detach()
+      await expect(shelf).not.toHaveAttribute('data-resizing')
+      await board.evaluate(el => { el.scrollTop = el.scrollHeight })
+      await expect.poll(() => board.evaluate(el => el.scrollTop)).toBeGreaterThan(20)
+      await expect.poll(() => backdrop.evaluate(el => {
+        const b = el.getBoundingClientRect()
+        const wall = el.parentElement!.getBoundingClientRect()
+        return Math.abs(wall.top - b.top) < 1 && [2, b.width / 2, b.width - 2].every(dx =>
+          !document.elementFromPoint(b.x + dx, b.bottom - 10)?.closest('[data-rail="true"]'))
+      })).toBe(true)
+      if (process.env.DD_WATCH_EVIDENCE) await page.screenshot({ path: info.outputPath('scrolled.png') })
+      const title = board.locator('[data-rail="true"] [data-pane-handle="title"]').last()
+      await title.hover()
+      const band = (await backdrop.boundingBox())!
+      await page.mouse.down()
+      await page.mouse.move(band.x + 2, band.y + band.height - 10, { steps: 6 })
+      await expect(board).toHaveAttribute('data-drag-active', 'true')
+      await expect(board.locator('[data-rail="true"][data-drop-target="true"]')).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      await expect(pinned).toHaveCount(3)
+
+      await page.setViewportSize({ width: 390, height: 844 })
+      await menu.click()
+      await expectClickable(bar.getByRole('menuitem', { name: '重置比例' }))
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeFocused()
+      await bar.getByRole('button', { name: '恢复等大' }).click()
+      await expect(pinned).toHaveCount(0)
+    })
+  })
+}

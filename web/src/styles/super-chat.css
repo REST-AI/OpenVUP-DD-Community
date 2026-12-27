@@ -69,7 +69,8 @@
   top: 12px;
   right: 12px;
   z-index: 9;
-  width: min(358px, calc(100% - 24px));
+  width: min(328px, calc(100% - 24px));
+  opacity: var(--live-sc-opacity);
   max-height: calc(100% - 24px);
   overflow: hidden;
 }
@@ -81,6 +82,22 @@
   backdrop-filter: var(--sc-filter);
   box-shadow: var(--sc-lift);
 }
+/* Apply opacity once to the entire live layer. Reading panels keep their
+   own glass, including the separate event window and history dialog. */
+.video-wall-stage > .sc-stack,
+.video-wall-stage > .sc-stack .sc-stack-cards .sc-card.studio-glass-card {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.video-wall-stage > .sc-stack .sc-stack-cards .sc-card.studio-glass-card {
+  background: transparent;
+}
+.video-wall-stage > .sc-stack .sc-stack-header { padding: 5px 6px 0 10px; }
+.video-wall-stage > .sc-stack .sc-stack-cards { padding: 6px; }
+.video-wall-stage > .sc-stack .sc-card { padding: 8px 10px; }
+.video-wall-stage > .sc-stack .sc-stack-btn { padding-inline: 4px; }
+
 .sc-stack {
   display: flex;
   flex-direction: column;

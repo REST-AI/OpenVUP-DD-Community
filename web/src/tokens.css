@@ -88,6 +88,18 @@
   /* Chrome geometry */
   --topbar-height: 44px;
   --inspector-width: 304px;
+
+  /* Composer v2 (Dark + pure-black video overlay compatible) */
+  --composer-bar-bg: rgba(20, 21, 28, 0.82);
+  --composer-pop-bg: rgba(18, 19, 25, 0.90);
+  --composer-inset-bg: rgba(0, 0, 0, 0.42);
+  --composer-pill-bg: rgba(255, 255, 255, 0.125);
+  --composer-pill-border: rgba(255, 255, 255, 0.15);
+  --composer-pill-shadow: 0 2px 8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --composer-hover-bg: rgba(255, 255, 255, 0.08);
+  --composer-bar-ring: 0 18px 46px rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --composer-pop-ring: 0 22px 54px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --composer-img-outline: rgba(255, 255, 255, 0.12);
 }
 
 :root[data-theme="light"] {
@@ -138,4 +150,16 @@
   --shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
   --shadow-lift: 0 20px 44px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.12);
+
+  /* Composer v2 (Light frosted porcelain) */
+  --composer-bar-bg: rgba(255, 255, 255, 0.80);
+  --composer-pop-bg: rgba(255, 255, 255, 0.88);
+  --composer-inset-bg: rgba(15, 23, 42, 0.052);
+  --composer-pill-bg: rgba(255, 255, 255, 0.92);
+  --composer-pill-border: rgba(15, 23, 42, 0.09);
+  --composer-pill-shadow: 0 2px 8px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --composer-hover-bg: rgba(15, 23, 42, 0.058);
+  --composer-bar-ring: 0 14px 36px rgba(15, 23, 42, 0.13), 0 0 0 1px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --composer-pop-ring: 0 18px 46px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --composer-img-outline: rgba(0, 0, 0, 0.10);
 }

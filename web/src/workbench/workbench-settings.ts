@@ -2,6 +2,7 @@ import { QualityDirector } from '../quality-director.ts'
 import { parseComposerFollowMode, type ComposerFollowMode } from '../danmaku-wheel.ts'
 
 export const tutorialSeenKey = 'openvup-dd:tutorial-seen'
+export const superChatOverlayKey = 'openvup-dd:superchat-overlay'
 export const themeKey = 'openvup-dd:theme'
 export const mirrorLayoutKey = 'openvup-dd:mirror-layout'
 export const composerFollowModeKey = 'openvup-dd:composer-follow-mode'
@@ -14,6 +15,18 @@ export function classifyAddOpenSource(event?: MouseEvent): AddOpenSource {
   if (pointerType === 'touch') return 'close'
   if (pointerType === 'pen' || (event.detail > 0 && pointerType !== '')) return 'pointer'
   return 'close'
+}
+
+export function readSuperChatOverlay() {
+  const defaults = { visible: false, opacity: 65 }
+  try {
+    const saved = JSON.parse(localStorage.getItem(superChatOverlayKey) ?? 'null')
+    return {
+      visible: saved?.visible === true,
+      opacity: Number.isInteger(saved?.opacity) && saved.opacity >= 0 && saved.opacity <= 100
+        ? saved.opacity as number : defaults.opacity,
+    }
+  } catch { return defaults }
 }
 
 export function readInitialAppearance(): Appearance {

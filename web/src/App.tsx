@@ -1,17 +1,13 @@
 import { HandoffNotice } from './DanmakuHandoff.tsx'
 import { createEffect, createMemo, For, lazy, Loading, Show } from 'solid-js'
 import {
-  Columns2,
   Plus,
   Radio,
-  RotateCcw,
-  Rows2,
   SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
 } from './icons.tsx'
-import { SegmentedControl, SegmentedControlItem } from '@ui-sdk/solid/segmented-control'
 import { ClipLibrary } from './ClipLibrary.tsx'
 import { PaneBoard } from './PaneBoard.tsx'
 import { QualityReductionPrompt } from './QualityControls.tsx'
@@ -83,22 +79,22 @@ export function App() {
   const danmakuFeed = useDanmakuFeed(accountSession, liveRooms, wallFocus)
   const paneSlots = usePaneSlots({
     wallState, mediaSettings, mediaSession, accountSession, roomPlayback, liveRooms, wallFocus,
-    navigation, roomActions,
+    navigation, roomActions, showSuperChats: panels.showSuperChats,
   })
   const wallStatus = useWallStatus({
     wallState, accountSession, liveRooms, wallFocus,
   })
 
   const {
-    danmakuSendQueue, rooms, layout, appearance, mirrorLayout, resetVersion, setResetVersion,
-    lastSelectedRoom, selected, setSelected, pinned, dualArrangement, setDualArrangement,
-    effectiveDualMode, setEffectiveDualMode, hover, setHover, hoverPreview,
+    danmakuSendQueue, rooms, layout, appearance, mirrorLayout, resetVersion,
+    lastSelectedRoom, selected, setSelected, pinned, dualArrangement,
+    setEffectiveDualMode, hover, setHover, hoverPreview,
   } = wallState
   const { qualityDirector, audio } = mediaSettings
   const {
     applePlatform, studioAnchor, setStudioAnchor, studioInspectedUid, setStudioInspectedUid,
     markerToast, localMarkers, setLocalMarkers, dialogRefs, superChatOpen, setSuperChatOpen,
-    superChatStackVisible, setActiveSuperChatCount, composerHistory, composerOpen, setComposerOpen,
+    showSuperChats, setActiveSuperChatCount, composerHistory, composerOpen, setComposerOpen,
     composerFollowMode, setWheelRunning,
   } = panels
   const { showControls, controlsRefs, setControlsOpen } = controlsMotion
@@ -117,12 +113,26 @@ export function App() {
   } = wallFocus
   const {
     openAddFrom, openSuperChat, enterStudioForRoom, enterStudioForBiliId,
-    triggerQuickMarker, toggleHighlightUid, togglePin, focusSelected,
-    equalize,
+    triggerQuickMarker, toggleHighlightUid, focusSelected,
   } = navigation
   const { handleDanmakuStates, handleDanmakuAudience, handleDanmakuSent } = danmakuFeed
   const { swapRooms, restoreNotice } = roomActions
   const { showFocusBar, slots } = paneSlots
+  // The island can wrap in portrait and changes height with batch selection.
+  let focusBar: HTMLDivElement | undefined
+  createEffect(showFocusBar, visible => {
+    const bar = focusBar
+    const wall = bar?.parentElement
+    if (!visible || !bar || !wall) return
+    const observer = new ResizeObserver(() => {
+      wall.style.setProperty('--focus-bar-height', bar.offsetHeight + 'px')
+    })
+    observer.observe(bar)
+    return () => {
+      observer.disconnect()
+      wall.style.removeProperty('--focus-bar-height')
+    }
+  })
   const { ambientRoomId, entryRoom, selectedVisibleRooms } = wallStatus
 
   // Keep a pending draft and its receipt across an empty wall or revoked send permission.
@@ -335,124 +345,32 @@ export function App() {
             )}
           >
             <Show when={showFocusBar()}>
-              <div class="focus-stage-bar is-floating-island" role="region" aria-label="多焦点控制栏" data-testid="multi-focus-island">
-                <Show
-                  when={activePinned().length > 0}
-                  fallback={(
-                    <>
-                      <div class="focus-bar-chips" role="list" aria-label="已多选画面">
-                        <For each={selectedVisibleRooms()} keyed={room => room.id}>
-                          {room => (
-                            <span class="focus-chip" role="listitem">
-                              <span class="focus-chip-label">{room().name}</span>
-                              <button
-                                type="button"
-                                class="focus-chip-remove"
-                                aria-label={`取消选择 ${room().name}`}
-                                onClick={() => setSelected(prev => prev.filter(item => item !== room().id))}
-                              >
-                                <X size={11} />
-                              </button>
-                            </span>
-                          )}
-                        </For>
-                      </div>
-                      <div class="focus-bar-tail">
-                        <button type="button" class="add-button compact-btn" onClick={() => focusSelected(selected()[0])}>
-                          同屏聚焦 ({selected().length})
-                        </button>
-                        <button type="button" class="quiet-button compact-btn" onClick={() => setSelected([])}>
-                          清空选择
-                        </button>
-                      </div>
-                    </>
-                  )}
-                >
-                  <div class="focus-bar-chips" role="list" aria-label="当前主焦点">
-                    <Show when={activePinned().length >= 4}>
-                      <span class="focus-chip-summary" aria-label={`共 ${activePinned().length} 路主焦点`}>
-                        {activePinned().length}/{visible().length}
-                      </span>
-                    </Show>
-                    <For each={activePinned()}>
-                      {(id, idx) => {
-                        const room = createMemo(() => visible().find(entry => entry.id === id))
-                        return (
-                          <Show when={room()}>
-                            {current => (
-                              <span class={'focus-chip' + (id === focused()?.id ? ' is-active' : '')} role="listitem">
-                                <button
-                                  type="button"
-                                  class="focus-chip-name"
-                                  title={`切换到 ${current().name} 声音焦点`}
-                                  onClick={() => selectManualFocus(id)}
-                                >
-                                  <em>{activePinned().length > 1 ? `主${idx() + 1}` : '主'}</em>
-                                  <span>{current().name}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  class="focus-chip-remove"
-                                  aria-label={`移出主焦点 ${current().name}`}
-                                  title={`单独移出 ${current().name}`}
-                                  onClick={() => togglePin(id)}
-                                >
-                                  <X size={11} />
-                                </button>
-                              </span>
-                            )}
-                          </Show>
-                        )
-                      }}
-                    </For>
-                  </div>
-
-                  <Show
-                    when={activePinned().length === 1}
-                    fallback={(
-                      <div class="focus-bar-layout-tools">
-                        <SegmentedControl
-                          class="segmented focus-orient-seg"
-                          aria-label="双焦点排布"
-                          data-agent-capability="layout.dual"
-                          value={effectiveDualMode()}
-                          onValueChange={next => {
-                            if (next === 'columns' || next === 'rows') setDualArrangement(next)
-                          }}
-                        >
-                          <SegmentedControlItem value="columns" title="左右并排主画面，其余画面在下方多列排布">
-                            <Columns2 size={12} aria-hidden="true" />左右并排
-                          </SegmentedControlItem>
-                          <SegmentedControlItem value="rows" title="上下叠放主画面，其余画面在右侧排布">
-                            <Rows2 size={12} aria-hidden="true" />上下叠放
-                          </SegmentedControlItem>
-                        </SegmentedControl>
+              <div ref={el => { focusBar = el }} class="focus-stage-bar is-floating-island" role="region" aria-label="多选画面操作" data-testid="multi-focus-island">
+                <div class="focus-bar-chips" role="list" aria-label="已多选画面">
+                  <For each={selectedVisibleRooms()} keyed={room => room.id}>
+                    {room => (
+                      <span class="focus-chip" role="listitem">
+                        <span class="focus-chip-label">{room().name}</span>
                         <button
                           type="button"
-                          class="quiet-button compact-btn focus-reset-ratio-btn"
-                          title="恢复主焦点与分栏默认尺寸"
-                          onClick={() => setResetVersion(v => v + 1)}
+                          class="focus-chip-remove"
+                          aria-label={`取消选择 ${room().name}`}
+                          onClick={() => setSelected(prev => prev.filter(item => item !== room().id))}
                         >
-                          <RotateCcw size={12} aria-hidden="true" />重置比例
+                          <X size={11} />
                         </button>
-                      </div>
+                      </span>
                     )}
-                  >
-                    <span class="focus-bar-hint">点图钉或双击其他画面，加入第 2 路同屏对照</span>
-                  </Show>
-
-                  <div class="focus-bar-tail">
-                    <span class="focus-bar-rest">余下 {Math.max(0, visible().length - activePinned().length)} 路</span>
-                    <button
-                      type="button"
-                      class="quiet-button compact-btn focus-bar-exit"
-                      title="退出聚焦并恢复等大（Esc）"
-                      onClick={equalize}
-                    >
-                      恢复等大 <kbd>Esc</kbd>
-                    </button>
-                  </div>
-                </Show>
+                  </For>
+                </div>
+                <div class="focus-bar-tail">
+                  <button type="button" class="add-button compact-btn" onClick={() => focusSelected(selected()[0])}>
+                    同屏聚焦 ({selected().length})
+                  </button>
+                  <button type="button" class="quiet-button compact-btn" onClick={() => setSelected([])}>
+                    清空选择
+                  </button>
+                </div>
               </div>
             </Show>
 
@@ -460,6 +378,7 @@ export function App() {
 
             <div
               class="video-wall-stage"
+              style={{ '--live-sc-opacity': String(panels.superChatOverlay().opacity / 100) }}
               data-studio-live-pip={studioClipActive()
                 ? (clipper.selection()?.showLivePip ? 'expanded' : 'collapsed')
                 : undefined}
@@ -551,7 +470,8 @@ export function App() {
                     skipRequest={skipRequest()}
                     superChatOpen={superChatOpen()}
                     superChatFinalFocus={() => resolveModalFinalFocus(dialogRefs.superChatOpenerEl, [() => controlsRefs.sidebarToggleEl])}
-                    superChatStackVisible={superChatStackVisible() && !studioRoom()}
+                    superChatStackVisible={showSuperChats() && !studioRoom()}
+                    onHideSuperChats={() => panels.updateSuperChatOverlay({ visible: false })}
                     onOpenSuperChat={() => openSuperChat()}
                     onCloseSuperChat={() => setSuperChatOpen(false)}
                     onFocusRoom={biliId => {

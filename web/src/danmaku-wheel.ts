@@ -125,6 +125,16 @@ export function resolveComposerTargetRoomId(params: {
   return { autoTargetId, targetId }
 }
 
+export function hasDuplicateRoomName(
+  rooms: readonly { biliId: string; name: string }[],
+  biliId: string | undefined,
+): boolean {
+  if (!biliId) return false
+  const current = rooms.find(room => room.biliId === biliId)
+  if (!current) return false
+  return rooms.some(room => room.biliId !== biliId && room.name === current.name)
+}
+
 export type WheelRoomConfig = {
   raw: string
   mode: WheelMode

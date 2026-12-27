@@ -436,6 +436,9 @@ test('alerts only on known transitions for an offline room added to the watchlis
   await expect(page.getByText('安静的主播 已开播')).toBeVisible()
   await Promise.all([awaitedStatus(), page.clock.fastForward(31_000)])
   await expect(page.getByText('安静的主播 已下播')).toBeVisible()
+  await expect(page.getByText('安静的主播 已开播')).toHaveCount(0)
+  await page.clock.fastForward(8_100)
+  await expect(page.locator('.live-alerts')).toBeEmpty()
 })
 
 test('gates the live controls on sign-in and saves preferences to the current account', async ({ page }) => {
@@ -465,8 +468,16 @@ test('gates the live controls on sign-in and saves preferences to the current ac
   await expect(size).toHaveValue('27')
 })
 
-test('renders a live Super Chat Stack immediately on SSE delivery, supports expand/dismiss/focus and preserves history', async ({ page }, testInfo) => {
-  await page.addInitScript(() => localStorage.setItem('openvup-dd:theme', 'light'))
+test('counts Super Chats while hidden, supports expand/dismiss/focus and preserves history', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('openvup-dd:theme', 'light')
+    window.EventSource = class extends window.EventSource {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init)
+        if (this.url.includes('/api/dd/live/feed?')) Object.assign(window, { testFeed: this })
+      }
+    }
+  })
   const now = Date.now()
   const rooms = [
     { id: '1001', name: '米听', title: '深夜歌回', live: true },
@@ -490,9 +501,27 @@ test('renders a live Super Chat Stack immediately on SSE delivery, supports expa
   await page.goto('/')
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
 
-  // Live Super Chat Stack appears immediately without opening any modal!
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  const toggle = page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' })
   const stack = page.getByTestId('superchat-stack')
-  await expect(stack).toBeVisible()
+  const history = page.getByRole('button', { name: '醒目留言', exact: true })
+  await expect(history).toContainText('2')
+  await expect(toggle).not.toBeChecked()
+  await expect(stack).toHaveCount(0)
+  await toggle.click()
+  await expect(stack).toHaveCSS('opacity', '0.65')
+  const opacity = page.getByRole('slider', { name: '醒目留言不透明度' })
+  await opacity.fill('25')
+  await expect(stack).toHaveCSS('opacity', '0.25')
+  if (process.env.DD_WATCH_EVIDENCE) await page.screenshot({ path: testInfo.outputPath('sc-25.png') })
+  const bounds = (await stack.boundingBox())!
+  await opacity.fill('0')
+  await expect(stack).toHaveCount(0)
+  await expect(history).toContainText('2')
+  expect(await page.evaluate(({ x, y }) =>
+    Boolean(document.elementFromPoint(x + 40, y + 30)?.closest('[data-testid="room"]')), bounds)).toBe(true)
+  await opacity.fill('80')
+  await expect(stack).toHaveCSS('opacity', '0.8')
   await expect(stack).toContainText('醒目留言 · 2')
   // Stacked by default -> shows newest top card first
   await expect(stack.getByTestId('superchat-card')).toHaveCount(1)
@@ -513,15 +542,36 @@ test('renders a live Super Chat Stack immediately on SSE delivery, supports expa
   await stack.getByRole('button', { name: '米听' }).click()
   await expect(page.getByRole('article', { name: '米听', exact: true })).toHaveClass(/tile-selected/)
 
-  // Opening history modal still shows both SCs
-  await page.getByTestId('sidebar-tab-danmaku').click()
-  await page.getByRole('button', { name: '醒目留言', exact: true }).click()
+  await stack.getByRole('button', { name: '隐藏醒目留言卡片和回溯条' }).click()
+  await expect(stack).toHaveCount(0)
+  await expect(toggle).not.toBeChecked()
+  await page.evaluate(() => {
+    const data = JSON.stringify({
+      id: 'sc:1001:3', roomId: '1001', sender: '新听众', text: '收起后又一条', amount: 50,
+      occurredAt: Date.now(), durationSec: 60, expiresAt: Date.now() + 60_000,
+    })
+    const { testFeed } = window as unknown as { testFeed: EventSource }
+    testFeed.dispatchEvent(new MessageEvent('superchat', { data }))
+  })
+  await expect(history).toContainText('2')
+  await expect(stack).toHaveCount(0)
+  if (process.env.DD_WATCH_EVIDENCE) await page.screenshot({ path: testInfo.outputPath('sc-hidden.png') })
+  await history.click()
   const dialog = page.getByRole('dialog', { name: '醒目留言' })
+  await expect(dialog.getByText('收起后又一条')).toBeVisible()
   await expect(dialog.getByText('米听今天唱得太好听了！')).toBeVisible()
   await expect(dialog.getByText('晚安问候SC')).toBeVisible()
-  await expect(dialog.locator('.superchat-meta .dd-room-label')).toHaveCount(2)
+  await expect(dialog.locator('.superchat-meta .dd-room-label')).toHaveCount(3)
   await expect(dialog.getByRole('button', { name: /^复制 UID/ })).toHaveCount(0)
   await testInfo.attach('sc-history-light', { body: await dialog.screenshot(), contentType: 'image/png' })
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  await expect(history).toContainText('2')
+  await expect(stack).toHaveCount(0)
+  await toggle.click()
+  await expect(opacity).toHaveValue('80')
+  await expect(stack).toHaveCSS('opacity', '0.8')
 })
 
 test('SC history keeps sender, room, amount and both copy actions usable in a narrow light window', async ({ page }) => {
@@ -550,6 +600,8 @@ test('SC history keeps sender, room, amount and both copy actions usable in a na
   }))
   await page.goto('/')
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  await page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' }).click()
   const stack = page.getByTestId('superchat-stack')
   await stack.getByRole('button', { name: /展开 3/ }).click()
   await expect(stack.getByText('¥500', { exact: true })).toHaveCSS('color', 'rgb(147, 32, 42)')
@@ -564,14 +616,17 @@ test('SC history keeps sender, room, amount and both copy actions usable in a na
   })))
   expect(surfaces).toEqual([surfaces[0], surfaces[0], surfaces[0]])
   expect(surfaces[0].background).not.toContain('radial-gradient')
-  // A blurred panel behind an opaque card still looks like paper. Check both layers.
+  // Only reading surfaces keep their frosted backing.
   const expectFrost = async (layer: Locator) => {
     await expect(layer).toHaveCSS('backdrop-filter', /blur\([1-9]/)
     await expect(layer).toHaveCSS('background-image', /rgba\([^)]*, 0\./)
     await expect(layer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   }
-  await expectFrost(stack)
-  await expectFrost(cards.first())
+  for (const layer of [stack, cards.first()]) {
+    await expect(layer).toHaveCSS('backdrop-filter', 'none')
+    await expect(layer).toHaveCSS('box-shadow', 'none')
+  }
+  await expect(cards.first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(cards.first().locator('.studio-prism-glint')).toHaveCSS('height', '1px')
   await expect(cards.first().locator('.sc-card-price')).toHaveCSS('border-radius', '6px')
   await expect(cards.first().locator('.sc-card-avatar')).toHaveCSS('width', '24px')
@@ -582,7 +637,7 @@ test('SC history keeps sender, room, amount and both copy actions usable in a na
   const row = list.getByRole('listitem').filter({ hasText: text })
   await expectFrost(dialog)
   await expectFrost(row)
-  await expect(row).toHaveCSS('background-image', surfaces[0].background)
+  await expect(row).not.toHaveCSS('background-image', surfaces[0].background)
   await expect(row.getByText(sender, { exact: true })).toHaveAttribute('title', sender)
   await expect(row.getByText('今', { exact: true })).toBeVisible()
   await expect(row.getByText(room, { exact: true })).toBeVisible()
@@ -677,6 +732,8 @@ test('keeps a crowded Super Chat Stack readable and scrolls to the oldest card i
 
   await page.goto('/')
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  await page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' }).click()
   const stack = page.getByTestId('superchat-stack')
   await stack.getByRole('button', { name: '展开 18' }).click()
   const cards = stack.getByTestId('superchat-card')
@@ -840,7 +897,9 @@ test('runs the 独轮车 timed danmaku carousel with live stop pill and limit au
   const wheel = page.getByTestId('wheel-panel')
   await expect(wheel).toBeVisible()
 
+  await wheel.getByTestId('wheel-subtab-bank').click()
   await wheel.getByRole('textbox', { name: '独轮车弹幕词库' }).fill('第一句打call\n第二句打call')
+  await wheel.getByTestId('wheel-subtab-run').click()
   await wheel.getByRole('spinbutton', { name: '独轮车基础间隔' }).fill('3')
   await choose(wheel.getByRole('combobox', { name: '独轮车随机抖动' }), '0')
   await wheel.getByRole('spinbutton', { name: '独轮车发送上限' }).fill('2')

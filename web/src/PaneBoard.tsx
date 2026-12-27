@@ -697,6 +697,7 @@ export function PaneBoard(props: {
     return (
       <div
         class={`focus-divider focus-divider-${axis}`}
+        data-resizing={resizing() === axis || undefined}
         role="separator"
         tabindex={0}
         title={`拖动调整${label()}，双击恢复默认`}

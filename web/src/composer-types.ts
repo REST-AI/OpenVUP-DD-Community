@@ -12,7 +12,7 @@ export type ComposerRoom = {
   live: boolean | null
 }
 
-export type PanelTab = 'none' | 'emotes' | 'wheel' | 'library'
+export type PanelTab = 'none' | 'emotes' | 'wheel' | 'library' | 'gift' | 'superchat'
 export const unknownSendFailure: SendDanmakuResult = {
   ok: false,
   code: 'unavailable',

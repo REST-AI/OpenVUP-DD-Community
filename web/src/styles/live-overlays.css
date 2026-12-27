@@ -1,4 +1,4 @@
-.live-alerts { position: fixed; z-index: 35; inset: auto 16px 16px auto; display: grid; gap: 6px; }
+.live-alerts { position: fixed; z-index: 35; inset: auto 16px 16px auto; display: grid; gap: 6px; max-width: min(300px, calc(100% - 32px)); }
 .live-alerts > div {
   display: flex;
   align-items: center;
@@ -8,11 +8,13 @@
   border-radius: var(--radius-md);
   padding: 7px 9px 7px 12px;
   background: var(--surface-glass-strong);
-  backdrop-filter: blur(18px);
-  box-shadow: var(--shadow-glass);
+  opacity: .6;
+  min-width: 0;
   color: var(--text-primary);
   font-size: 12.5px;
 }
+.live-alerts > div:is(:hover, :focus-within) { opacity: 1; }
+.live-alerts span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .live-alerts button { display: grid; place-items: center; border: 0; border-radius: var(--radius-xs); background: rgba(255, 255, 255, 0.08); padding: 4px; }
 
 .danmaku-flow-empty {
@@ -66,6 +68,11 @@
 .danmaku-flow-overflow[hidden],
 .danmaku-flow-overflow:empty {
   display: none;
+}
+
+.video-danmaku-layer .danmaku-flow-overflow {
+  background: rgb(12 14 20 / 35%);
+  text-shadow: 0 1px 2px #000;
 }
 
 .video-danmaku-layer[data-focused-room] .danmaku-flow-overflow {

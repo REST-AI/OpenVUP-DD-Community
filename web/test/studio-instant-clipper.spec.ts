@@ -223,6 +223,14 @@ test('Dual-State Studio instant clipper: Wall C blind capture, zero-remount LIVE
   await expect(card).toContainText('0%')
   await page.getByTestId('clip-title-input').focus()
   await page.keyboard.press('Alt+KeyS')
+  if (await page.evaluate(() => /Mac|iPhone|iPad|iPod/i.test(navigator.platform))) {
+    // Option+S belongs to the text field on Apple platforms. Exercise the
+    // global shortcut after moving focus to a non-editable control.
+    await expect(page.getByTestId('clip-title-input')).toBeFocused()
+    await expect(page.locator('.wall')).toHaveAttribute('data-workspace-mode', 'studio')
+    await page.getByRole('button', { name: '观看墙', exact: true }).focus()
+    await page.keyboard.press('Alt+KeyS')
+  }
   await expect(page.locator('.wall')).toHaveAttribute('data-workspace-mode', 'wall')
   await expect(page.getByTestId('studio-replay-stage')).toHaveCount(0)
   await expect(page.locator('[data-studio-hold], [data-studio-motion]')).toHaveCount(0)

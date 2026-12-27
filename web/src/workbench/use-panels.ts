@@ -1,11 +1,11 @@
-import { createSignal, createUniqueId, onSettled } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, onSettled } from 'solid-js'
 import { createDialogController } from '@ui-sdk/solid/dialog'
 import type { SourcesPanelTab } from '../SourcesPanel.tsx'
 import { isApplePlatform, shortcutLabels, type DDTimelineMarker } from '../dd-events.ts'
 import { loadSidebarTab, saveSidebarTab, type SidebarTabId } from '../shell-controls.ts'
 import type { StudioContextAnchor } from '../StudioWorkspace.tsx'
 import type { RoomHistory } from '../support-library.ts'
-import { type AddOpenSource, readInitialComposerFollowMode, readInitialWelcome } from './workbench-settings.ts'
+import { type AddOpenSource, readInitialComposerFollowMode, readInitialWelcome, readSuperChatOverlay, superChatOverlayKey } from './workbench-settings.ts'
 
 export function usePanels() {
   const [sampleMenu, setSampleMenu] = createSignal(false)
@@ -58,7 +58,13 @@ export function usePanels() {
 
   const [showWelcome, setShowWelcome] = createSignal(readInitialWelcome())
   const [superChatOpen, setSuperChatOpen] = createSignal(false)
-  const [superChatStackVisible, setSuperChatStackVisible] = createSignal(true)
+  const [superChatOverlay, setSuperChatOverlay] = createSignal(readSuperChatOverlay())
+  function updateSuperChatOverlay(patch: Partial<ReturnType<typeof readSuperChatOverlay>>) {
+    const next = { ...superChatOverlay(), ...patch }
+    setSuperChatOverlay(next)
+    try { localStorage.setItem(superChatOverlayKey, JSON.stringify(next)) } catch { /* session only */ }
+  }
+  const showSuperChats = createMemo(() => superChatOverlay().visible && superChatOverlay().opacity > 0)
   const [activeSuperChatCount, setActiveSuperChatCount] = createSignal(0)
   const composerHistory: { current: RoomHistory } = { current: {} }
   const [composerOpen, setComposerOpen] = createSignal(false)
@@ -122,7 +128,7 @@ export function usePanels() {
     platformKeys, studioRoomId, setStudioRoomId, studioClipMuted, setStudioClipMuted, studioAnchor, setStudioAnchor, studioInspectedUid,
     setStudioInspectedUid, showSpotlight, setShowSpotlight, markerToast, setMarkerToast,
     localMarkers, setLocalMarkers, dialogRefs, showWelcome, setShowWelcome, superChatOpen,
-    setSuperChatOpen, superChatStackVisible, setSuperChatStackVisible, activeSuperChatCount,
+    setSuperChatOpen, superChatOverlay, updateSuperChatOverlay, showSuperChats, activeSuperChatCount,
     setActiveSuperChatCount, composerHistory, composerOpen, setComposerOpen, composerFollowMode,
     setComposerFollowMode, composerFollowModeLabel, wheelRunning, setWheelRunning,
     sidebarTab, selectSidebarTab, ingestMenuOpen, setIngestMenuOpen, moreMenuOpen, setMoreMenuOpen,

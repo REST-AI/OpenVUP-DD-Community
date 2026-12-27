@@ -109,6 +109,37 @@ export function fillTemplate(line: string, variables: Variables) {
   return { text, missing }
 }
 
+export function resolveWheelLinesFromLibrary(params: {
+  lines: readonly string[]
+  archive: boolean
+  variables: Variables
+}): { lines: string[]; missingVars: string[]; skippedMissing: number; skippedImages: number } {
+  const lines: string[] = []
+  const missingSet = new Set<string>()
+  let skippedMissing = 0
+  let skippedImages = 0
+  for (const raw of params.lines) {
+    if (params.archive) {
+      if (archiveImage(raw)) {
+        skippedImages += 1
+        continue
+      }
+      const trimmed = raw.trim()
+      if (trimmed) lines.push(trimmed)
+      continue
+    }
+    const filled = fillTemplate(raw, params.variables)
+    if (filled.missing) {
+      missingSet.add(filled.missing)
+      skippedMissing += 1
+      continue
+    }
+    const trimmed = filled.text.trim()
+    if (trimmed) lines.push(trimmed)
+  }
+  return { lines, missingVars: [...missingSet], skippedMissing, skippedImages }
+}
+
 // A room-local cue for choosing a rehearsal list. Require two different remarks in 30 s.
 export function recentSongCue(messages: readonly LiveMessage[], now: number) {
   const cues = new Set<string>()

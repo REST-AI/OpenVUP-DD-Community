@@ -31,6 +31,13 @@
   backdrop-filter: blur(8px);
 }
 
+.tile-video :is(.caption-status:not(.is-error, .is-warn), .caption-scene-lane) {
+  background: rgb(10 11 16 / min(.35, var(--caption-bg-alpha)));
+  backdrop-filter: none;
+  box-shadow: none;
+  text-shadow: 0 1px 2px #000;
+}
+
 .caption-status span {
   overflow: hidden;
   text-overflow: ellipsis;

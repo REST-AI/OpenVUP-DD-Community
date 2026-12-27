@@ -77,6 +77,12 @@ test('plays, mixes independent audio, switches real HLS levels and holds the hig
 })
 
 test('imports a direct playlist and exposes an actionable failed-source state', async ({ page }) => {
+  // A restricted WebView can expose randomUUID yet deny calls to it.
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis.crypto, 'randomUUID', {
+      value: () => { throw new DOMException('Restricted', 'SecurityError') },
+    })
+  })
   const wall = new WallPage(page)
   await page.goto('/?samples=3')
   await page.getByRole('button', { name: '添加直播源', exact: true }).click()
@@ -513,6 +519,8 @@ for (const roomCount of [2, 3]) {
       await expect(primary).toHaveCount(index + 1)
     }
     await expect(board.locator('[data-rail="true"]')).toHaveCount(0)
+    await expect(primary.locator('video')).toHaveCount(roomCount)
+    for (const video of await primary.locator('video').all()) await expect(video).toHaveCSS('object-fit', 'contain')
     await expect.poll(() => board.evaluate(element => {
       const wall = element.getBoundingClientRect()
       const mainArea = Array.from(element.querySelectorAll('[data-pinned="true"] article')).reduce((area, tile) => {
@@ -537,7 +545,8 @@ for (const roomCount of [2, 3]) {
     await expect(primary).toHaveCount(roomCount)
     await expect(board.locator('[data-rail="true"]')).toHaveCount(0)
     await expect(page.getByTestId('topbar-dual-focus')).toHaveCount(roomCount === 2 ? 1 : 0)
-    await expect(page.getByTestId('multi-focus-island')).toHaveCount(roomCount === 3 ? 1 : 0)
+    await expect(page.getByTestId('topbar-multi-focus')).toHaveCount(roomCount === 3 ? 1 : 0)
+    await expect(page.getByTestId('multi-focus-island')).toHaveCount(0)
   })
 }
 

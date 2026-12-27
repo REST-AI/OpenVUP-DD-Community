@@ -92,6 +92,7 @@ export function WorkbenchHeader(props: {
   const { danmakuWallHref } = props.danmakuFeed
   const { samplesAgentAllowed, localAgentAllowed } = props.wallStatus
 
+  const multiFocus = createMemo(() => !studioRoom() && !props.wallFocus.singlePane() && activePinned().length >= 2)
   const singleFocusRoom = createMemo(() =>
     !studioRoom() && layout() !== 1 && visible().length > 1 && activePinned().length === 1 && selected().length === 0
       ? visible().find(room => room.id === activePinned()[0])
@@ -102,7 +103,7 @@ export function WorkbenchHeader(props: {
   let moreTrigger: HTMLButtonElement | undefined
 
   return (
-    <header class="topbar is-c1" data-dual-focus={props.wallFocus.dualFocus() || undefined}>
+    <header class="topbar is-c1" data-dual-focus={multiFocus() || undefined}>
       <div class="topbar-left">
         <h1 class="sr-only">观看台</h1>
         <a
@@ -150,10 +151,10 @@ export function WorkbenchHeader(props: {
           when={studioRoom()}
           fallback={(
             <>
-              <Show when={props.wallFocus.dualFocus()}>
+              <Show when={multiFocus()}>
                 <DualFocusBar wallState={props.wallState} wallFocus={props.wallFocus} navigation={props.navigation} layouts={layouts} />
               </Show>
-              <Show when={!props.wallFocus.dualFocus()}>
+              <Show when={!multiFocus()}>
                 <div class="layout-picker">
                   <Grid2X2 size={13} aria-hidden="true" />
                   <SegmentedControl
@@ -331,7 +332,7 @@ export function WorkbenchHeader(props: {
               class={'c1-rail-btn composer-top-btn' + (composerOpen() ? ' is-active' : '') + (wheelRunning() ? ' is-wheel-running' : '')}
               aria-label="打开发送弹幕面板"
               aria-pressed={composerOpen() ? 'true' : 'false'}
-              title={`发弹幕 · 表情 · 词库（${platformKeys.composer}）`}
+              title={`发弹幕 · 表情 · 独轮车（${platformKeys.composer}）`}
               onClick={toggleComposer}
             >
               <Send size={13} aria-hidden="true" />

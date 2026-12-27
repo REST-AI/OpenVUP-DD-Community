@@ -126,7 +126,10 @@ test('morphs Wall Mode into Studio Mode via RoomPulseBadge without remounting <v
   await page.route('**/api/dd/live/avatars?*', route => route.fulfill({ json: { avatars: {} } }))
   await page.route('**/api/dd/live/feed?*', route => route.fulfill({
     contentType: 'text/event-stream',
-    body: 'retry: 60000\n\nevent: room\ndata: {"roomId":"9001","phase":"joined"}\n\nevent: room\ndata: {"roomId":"9002","phase":"joined"}\n\n',
+    body: 'retry: 60000\n\nevent: room\ndata: {"roomId":"9001","phase":"joined"}\n\nevent: room\ndata: {"roomId":"9002","phase":"joined"}\n\n'
+      + 'event: superchat\ndata: ' + JSON.stringify({
+        ...bigScEvent, amount: bigScEvent.amountRmb, durationSec: 300, expiresAt: now + 298_000,
+      }) + '\n\n',
   }))
 
   await page.route('**/api/dd/live/engine/stream?*', route => {
@@ -261,10 +264,26 @@ test('morphs Wall Mode into Studio Mode via RoomPulseBadge without remounting <v
   })
   expect(taggedOk).toBe(true)
 
-  // Verify live Tier S pulse badge appears on the room tile & topbar unread badge updates.
+  // SC pulses are opt-in. Hiding the badge must not acknowledge the event.
   const pulseBadge = stageTile.getByTestId('room-pulse-badge')
+  const stack = page.getByTestId('superchat-stack')
+  await expect(page.getByTestId('spotlight-unread-badge')).toHaveText('1')
+  await expect(pulseBadge).toHaveCount(0)
+  await expect(stack).toHaveCount(0)
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  await page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' }).click()
   await expect(pulseBadge).toBeVisible()
   await expect(pulseBadge).toContainText('¥500 SC')
+  const opacity = page.getByRole('slider', { name: '醒目留言不透明度' })
+  await opacity.fill('32')
+  await expect(pulseBadge).toHaveCSS('opacity', '0.32')
+  await expect(stack).toHaveCSS('opacity', '0.32')
+  await opacity.fill('0')
+  await expect(pulseBadge).toHaveCount(0)
+  await expect(stack).toHaveCount(0)
+  await opacity.fill('75')
+  await expect(pulseBadge).toHaveCSS('opacity', '0.75')
+  await expect(stack).toHaveCSS('opacity', '0.75')
   await expect(page.getByTestId('spotlight-unread-badge')).toHaveText('1')
 
   // Click the pulse badge -> morphs into Studio Mode anchored to ±30s context WITHOUT remounting <video>!

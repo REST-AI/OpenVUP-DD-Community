@@ -24,7 +24,7 @@
   border-radius: var(--radius-pill);
   background: var(--surface-tile-bar);
   color: var(--text-primary);
-  backdrop-filter: blur(16px);
+  opacity: .65;
   font-size: 12px;
 }
 
@@ -33,6 +33,7 @@
 
 
 .room-grid {
+  --tile-radius: 12px;
   position: relative;
   display: grid;
   grid-template-columns: repeat(var(--wall-columns, 2), minmax(0, 1fr));

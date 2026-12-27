@@ -25,6 +25,7 @@ export function usePaneSlots(deps: {
   wallFocus: WallFocus
   navigation: Navigation
   roomActions: RoomActions
+  showSuperChats: () => boolean
 }) {
   const {
     roomsById, layout, selected, setSelected, hover, setHover, setHoverPreview, keyboardPreview,
@@ -39,22 +40,15 @@ export function usePaneSlots(deps: {
   } = deps.roomPlayback
   const { danmakuAudience, registerDanmakuSurface, ddEngine } = deps.liveRooms
   const {
-    slotContentCache, slotCache, viewingDistance, visible, activePinned, singlePane, dualFocus, focused,
+    slotContentCache, slotCache, viewingDistance, visible, activePinned, singlePane, focused,
     studioRoom, overlayGroup, danmakuLayout, audioRoute, selectManualFocus, toggleRoomMute,
   } = deps.wallFocus
   const { openAddFrom, enterStudioForRoom, triggerBlindCapture, togglePin, zoom } = deps.navigation
   const { removeRoomById } = deps.roomActions
 
   const focusActive = createMemo(() => !studioRoom() && !singlePane() && activePinned().length > 0)
-  const singleFocusRoom = createMemo(() =>
-    !studioRoom() && layout() !== 1 && visible().length > 1 && activePinned().length === 1 && selected().length === 0
-      ? visible().find(room => room.id === activePinned()[0])
-      : undefined,
-  )
-  // The header owns a pair. Larger groups and batch selection keep the floating controls.
-  const showFocusBar = createMemo(() =>
-    !studioRoom() && !singlePane() && !dualFocus() && (activePinned().length > 2 || selected().length > 0),
-  )
+  // Only an in-progress selection needs actions over the wall.
+  const showFocusBar = createMemo(() => !studioRoom() && !singlePane() && selected().length > 0)
 
   const addSourceSlot: PaneSlot = {
     id: 'add-source',
@@ -102,7 +96,8 @@ export function usePaneSlots(deps: {
       })
       const roomPulse = createMemo(() => {
         const bili = currentRoom().bili
-        return bili ? ddEngine.snapshot().pulsesByRoom[bili.id] : undefined
+        const pulse = bili ? ddEngine.snapshot().pulsesByRoom[bili.id] : undefined
+        return pulse?.event.kind === 'superchat' && !deps.showSuperChats() ? undefined : pulse
       })
       const audienceLabel = createMemo(() => {
         const bili = currentRoom().bili
@@ -192,7 +187,7 @@ export function usePaneSlots(deps: {
   })
 
   return {
-    singleFocusRoom, showFocusBar, slots,
+    showFocusBar, slots,
   }
 }
 
