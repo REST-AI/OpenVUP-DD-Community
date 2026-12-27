@@ -4,7 +4,7 @@
 
 同时看多路 B 站直播，切换主听房间，回看和导出精彩片段。
 
-[下载 OpenVUP DD](https://openvup.app/apps/dd/downloads/) · [更新日志](CHANGELOG.md) · [提交反馈](https://vr287.com/openvup-app/DD/feedback)
+[下载 OpenVUP DD](https://openvup.app/apps/dd/downloads/) · [更新日志](CHANGELOG.md) · [提交反馈](https://openvup.app/feedback/#dd)
 
 ## 安装与升级
 
@@ -24,7 +24,10 @@ Windows 和 macOS 未设置代理时可以直接使用。如果本机代理随�
 
 系统代理和环境变量可能指向不同端口。房间查询连接失败后，DD 会复查本机代理，必要时通过它向受影响的 B 站接口发出不带账号的 HTTPS 探测请求。连续失败并经你同意，后续房间查询可暂时直连该接口，代理恢复后自动切回。若账号接口也在你同意的范围内，房间查询所需的登录态核验也可临时直连。核验失败时，请恢复系统代理后重试。运行中的选择不会改变登录窗口、播放、发送弹幕和更新的连接方式。
 
-在应用内打开「反馈」，可以直接描述断音、卡顿或回看问题。也可以使用[反馈表单](https://vr287.com/openvup-app/DD/feedback)。请注明版本、系统、复现步骤和发生时间。请勿上传登录凭据、Cookie、令牌或含有个人信息的日志。
+- [公开 Issues](https://github.com/REST-AI/OpenVUP-DD-Community/issues)适合可以用虚构数据复现的问题和功能建议。请先搜索相似报告。
+- DD 0.4.0 起，应用内提交成功后如有显示，请复制并私下保存进度码。同步后可在[官网查询进度](https://openvup.app/feedback/#progress)，补充信息或评价处理结果。普通回执编号不能用于查询。
+
+在应用内打开「反馈」，可以直接描述断音、卡顿或回看问题。也可以使用[反馈表单](https://openvup.app/feedback/#dd)。请注明版本、系统、复现步骤和发生时间。请勿上传登录凭据、Cookie、令牌或含有个人信息的日志。
 
 ## 从源码构建
 
