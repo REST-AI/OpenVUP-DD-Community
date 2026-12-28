@@ -1,14 +1,25 @@
 import { createMemo, Show } from 'solid-js'
-import { formatPulseSummary, type DDEvent, type DDRoomPulse } from './dd-events.ts'
-import { Star, X, Zap } from './icons.tsx'
+import { formatPulseSummary, isBlindGift, type DDEvent, type DDRoomPulse } from './dd-events.ts'
+import { GiftIcon } from './GiftIcon.tsx'
+import { formatGiftGroupCompactAmount } from './gift-display.ts'
+import { Shield, Star, X, Zap } from './icons.tsx'
 
 export function RoomPulseBadge(props: {
   pulse?: DDRoomPulse
   roomName: string
+  catalogLive?: boolean
   onInspect: (event: DDEvent) => void
   onDismiss: () => void
 }) {
   const summary = createMemo(() => (props.pulse ? formatPulseSummary(props.pulse.event) : undefined))
+  const badge = createMemo(() => {
+    const event = props.pulse?.event
+    if (event?.kind !== 'gift') return summary()?.badge
+    return formatGiftGroupCompactAmount({
+      totalAmountRmb: event.amountRmb, totalFaceValueRmb: event.giftFaceValueRmb,
+      giftPaymentUnknown: event.giftPaymentUnknown,
+    }) ?? '礼物'
+  })
 
   return (
     <Show when={props.pulse}>
@@ -32,15 +43,36 @@ export function RoomPulseBadge(props: {
           >
             <span class="room-pulse-tag">
               <Show
-                when={pulse().event.isWatchedUid}
-                fallback={<Zap size={11} aria-hidden="true" />}
+                when={pulse().event.kind === 'gift'}
+                fallback={(
+                  <Show
+                    when={pulse().event.isWatchedUid}
+                    fallback={(
+                      <Show when={pulse().event.kind === 'guard'} fallback={<Zap size={11} aria-hidden="true" />}>
+                        <Shield size={11} aria-hidden="true" />
+                      </Show>
+                    )}
+                  >
+                    <Star size={11} filled aria-hidden="true" />
+                  </Show>
+                )}
               >
-                <Star size={11} filled aria-hidden="true" />
+                <GiftIcon
+                  roomId={pulse().event.roomId}
+                  giftId={pulse().event.giftId}
+                  giftName={pulse().event.giftName ?? pulse().event.text}
+                  iconUrl={pulse().event.iconUrl}
+                  catalogLive={props.catalogLive}
+                  blind={isBlindGift(pulse().event)}
+                  size={16}
+                />
               </Show>
-              <strong>{summary()?.badge}</strong>
+              <strong>{badge()}</strong>
             </span>
-            <span class="room-pulse-detail">{summary()?.detail}</span>
-            <span class="room-pulse-cta" aria-hidden="true">回溯</span>
+            <Show when={pulse().event.kind !== 'gift'}>
+              <span class="room-pulse-detail">{summary()?.detail}</span>
+              <span class="room-pulse-cta" aria-hidden="true">回溯</span>
+            </Show>
           </button>
           <button
             type="button"

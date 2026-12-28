@@ -1,3 +1,5 @@
+import { aggregateGiftCombos } from '../gift-display.ts'
+import { isBlindGift } from '../dd-events.ts'
 import type { OwnReceipt } from '../danmaku-entry.ts'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import type { AudienceByRoom } from '../live-feed-store.ts'
@@ -60,6 +62,30 @@ export function useLiveRooms(deps: {
     () => Boolean(liveAccess() && engineRoomsKey()),
     eventIdentity,
   )
+  const liveGiftRoomIds = createMemo(() => new Set(rooms().flatMap(room =>
+    room.bili?.live === true ? [room.bili.id] : [])))
+  const giftEventsByRoom = createMemo(() => ddEngine.snapshot().giftEventsByRoom)
+  const giftEvents = createMemo(() => Object.values(giftEventsByRoom()).flat())
+  const initialSeq = createMemo(() => ddEngine.snapshot().initialSeq)
+  const { showGifts, setGiftHiddenSinceSeq, giftHiddenSinceSeq, setGiftPeekOpen } = deps.panels
+  createEffect(() => [showGifts(), engineRoomsKey(), eventIdentity()] as const, ([visible]) => {
+    setGiftHiddenSinceSeq(visible ? undefined : ddEngine.snapshot().latestSeq)
+    setGiftPeekOpen(false)
+  })
+  // If the snapshot and first live batch arrive together, keep only the
+  // snapshot cursor as the baseline. Newly received gifts are still unread.
+  createEffect(initialSeq, cursor => {
+    if (!showGifts()) setGiftHiddenSinceSeq(cursor)
+  })
+  const hiddenGiftGroups = createMemo(() => {
+    const since = giftHiddenSinceSeq()
+    if (showGifts() || since === undefined) return []
+    const recent = giftEvents().filter(ev =>
+      ev.seq > since && !ev.giftBackfill && (ev.isPaid || isBlindGift(ev) || ev.tier === 'S' || ev.tier === 'A'))
+    return aggregateGiftCombos(recent, {
+      currentAccountUid: deps.accountSession.desktopAccount.status()?.account?.uid,
+    }).sort((a, b) => b.endedAt - a.endedAt || b.latestEvent.seq - a.latestEvent.seq)
+  })
   // Project title metadata only. Keep the current player's URL, local room
   // name, focus and mix untouched even when a title changes during playback.
   const roomStats = createMemo(() => ddEngine.snapshot().roomStatsByRoom)
@@ -155,6 +181,7 @@ export function useLiveRooms(deps: {
     liveLoading, setLiveLoading, pendingRestore, setPendingRestore, liveError, setLiveError, clearRoomReadError, danmakuStates, setDanmakuStates,
     danmakuAudience, setDanmakuAudience, ownReceipts, setOwnReceipts, roomDraft, setRoomDraft,
     pausing, setPausing, skipRequest, setSkipRequest, danmakuSurfaces, registerDanmakuSurface,
+    liveGiftRoomIds, giftEventsByRoom, giftEvents, hiddenGiftGroups,
     liveLabels, ddEngine, composerRooms, knownAnchors, autoJoinCount, reviewAutoJoin,
   }
 }

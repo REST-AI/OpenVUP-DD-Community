@@ -2,6 +2,9 @@ import {
   ddEventKindLabels,
   eventValueRmb,
   formatGiftAmounts,
+  isFocusGift,
+  isFreeGift,
+  type GiftValueFields,
   formatRmb,
   parseSpotlightQuery,
   type DDEnergyBucket,
@@ -46,15 +49,7 @@ const AVATAR_GRADIENTS = [
 
 const HOST_AVATAR_GRADIENT = 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)'
 
-type GiftValueFields = Pick<DDEvent, 'kind' | 'isPaid' | 'giftFaceValueRmb' | 'giftPaymentUnknown' | 'blindBoxName'>
-
-export function isFocusGift(ev: GiftValueFields): boolean {
-  return ev.kind === 'gift' && (ev.isPaid || ev.giftFaceValueRmb !== undefined)
-}
-
-export function isFreeGift(ev: GiftValueFields): boolean {
-  return ev.kind === 'gift' && !isFocusGift(ev) && !ev.giftPaymentUnknown && !ev.blindBoxName
-}
+export { isFreeGift, isFocusGift } from './dd-events.ts'
 
 export function eventAmountLabel(ev: DDEvent): string | undefined {
   if (ev.kind === 'gift' && !isFreeGift(ev)) return formatGiftAmounts(ev)
@@ -104,7 +99,7 @@ export function matchesFocusCategory(ev: DDEvent, category: StudioFocusCategory)
     case 'guard':
       return ev.kind === 'guard'
     case 'paidGift':
-      return ev.kind === 'gift' && ev.isPaid
+      return isFocusGift(ev)
     case 'vip':
       return Boolean(ev.isHost || ev.isWatchedUid)
     case 'retracted':

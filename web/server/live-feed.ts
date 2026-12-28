@@ -5,7 +5,8 @@ import { clipPath, createClipper, type Clipper } from './clipper.ts'
 import { openRooms, renewPlayback, readChannel, roomAvatar, roomStatus, type RoomApiRead } from './bilibili.ts'
 import type { ArchiveMode } from './room-frame-reader.ts'
 import type { subscribeRoom as connectRoom, RoomEvent } from './bilibili.ts'
-import type { RoomGift } from './live-gifts.ts'
+import { createGiftTransactions } from './gift-transactions.ts'
+import type { GiftEvent } from './live-gifts.ts'
 import { readRoomEntry } from './room-entry.ts'
 import { createRoomSubscriptions } from './room-subscriptions.ts'
 import { createRoomTitleMonitor } from './room-title-monitor.ts'
@@ -16,7 +17,8 @@ import { createFollowedAccounts, FollowingError } from './followed-accounts.ts'
 import { createAnchorSearch, SearchBusy } from './anchor-search.ts'
 import { createHandoff } from './dd-handoff.ts'
 import { createDDEventEngine } from './dd-event-engine.ts'
-import type { DDEvent, DDEventKind, DDValueTier } from '../src/dd-events.ts'
+import { classifyValueTier, type DDEvent, type DDEventKind, type DDValueTier } from '../src/dd-events.ts'
+import type { LiveGift } from '../src/live-danmaku.ts'
 import { anchorQuery, maxAnchorPage, maxSearchLength, rankAnchors } from '../src/anchor-search.ts'
 import { isPlaybackHost, liveApi, maxLiveRooms, normalizeBiliUid, roomIdPattern, type LiveRoom, type PlaybackRenewal, type LiveMessage } from '../src/live-danmaku.ts'
 
@@ -193,6 +195,7 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
   function stream(response: ServerResponse, rooms: string[], batched: boolean, archive: ArchiveMode) {
     const { signal, send } = eventStream(response)
     const session = randomUUID()
+    const receiveGift = createGiftTransactions<LiveGift>(2048, { rooms: rooms.length, perRoom: 200, includeValuation: true })
     let messages = 0
     let pending: LiveMessage[] = []
     let flushTimer: ReturnType<typeof setTimeout> | undefined
@@ -218,9 +221,18 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
         }, wireJSON),
       } : {
         audience: (count, cappedDisplay) => send('audience', { roomId, count, cappedDisplay }),
-        gift: (gift: RoomGift) => {
+        gift: (item: GiftEvent, roomSessionId) => {
+          const gift = receiveGift(roomId, item, (fields, giftValuation) => ({
+            ...item.gift, ...fields, roomSessionId, tid: item.payment.transactionId,
+            giftValuation: item.payment.transactionId ? giftValuation : undefined,
+            id: `${session}:${++messages}`, roomId, occurredAt: item.gift.occurredAt ?? Date.now(),
+          }), (current, fields, giftValuation) => Object.assign(current, fields, { revision: ++messages, giftValuation }))
+          if (!gift) return
           flush()
-          send('gift', { ...gift, id: `${session}:${++messages}`, roomId, occurredAt: gift.occurredAt ?? Date.now() })
+          const amountRmb = gift.amountRmb ?? 0
+          const isHost = gift.senderUid && roomOwners.get(roomId) === gift.senderUid ? true : undefined
+          send('gift', { ...gift, isHost, isPaid: amountRmb > 0,
+            tier: classifyValueTier({ ...gift, kind: 'gift', amountRmb, isHost }) })
         },
       }),
       state: update => send('room', update),
@@ -292,8 +304,14 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       // A second gift message can correct an already counted transaction. Replay carries
       // the authoritative totals even when the first card has left the viewer's buffer.
       if (batch.some(event => event.revision !== undefined)) {
-        const latestSeq = batch.reduce((max, event) => Math.max(max, event.revision ?? event.seq), 0)
-        send('replay', { engineId: scope.id, events: batch, latestSeq, ...engine.getRoomSnapshot(rooms) })
+        // A correction can arrive before the first projection has flushed.
+        // Send one final version for the original sequence, in cursor order.
+        const events = [...new Map(batch.map(event => [event.seq, event])).values()]
+          .sort((a, b) => (a.revision ?? a.seq) - (b.revision ?? b.seq))
+        const last = events[events.length - 1]!
+        const changed = new Set(events.map(event => event.roomId))
+        send('replay', { engineId: scope.id, events, latestSeq: last.revision ?? last.seq,
+          ...engine.getRevisionSnapshot(rooms, changed) })
       } else if (batch.some(event => event.titleChange)) {
         // Send the changed rooms' statistics with the event, even if the
         // inspector's statistics tab has never been opened.
@@ -322,7 +340,7 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       onEvents(events) {
         services.clipper?.comments(events)
         pending.push(...events)
-        const hasUrgent = events.some(ev => ev.revision !== undefined || ev.tier === 'S' || ev.tier === 'A' || ev.isWatchedUid)
+        const hasUrgent = events.some(ev => ev.revision === undefined && (ev.tier === 'S' || ev.tier === 'A' || ev.isWatchedUid))
         if (hasUrgent || pending.length >= 64) {
           flush()
         } else if (!flushTimer) {
@@ -602,6 +620,8 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
           minAmount,
           uid,
           beforeSeq,
+          groupGifts: url.searchParams.get('groupGifts') === '1',
+          foldFreeGifts: url.searchParams.get('foldFreeGifts') === '1',
           limit,
           highlightUids: parseHighlightParam(),
         }))

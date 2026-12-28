@@ -1,21 +1,13 @@
 import { maskedAuthor } from './bilibili-events.ts'
 import { emoteUrl, isGuardLevel, normalizeBiliUid, type FanMedal } from '../src/live-danmaku.ts'
+import { giftPayment, type GiftPayment, type GiftValuation } from '../src/gift-valuation.ts'
 import { fields, nestedFields, stringField, type Fields } from './bilibili-wire.ts'
 
 // SEND_GIFT_V2 fields follow the SendGiftBroadcast model used by OpenVUP-Danmaku's gift-v2 adapter.
-export type RoomGift = { giftName: string; quantity: number; sender?: string; senderUid?: string; avatar?: string; medal?: FanMedal; guardLevel?: 1 | 2 | 3; giftId?: string; occurredAt?: number; iconUrl?: string }
+export type RoomGift = { giftName: string; quantity: number; sender?: string; senderUid?: string; avatar?: string; medal?: FanMedal; guardLevel?: 1 | 2 | 3; giftId?: string; batchComboId?: string; occurredAt?: number; iconUrl?: string }
 
 type BlindGift = { name?: string; unitCoins?: number }
-type GiftPayment = { amountRmb?: number; giftFaceValueRmb?: number; transactionId?: string; blindGiftName?: string }
-export type GiftValuation = {
-  currency?: 'gold' | 'silver'
-  reported?: number | null
-  itemValue?: number
-  boxCost?: number
-  fromBox?: true
-  boxName?: string
-}
-type GiftEvent = { gift: RoomGift; payment: GiftPayment; valuation: GiftValuation }
+export type GiftEvent = { gift: RoomGift; payment: GiftPayment; valuation: GiftValuation }
 
 function gift(name: unknown, qty: unknown, user: unknown, id: unknown, ts: unknown, uid: unknown, iconUrl?: string): RoomGift | undefined {
   const quantity = typeof qty === 'bigint' ? Number(qty) : qty
@@ -29,7 +21,7 @@ function gift(name: unknown, qty: unknown, user: unknown, id: unknown, ts: unkno
     ...(senderUid ? { senderUid } : {}),
     ...(/^[1-9]\d{0,19}$/.test(giftId) ? { giftId } : {}),
     ...(iconUrl ? { iconUrl } : {}),
-    ...(ms && Number.isSafeInteger(ms) ? { occurredAt: ms } : {}) }
+    ...(ms && Number.isSafeInteger(ms) && ms <= 8_640_000_000_000_000 ? { occurredAt: ms } : {}) }
 }
 
 function originalIcon(value: unknown) {
@@ -58,6 +50,13 @@ function nonEmptyName(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined
 }
 
+// A truncated ID could join two unrelated orders or anonymous senders.
+function giftToken(value: unknown): string | undefined {
+  const text = typeof value === 'string' ? value.trim()
+    : typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value) : ''
+  if (text && text.length <= 128 && !/^0+$/.test(text) && !/[\u0000-\u001f\ufffd]/.test(text)) return text
+}
+
 function coinUnits(value: unknown): number | undefined {
   if (typeof value === 'bigint' || (typeof value === 'string' && /^\d+$/.test(value.trim()))) value = Number(value)
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
@@ -76,18 +75,6 @@ function coinsToRmb(unit: unknown, quantity = 1): number | undefined {
   if (Number.isSafeInteger(total)) return Math.round(total / 10) / 100
 }
 
-export function giftPayment(value: GiftValuation): GiftPayment {
-  const payment: GiftPayment = {}
-  if (value.boxName) payment.blindGiftName = value.boxName
-  if (value.currency === 'silver') payment.amountRmb = 0
-  if (value.currency === 'gold') {
-    const amount = value.reported === undefined ? (value.fromBox ? value.boxCost : value.itemValue) : value.reported
-    if (amount != null) payment.amountRmb = amount
-    if (value.fromBox && value.itemValue !== undefined) payment.giftFaceValueRmb = value.itemValue
-  }
-  return payment
-}
-
 function giftEvent(gift: RoomGift, coin: unknown, total: unknown, unit: unknown, tid: unknown, blind?: BlindGift): GiftEvent {
   const valuation: GiftValuation = {
     currency: coin === 'gold' || coin === 'silver' ? coin : undefined,
@@ -98,7 +85,7 @@ function giftEvent(gift: RoomGift, coin: unknown, total: unknown, unit: unknown,
     boxName: blind?.name,
   }
   const payment = giftPayment(valuation)
-  const transactionId = nonEmptyName(tid)?.trim().slice(0, 128)
+  const transactionId = giftToken(tid)
   if (transactionId) payment.transactionId = transactionId
   return { gift, payment, valuation }
 }
@@ -119,6 +106,8 @@ export function readGiftEvents(cmd: string, data: Record<string, unknown> | null
     const avatar = emoteUrl(data.face ?? record(senderUinfo.base).face ?? record(uinfo.base).face)
     if (!item) return []
     if (!jsonMasked && avatar) item.avatar = avatar
+    const batchComboId = giftToken(data.batch_combo_id)
+    if (batchComboId) item.batchComboId = batchComboId
     const rawBlind = record(data.blind_gift)
     const blind = blindGift(rawBlind.original_gift_name, rawBlind.original_gift_price, rawBlind.original_gift_id, rawBlind.blind_gift_config_id)
     return [giftEvent(item, data.coin_type, data.total_coin, data.price, data.tid, blind)]
@@ -156,6 +145,10 @@ export function readGiftEvents(cmd: string, data: Record<string, unknown> | null
         if (avatar) g.avatar = avatar
         if (medal) g.medal = medal
         if (!masked && isGuardLevel(guardLevel)) g.guardLevel = guardLevel
+        // SendGiftV2GiftItem.batch_combo_id is per item. Tag 14 is a cumulative
+        // visual counter and must never be added to this transaction's payment.
+        const batchComboId = giftToken(stringField(f, 12))
+        if (batchComboId) g.batchComboId = batchComboId
         const coin = stringField(f, 8) ?? nonEmptyName(data.coin_type)?.trim()
         gifts.push(giftEvent(g, coin, f.get(7)?.at(-1), f.get(5)?.at(-1), stringField(f, 9), blind))
       }

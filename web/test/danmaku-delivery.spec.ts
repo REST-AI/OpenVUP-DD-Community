@@ -1925,19 +1925,37 @@ test('labels only the host sending in their own room across watchboard and wall'
   await assertScrolling(page.getByRole('region', { name: '滚动弹幕' }))
 })
 
-test('keeps a captured gift queued during a multi-room danmaku burst', async ({ page }) => {
+test('keeps Scheme B high-value gifts isolated from a multi-room danmaku burst', async ({ page }) => {
   await page.clock.install()
   await page.addInitScript(() => {
-    const mockWindow = window as Window & { emitGiftLoad?: (type: string, body: unknown) => void }
+    const mockWindow = window as Window & { emitFeedLoad?: (type: string, body: unknown) => void; emitEngineLoad?: (type: string, body: unknown) => void }
     class TestFeed extends EventTarget {
       onopen?: (event: Event) => void
       close() {}
-      constructor() {
+      constructor(url: string) {
         super()
-        mockWindow.emitGiftLoad = (type, body) => {
+        const isEngine = String(url).includes('/engine/stream')
+        const emit = (type: string, body: unknown) => {
           this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(body) }))
         }
-        queueMicrotask(() => this.onopen?.(new Event('open')))
+        if (isEngine) {
+          mockWindow.emitEngineLoad = emit
+          queueMicrotask(() => {
+            this.onopen?.(new Event('open'))
+            emit('snapshot', {
+              engineId: 'burst-engine',
+              latestSeq: 0,
+              recentHighValue: [],
+              recentByRoom: {},
+              energy: {},
+              markers: [],
+              states: {},
+            })
+          })
+        } else {
+          mockWindow.emitFeedLoad = emit
+          queueMicrotask(() => this.onopen?.(new Event('open')))
+        }
       }
     }
     Object.defineProperty(window, 'EventSource', { value: TestFeed })
@@ -1952,13 +1970,34 @@ test('keeps a captured gift queued during a multi-room danmaku burst', async ({ 
   await expect(flow).toHaveAttribute('data-tracks', /^[1-9]\d*$/)
   await page.getByTestId('sidebar-tab-danmaku').click()
   await page.getByRole('button', { name: '暂停滚动', exact: true }).click()
-  const emit = (type: string, body: unknown) => page.evaluate(([type, body]) => {
-    const send = (window as Window & { emitGiftLoad?: (type: string, body: unknown) => void }).emitGiftLoad
-    if (!send) throw new Error('Gift regression fixture has no active stream')
+  const emitFeed = (type: string, body: unknown) => page.evaluate(([type, body]) => {
+    const send = (window as Window & { emitFeedLoad?: (type: string, body: unknown) => void }).emitFeedLoad
+    if (!send) throw new Error('Gift regression fixture has no active feed stream')
+    send(type, body)
+  }, [type, body] as const)
+  const emitEngine = (type: string, body: unknown) => page.evaluate(([type, body]) => {
+    const send = (window as Window & { emitEngineLoad?: (type: string, body: unknown) => void }).emitEngineLoad
+    if (!send) throw new Error('Gift regression fixture has no active engine stream')
     send(type, body)
   }, [type, body] as const)
   const occurredAt = Date.now()
-  await emit('gift', { id: 'burst-gift', roomId: '1001', giftName: '排队中的小花花', quantity: 1, occurredAt })
+  await emitEngine('events', [{
+    seq: 1,
+    id: 'burst-gift',
+    roomId: '1001',
+    roomSessionId: '1001:s1',
+    occurredAt,
+    kind: 'gift',
+    tier: 'A',
+    amountRmb: 120,
+    isPaid: true,
+    giftId: '32001',
+    giftName: '高峰不丢的璀璨礼',
+    quantity: 1,
+    text: '送出 高峰不丢的璀璨礼 ×1',
+    sender: '老板甲',
+    senderUid: '20001',
+  }])
 
   const batch = (start: number) => Array.from({ length: 240 }, (_, index) => ({
     id: `burst-${start + index}`,
@@ -1966,13 +2005,14 @@ test('keeps a captured gift queued during a multi-room danmaku burst', async ({ 
     text: `高峰弹幕 ${start + index}`,
     occurredAt,
   }))
-  await emit('danmaku-batch', batch(0))
+  await emitFeed('danmaku-batch', batch(0))
   await page.clock.runFor(34)
-  await emit('danmaku-batch', batch(240))
+  await emitFeed('danmaku-batch', batch(240))
   await expect(flow).toHaveAttribute('data-overload-skipped', /^[1-9]\d*$/)
 
   await page.getByRole('button', { name: '继续滚动', exact: true }).click()
-  await expect(flow.locator('.danmaku-flight[data-kind="gift"]')).toContainText('排队中的小花花')
+  await expect(flow.locator('.danmaku-flight[data-kind="gift"]')).toHaveCount(0)
+  await expect(page.getByTestId('live-gift-dock')).toContainText('高峰不丢的璀璨礼')
 })
 
 test('renders SSE gifts distinctly on both watchboard and standalone wall without distorting danmaku counts or Super Chats', async ({ page }) => {
@@ -2035,40 +2075,18 @@ test('renders SSE gifts distinctly on both watchboard and standalone wall withou
   await page.route('**/api/dd/live/feed?*', route => route.fulfill({ contentType: 'text/event-stream', body: sseBody }))
   await page.route('**/api/dd/live/emotes?*', route => route.fulfill({ json: { maxLength: 20, packs: [] } }))
 
-  // 1. Watchboard (常规观看台): keeps original gift flight mode, batched danmaku, SC isolation, and focused-room isolation
+  // 1. Watchboard (常规观看台): Issue #126 keeps scrolling danmaku tracks pure (zero [礼物] mixed into flights), with batched danmaku, SC isolation, and focused-room isolation
   await page.goto('/?samples=3')
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
   const overlay = page.getByTestId('video-danmaku-layer')
   await expect(overlay.getByText('批次普通弹幕甲', { exact: true })).toBeAttached()
   await expect(overlay.getByText('二台批次弹幕', { exact: true })).toBeAttached()
 
-  const watchGift1 = overlay.locator('.danmaku-flight[data-kind="gift"][data-room="1001"]').filter({ hasText: '小花花 ×3' })
-  await expect(watchGift1).toHaveCount(1)
-  await expect(watchGift1.locator('.danmaku-flight-gift')).toHaveText('礼物')
-  await expect(watchGift1).not.toContainText('送礼观众甲')
-  await expect(watchGift1.locator('.danmaku-flight-sender')).toHaveCount(0)
-  await expect(watchGift1).toContainText('送出 小花花 ×3')
-  await expect(watchGift1).not.toContainText('¥')
-
-  const watchGift3 = overlay.locator('.danmaku-flight[data-kind="gift"][data-room="1003"]')
-  await expect(watchGift3).toHaveCount(1)
-  await expect(watchGift3).toContainText('送出 粉丝团灯牌 ×1')
+  await expect(overlay.locator('.danmaku-flight[data-kind="gift"]')).toHaveCount(0)
   await expect(overlay.getByText('越权房间礼物')).toHaveCount(0)
   await expect(overlay.getByText('无效数量礼物')).toHaveCount(0)
 
-  // Gift sender follows the "显示发送者昵称" toggle while gift content + quantity stay visible.
   await page.getByTestId('sidebar-tab-danmaku').click()
-  await page.getByRole('button', { name: /字体 · 描边/ }).click()
-  const watchShowSender = page.getByRole('checkbox', { name: '显示发送者昵称' })
-  await expect(watchShowSender).not.toBeChecked()
-  await watchShowSender.check()
-  await expect(watchGift1).toContainText('送礼观众甲')
-  await expect(watchGift1).toContainText('送出 小花花 ×3')
-  await expect(watchGift3.locator('.danmaku-flight-sender')).toHaveCount(0)
-  await watchShowSender.uncheck()
-  await expect(watchGift1).not.toContainText('送礼观众甲')
-  await expect(watchGift1).toContainText('送出 小花花 ×3')
-
   await page.getByRole('switch', { name: '显示醒目留言卡片和回溯条' }).click()
   const watchScStack = page.getByTestId('superchat-stack')
   await expect(watchScStack).toBeVisible()
@@ -2077,11 +2095,12 @@ test('renders SSE gifts distinctly on both watchboard and standalone wall withou
   await expect(watchScStack).not.toContainText('小花花')
   await expect(watchScStack).not.toContainText('粉丝团灯牌')
 
-  // Focus room 1001 -> quiet-room isolation keeps room 1001 gifts and excludes room 1003 gift
+  // Focus room 1001 -> keeps room 1001 ordinary danmaku isolated and excludes room 1002/1003 items
   const tile1 = page.getByRole('article', { name: '测试一台', exact: true })
   await tile1.getByRole('button', { name: '选择 测试一台' }).dblclick()
   const tile1Layer = tile1.getByTestId('video-danmaku-layer')
-  await expect(tile1Layer.locator('.danmaku-flight[data-kind="gift"][data-room="1001"]').filter({ hasText: '小花花 ×3' })).toHaveCount(1)
+  await expect(tile1Layer.getByText('批次普通弹幕甲', { exact: true })).toBeAttached()
+  await expect(tile1Layer.locator('.danmaku-flight[data-kind="gift"]')).toHaveCount(0)
   await expect(tile1Layer.getByText('粉丝团灯牌')).toHaveCount(0)
 
   // 2. Standalone Danmaku Wall (独立弹幕墙): distinct rooms, ordinary-only main danmaku (flow & list), bounded gift list with official icon fallback, and dedicated SC section
@@ -2123,19 +2142,19 @@ test('renders SSE gifts distinctly on both watchboard and standalone wall withou
   await expect(okGiftImg).toBeVisible()
   await expect.poll(() => okGiftImg.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(8)
 
-  // Gift whose iconUrl fails to load removes the broken image without substituting a generic icon, keeping name + quantity.
+  // Gift whose iconUrl fails to load removes the broken image and falls back to monochrome icon frame, keeping name + quantity.
   const brokenGiftRow = giftRows.filter({ hasText: '缺图测试礼' })
   await expect(brokenGiftRow).toContainText('缺图测试礼')
   await expect(brokenGiftRow).toContainText('×2')
   await expect(brokenGiftRow.locator('img.danmaku-gift-icon')).toHaveCount(0)
-  await expect(brokenGiftRow.locator('.danmaku-gift-row-main > svg')).toHaveCount(0)
+  await expect(brokenGiftRow.locator('.dd-gift-icon-frame.is-fallback')).toHaveCount(1)
 
-  // Gift without iconUrl keeps name + quantity with no image or generic substitute icon.
+  // Gift without iconUrl keeps name + quantity with monochrome fallback frame.
   const noIconGiftRow = giftRows.filter({ hasText: '粉丝团灯牌' })
   await expect(noIconGiftRow).toContainText('粉丝团灯牌')
   await expect(noIconGiftRow).toContainText('×1')
   await expect(noIconGiftRow.locator('img.danmaku-gift-icon')).toHaveCount(0)
-  await expect(noIconGiftRow.locator('.danmaku-gift-row-main > svg')).toHaveCount(0)
+  await expect(noIconGiftRow.locator('.dd-gift-icon-frame.is-fallback')).toHaveCount(1)
 
   // Switch to list mode: ordinary danmaku timeline has ONLY the 3 ordinary messages (no gifts, no SC).
   await page.getByRole('radio', { name: '列表', exact: true }).click()

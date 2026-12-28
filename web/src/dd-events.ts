@@ -25,8 +25,12 @@ export type DDEvent = {
   amountRmb: number
   /** Total face value of prizes in this gift event, including quantity. */
   giftFaceValueRmb?: number
+  /** A prize can have neither a public box name nor a reliable face value. */
+  fromBox?: true
   blindBoxName?: string
   giftPaymentUnknown?: true
+  /** Identifies estimates so a reconnect cannot mistake a prize price for a payment. */
+  giftAmountSource?: 'reported' | 'silver' | 'box' | 'item' | 'invalid'
   isPaid: boolean
   isHost?: true
   isWatchedUid?: true
@@ -39,6 +43,13 @@ export type DDEvent = {
   medal?: FanMedal
   emotes?: LiveEmote[]
   iconUrl?: string
+  giftId?: string
+  tid?: string
+  batchComboId?: string
+  /** Only present on grouped display/search rows, never on ledger entries. */
+  giftCombo?: { count: number; startedAt: number; endedAt: number }
+  /** Local arrival flag. A delayed replay is history and cannot trigger a live alert. */
+  giftBackfill?: true
   quantity?: number
   giftName?: string
   scExpiresAt?: number
@@ -120,7 +131,7 @@ export type DDTimelineMarker = {
   occurredAt: number
   createdAt: number
   label: string
-  triggerEvent?: Pick<DDEvent, 'seq' | 'kind' | 'tier' | 'amountRmb' | 'giftFaceValueRmb' | 'blindBoxName' | 'giftPaymentUnknown' | 'sender' | 'senderUid' | 'text'>
+  triggerEvent?: Pick<DDEvent, 'seq' | 'kind' | 'tier' | 'amountRmb' | 'giftFaceValueRmb' | 'fromBox' | 'blindBoxName' | 'giftPaymentUnknown' | 'sender' | 'senderUid' | 'text'>
 }
 
 export type DDRoomPulse = {
@@ -156,11 +167,27 @@ export const ddTierRank: Record<DDValueTier, number> = {
   C: 1,
 }
 
-type EventValue = Pick<DDEvent, 'kind' | 'amountRmb' | 'giftFaceValueRmb'>
+type EventValue = Pick<DDEvent, 'kind' | 'amountRmb' | 'giftFaceValueRmb' | 'giftPaymentUnknown' | 'fromBox' | 'blindBoxName'>
+
+export function isBlindGift(event: Pick<DDEvent, 'fromBox' | 'blindBoxName' | 'giftFaceValueRmb'>) {
+  return Boolean(event.fromBox || event.blindBoxName || event.giftFaceValueRmb !== undefined)
+}
+
+export type GiftValueFields = Pick<DDEvent, 'kind' | 'isPaid' | 'giftFaceValueRmb' | 'giftPaymentUnknown' | 'blindBoxName' | 'fromBox' | 'isHost' | 'isWatchedUid'>
+
+export function isFocusGift(ev: GiftValueFields): boolean {
+  return ev.kind === 'gift' && (ev.isPaid || ev.giftFaceValueRmb !== undefined)
+}
+
+export function isFreeGift(ev: GiftValueFields): boolean {
+  return ev.kind === 'gift' && !ev.isPaid && !ev.giftPaymentUnknown && !isBlindGift(ev) && !ev.isHost && !ev.isWatchedUid
+}
 
 export function eventValueRmb(event: EventValue): number {
-  const amount = (event.kind === 'gift' ? event.giftFaceValueRmb : undefined) ?? event.amountRmb
-  return Number.isFinite(amount) && amount >= 0 ? amount : 0
+  const paid = Number.isFinite(event.amountRmb) && event.amountRmb > 0 ? event.amountRmb : 0
+  if (event.kind !== 'gift') return paid
+  const face = event.giftFaceValueRmb
+  return Math.max(event.giftPaymentUnknown ? 0 : paid, face !== undefined && Number.isFinite(face) ? face : 0)
 }
 
 export function classifyValueTier(params: EventValue & {
@@ -170,7 +197,8 @@ export function classifyValueTier(params: EventValue & {
   const amount = eventValueRmb(params)
   if (amount >= 500) return 'S'
   if (amount >= 100) return 'A'
-  if (amount > 0 || (params.giftFaceValueRmb === 0 && params.amountRmb > 0) || params.isHost || params.isWatchedUid) return 'B'
+  if (amount > 0 || params.isHost || params.isWatchedUid
+    || (params.kind === 'gift' && (params.giftPaymentUnknown || isBlindGift(params)))) return 'B'
   return 'C'
 }
 
@@ -182,7 +210,7 @@ export function shouldTriggerRoomPulse(
     return Boolean(
       event.isHost
       || event.isWatchedUid
-      || eventValueRmb(event) >= 10
+      || (event.kind !== 'gift' && eventValueRmb(event) >= 10)
       || event.kind === 'superchat'
       || event.kind === 'guard',
     )
@@ -203,9 +231,9 @@ export function formatRmb(amount: number): string {
   return '¥' + (Number.isInteger(rounded) ? intFormatter.format(rounded) : fracFormatter.format(rounded))
 }
 
-export function formatGiftAmounts(event: Pick<DDEvent, 'amountRmb' | 'giftFaceValueRmb' | 'giftPaymentUnknown' | 'blindBoxName'>): string {
+export function formatGiftAmounts(event: Pick<DDEvent, 'amountRmb' | 'giftFaceValueRmb' | 'giftPaymentUnknown' | 'blindBoxName' | 'fromBox'>): string {
   const paid = event.giftPaymentUnknown ? '未知' : formatRmb(event.amountRmb)
-  if (event.giftFaceValueRmb !== undefined || event.blindBoxName) {
+  if (isBlindGift(event)) {
     const face = event.giftFaceValueRmb === undefined ? '未知' : formatRmb(event.giftFaceValueRmb)
     return `面值 ${face} · 计入 ${paid}`
   }
@@ -227,9 +255,10 @@ export function formatPulseSummary(event: DDEvent): { badge: string; detail: str
       detail: event.sender ? `${event.sender} 开通 ${role}` : event.text,
     }
   }
-  if (event.kind === 'gift' && (event.amountRmb > 0 || event.giftFaceValueRmb !== undefined)) {
+  if (event.kind === 'gift') {
     return {
-      badge: event.giftFaceValueRmb !== undefined || event.blindBoxName ? formatGiftAmounts(event) : `${formatRmb(event.amountRmb)} 礼`,
+      badge: isBlindGift(event) || event.giftPaymentUnknown ? formatGiftAmounts(event)
+        : event.isPaid ? `${formatRmb(event.amountRmb)} 礼` : '礼物',
       detail: event.sender ? `${event.sender} ${event.text}` : event.text,
     }
   }

@@ -68,20 +68,20 @@
 }
 
 .room-pulse-badge[data-kind="superchat"] { opacity: var(--live-sc-opacity); }
-.room-pulse-badge:not([data-kind="superchat"]):is(:hover, :focus-within) { opacity: 1; }
+.room-pulse-badge:not([data-kind="superchat"], [data-kind="gift"]):is(:hover, :focus-within) { opacity: 1; }
 @container (max-width: 260px) {
   .room-pulse-badge .room-pulse-detail { display: none; }
 }
 
-.room-pulse-badge.is-tier-S {
+.room-pulse-badge.is-tier-S:where(:not([data-kind="gift"])) {
   border-color: rgba(255, 69, 58, 0.68);
 }
 
-.room-pulse-badge.is-tier-A {
+.room-pulse-badge.is-tier-A:where(:not([data-kind="gift"])) {
   border-color: rgba(255, 214, 10, 0.62);
 }
 
-.room-pulse-badge.is-tier-B {
+.room-pulse-badge.is-tier-B:where(:not([data-kind="gift"])) {
   border-color: var(--accent-border);
 }
 

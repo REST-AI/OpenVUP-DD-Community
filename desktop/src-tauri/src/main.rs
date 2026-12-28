@@ -275,6 +275,33 @@ async fn dd_account_send_authorization(
     account::set_send_authorization(&app, enabled)
 }
 
+fn require_commerce_workbench(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main"
+        && window
+            .url()
+            .is_ok_and(|url| local_page(&url) && url.query().is_none() && url.fragment().is_none())
+    {
+        Ok(())
+    } else {
+        Err("请从 DD 主窗口打开消费面板。".into())
+    }
+}
+
+#[tauri::command]
+async fn dd_commerce(
+    window: WebviewWindow,
+    app: AppHandle,
+    operation: String,
+    payload: Value,
+) -> Result<Value, String> {
+    require_commerce_workbench(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        account::commerce::invoke(&app, &operation, &payload)
+    })
+    .await
+    .map_err(|_| "消费连接中断，请核对原始记录。".to_string())?
+}
+
 #[tauri::command]
 async fn dd_account_send(
     window: WebviewWindow,
@@ -628,6 +655,7 @@ fn main() {
             dd_account_danmaku_text_limit,
             dd_account_playback,
             dd_account_send_authorization,
+            dd_commerce,
             dd_account_send
         ])
         .setup(|app| {

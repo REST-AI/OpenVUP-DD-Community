@@ -63,6 +63,7 @@ export type DanmakuWallRoomsProps = {
 }
 
 export type DanmakuWallGiftsProps = {
+  highlightUids: readonly string[]
   store: LiveFeedStore
   roomMap: ReadonlyMap<string, RoomLabel>
   filter?: string

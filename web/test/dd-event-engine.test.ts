@@ -756,3 +756,121 @@ test('normal comments retain medal, current-room role and RGB through event deli
   assert.equal(masked.medal, undefined)
   assert.equal(masked.guardLevel, undefined)
 })
+
+test('a same-value revision enriches the original gift and cursor without repeating or unmasking it', () => {
+  const engine = createDDEventEngine()
+  const send = (extra: Record<string, unknown>) => engine.ingestCommand('333', { cmd: 'SEND_GIFT', data: {
+    giftName: '星灯', tid: 'shared', num: 2, coin_type: 'gold', total_coin: 120_000, ...extra,
+  } })
+  const [first] = send({ sender_uinfo: { uid: 42, anon: { masked: true } } })
+  const original = structuredClone(first)
+  const rich = { uid: 42, uname: '不应恢复', giftId: 22, batch_combo_id: 'batch-1',
+    gift_info: { webp: 'https://i0.hdslb.com/bfs/live/star.webp' } }
+  const [update] = send(rich)
+  assert.equal(update.id, original.id)
+  assert.equal(update.seq, original.seq)
+  assert.equal(update.giftId, '22')
+  assert.equal(update.batchComboId, 'batch-1')
+  assert.equal(update.iconUrl, rich.gift_info.webp)
+  assert.equal(update.senderUid, undefined)
+  assert.equal(update.sender, undefined)
+  assert.ok(update.revision! > original.seq)
+  assert.deepEqual(send(rich), [])
+  assert.deepEqual(send({}), [])
+  assert.deepEqual(engine.getReplaySince(original.seq, ['333'], new Set()).events, [update])
+  assert.equal(engine.getRoomStats('333').totalEvents, 1)
+  assert.equal(engine.getRoomStats('333').paidTotalRmb, 120)
+  const [prize] = send({ giftId: 22, blind_gift: { original_gift_id: 99 } })
+  assert.equal(prize.fromBox, true)
+  assert.equal(prize.blindBoxName, undefined)
+  assert.equal(prize.giftFaceValueRmb, undefined)
+  assert.equal(prize.amountRmb, 120)
+  assert.equal(engine.getRoomStats('333').giftCount, 1)
+})
+
+test('grouped results use the original sequence as anchor even when the next timestamp is rounded down', () => {
+  const engine = createDDEventEngine()
+  const now = 1_700_000_000_000
+  const data = { uid: 10001, giftId: 7101, giftName: '花', num: 1, coin_type: 'gold', total_coin: 60000 }
+  const [first] = engine.ingestCommand('1001', { cmd: 'SEND_GIFT', data: { ...data, tid: 'first' } }, now + 100)
+  const [chat] = engine.ingestCommand('1001', { cmd: 'DANMU_MSG', info: [[], '插入弹幕', [20001, '观众']] }, now + 200)
+  engine.ingestCommand('1001', { cmd: 'SEND_GIFT', data: { ...data, tid: 'next', timestamp: now / 1000 } }, now + 300)
+  const rows = engine.search({ groupGifts: true }).items
+  assert.deepEqual(rows.map(ev => ev.seq), [chat.seq, first.seq])
+  assert.deepEqual(rows[1].giftCombo, { startedAt: now, endedAt: now + 100, count: 2 })
+  assert.equal(rows[1].amountRmb, 120)
+  assert.equal(engine.search({ groupGifts: true, q: 'sc', kinds: ['gift'] }).totalMatched, 0)
+  engine.ingestCommand('1001', { cmd: 'PREPARING', data: {} }, now + 400)
+  engine.ingestCommand('1001', { cmd: 'LIVE', data: {} }, now + 500)
+  engine.ingestCommand('1001', { cmd: 'SEND_GIFT', data: { ...data, tid: 'new-session' } }, now + 600)
+  assert.deepEqual(engine.search({ groupGifts: true, kinds: ['gift'] }).items.map(ev => ev.amountRmb), [60, 120])
+})
+
+test('grouped gift search promotes before filtering, folds only free gifts and pages at the original anchor', () => {
+  const engine = createDDEventEngine()
+  const now = Date.now()
+  function send(i: number, data: Record<string, unknown>, id = '1001') {
+    return engine.ingestCommand(id, { cmd: 'SEND_GIFT', data: {
+      uid: 10001, giftId: 7101, giftName: '灯牌', num: 1, tid: 't' + i, coin_type: 'gold', total_coin: 60000, ...data,
+    } }, now + i)[0]!
+  }
+  const first = send(1, {})
+  const free = send(2, { uid: 10002, coin_type: 'silver', giftName: '免费', giftId: 7102 })
+  const unknown = send(3, { total_coin: 'bad' })
+  const latest = send(4, {})
+  send(1, {}, '1002')
+  const query = { rooms: ['1001'], groupGifts: true, foldFreeGifts: true }
+  const high = engine.search({ ...query, minAmount: 100 })
+  assert.equal(high.totalMatched, 1)
+  assert.equal(high.items[0]?.seq, first.seq)
+  assert.equal(high.items[0]?.tier, 'A')
+  assert.equal(high.items[0]?.amountRmb, 120)
+  assert.equal(high.items[0]?.quantity, 2)
+  assert.equal(high.items[0]?.tid, undefined)
+  assert.deepEqual(high.items[0]?.giftCombo, { startedAt: now + 1, endedAt: now + 4, count: 2 })
+  const page = engine.search({ ...query, limit: 1 })
+  assert.equal(page.totalMatched, 2)
+  assert.equal(page.items[0]?.id, unknown.id)
+  assert.equal(engine.search({ ...query, limit: 1, beforeSeq: unknown.seq }).items[0]?.id, first.id)
+  assert.equal(engine.search({ ...query, highlightUids: new Set(['10002']) }).totalMatched, 3)
+  assert.equal(engine.search({ rooms: ['1001'], minAmount: 100 }).totalMatched, 0)
+  assert.equal(engine.search({ rooms: ['1001'] }).totalMatched, 4)
+  assert.equal(engine.search({ groupGifts: true }).totalMatched, 4)
+  const context = engine.getContextWindow({ roomId: '1001', seq: first.seq, windowMs: 30_000 })
+  assert.deepEqual(context.items.map(e => e.id).sort(), [first, free, unknown, latest].map(e => e.id).sort())
+  assert.equal(engine.getRoomStats('1001').paidTotalRmb, 120)
+  assert.equal(engine.getRoomStats('1001').paidCount, 2)
+  assert.equal(engine.getUidFootprint('10001')?.totalAmountRmb, 180)
+  assert.equal(engine.getRoomSnapshot(['1001']).countsByRoom['1001'], 4)
+})
+
+test('initial snapshot can restore a combo older than the mixed chat and high-value windows', () => {
+  const engine = createDDEventEngine()
+  const now = Date.now()
+  for (let i = 0; i < 100; i++) {
+    engine.ingestCommand('1001', { cmd: 'SEND_GIFT', data: {
+      giftId: 71, giftName: '灯牌', tid: 'lamp' + i, uname: '观众', uid: 10002,
+      coin_type: 'gold', total_coin: 100, num: 1,
+    } }, now + i)
+  }
+  for (let i = 0; i < 200; i++) {
+    engine.ingestCommand('1001', { cmd: 'DANMU_MSG', info: [[0, 1, 25, 16777215, now], '评论' + i, [10003, '用户']] }, now + 100 + i)
+  }
+  const initial = engine.getInitialSnapshot(['1001'], new Set())
+  assert.equal(initial.recentByRoom['1001'].filter(ev => ev.kind === 'gift').length, 0)
+  assert.equal(initial.recentGifts?.length, 100)
+  assert.equal(engine.search({ groupGifts: true, minAmount: 10 }).items[0]?.quantity, 100)
+  assert.equal(initial.paidTotalsByRoom['1001'], 10)
+})
+
+test('quiet room orders are still idempotent when another room exhausts the shared transaction window', () => {
+  const engine = createDDEventEngine()
+  const paid = { cmd: 'SEND_GIFT', data: { num: 1, uid: 1234, tid: 'quiet', giftName: '灯牌', coin_type: 'gold', total_coin: 60000 } }
+  engine.ingestCommand('1001', paid)
+  for (let i = 0; i < 20001; i++) engine.ingestCommand('1002', {
+    cmd: 'SEND_GIFT', data: { num: 1, tid: 'flood' + i, giftName: '小礼', coin_type: 'silver' },
+  })
+  assert.equal(engine.ingestCommand('1001', paid).length, 0)
+  assert.equal(engine.getRoomStats('1001').paidTotalRmb, 60)
+  assert.equal(engine.getUidFootprint('1234')?.totalAmountRmb, 60)
+})

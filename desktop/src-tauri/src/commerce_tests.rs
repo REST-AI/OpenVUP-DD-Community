@@ -1,0 +1,252 @@
+use super::*;
+use std::collections::HashMap;
+
+fn context() -> Value {
+    json!({"roomId":"9","accountUid":"101","anchorUid":"301","anchorName":"主播","canonicalRoomId":"99",
+        "gold":30000,"liveStart":1651400000,"enabled":true,"goodsId":12})
+}
+
+fn flower() -> (Value, Value) {
+    (
+        json!({"id":"123","platformGiftId":"123","priceGold":29,"unitPrice":0.29,"category":"catalog",
+        "quantity":1,"maxQuantity":10,"unitLabel":"电池","quickQuantities":[1,3],"allowCustomQuantity":false,
+        "name":"花","quoteVersion":"v1"}),
+        json!({"roomId":"9","accountUid":"101","clientRequestId":"gift-ab-123","giftId":"123","quantity":3,
+        "expectedUnitPrice":0.29,"ruid":12345,"biz_id":99,"pay_gold":90000,"url":"https://example.invalid"}),
+    )
+}
+
+#[test]
+fn forms_use_only_platform_target_and_server_prices() {
+    let (mut item, mut p) = flower();
+    let mut data = context();
+    for category in ["catalog", "blindbox"] {
+        item["category"] = json!(category);
+        let gift = purchase::prepare(false, &data, &item, &p, "买家").unwrap();
+        let form: HashMap<_, _> = gift.form.into_iter().collect();
+        assert!(gift.path.ends_with("/sendGoldMultiUser"));
+        assert_eq!(form["uid"], "101");
+        assert_eq!(form["ruid"], "301");
+        assert_eq!(form["receive_users"], r#"[{"uid":301}]"#);
+        assert_eq!(form["biz_id"], "99");
+        assert_eq!(form["price"], "29");
+        assert_eq!(form["gift_num"], "3");
+        assert_eq!(form["coin_type"], "gold");
+        assert_eq!(
+            receipt::submitted(gift.receipt.clone(), &json!({"code":200013}))["status"],
+            "rejected"
+        );
+        assert_eq!(
+            receipt::submitted(gift.receipt.clone(), &json!({"code":202599}))["status"],
+            "uncertain"
+        );
+        assert_eq!(gift.receipt["actualCost"], 0.87);
+        assert!(gift.summary.contains("0.87 电池"));
+        assert!(!form.contains_key("pay_gold"));
+    }
+    for (key, value) in [
+        ("quantity", json!(2)),
+        ("quantity", json!(11)),
+        ("quantity", json!(0)),
+        ("bagBatchId", json!("8")),
+        ("expectedUnitPrice", json!(0.28)),
+        ("accountUid", json!("2")),
+        ("roomId", json!("22")),
+    ] {
+        let old = p[key].take();
+        p[key] = value;
+        assert!(purchase::prepare(false, &data, &item, &p, "买家").is_err());
+        p[key] = old;
+    }
+    data["gold"] = json!(86);
+    assert!(purchase::prepare(false, &data, &item, &p, "买家").is_err());
+}
+
+#[test]
+fn bag_does_not_require_a_wallet_and_never_purchases_shortfalls() {
+    let (mut item, mut p) = flower();
+    let mut data = context();
+    data["gold"] = Value::Null;
+    item["id"] = json!("bag:45");
+    item["category"] = json!("bag");
+    item["bagBatchId"] = json!("45");
+    item["bagStock"] = json!(3);
+    item["unitPrice"] = json!(0);
+    item["unitLabel"] = json!("背包");
+    p["expectedUnitPrice"] = json!(0);
+    p["giftId"] = json!("bag:45");
+    p["bagBatchId"] = json!("45");
+    let gift = purchase::prepare(false, &data, &item, &p, "买家").unwrap();
+    let form: HashMap<_, _> = gift.form.into_iter().collect();
+    assert!(gift.path.ends_with("/sendBagMultiUser"));
+    assert_eq!(form["price"], "0");
+    assert_eq!(form["bag_id"], "45");
+    assert!(!form.contains_key("coin_type"));
+    assert_eq!(form["gift_id"], "123");
+    for (key, value) in [
+        ("bagStock", json!(2)),
+        ("bagBatchId", json!("46")),
+        ("bagExpiresAt", json!(1)),
+    ] {
+        let mut changed = item.clone();
+        changed[key] = value;
+        assert!(purchase::prepare(false, &data, &changed, &p, "买家").is_err());
+    }
+}
+
+#[test]
+fn sc_payment_matches_utf16_draft_and_cannot_be_retargeted() {
+    let data = context();
+    let tier =
+        json!({"id":"8","level":1,"amount":30,"durationSec":60,"maxLength":4,"durationLabel":"1m"});
+    let mut p = json!({"clientRequestId":"sc-test","roomId":"9","accountUid":"101","tierId":"8","text":"a\n🌸","amount":30});
+    let sc = purchase::prepare(true, &data, &tier, &p, "买家").unwrap();
+    let form: HashMap<_, _> = sc.form.into_iter().collect();
+    assert!(sc.path.ends_with("/order/createOrder"));
+    assert_eq!(form["pay_gold"], "30000");
+    assert_eq!(form["goods_id"], "12");
+    assert_eq!(form["context_id"], "99");
+    assert_eq!(
+        serde_json::from_str::<Value>(&form["biz_extra"]).unwrap(),
+        json!({"msg":"a\n🌸","biz_id":8,"level":1,"trans_key":"","sc_image_id":0})
+    );
+    for text in ["a\n🌸b", "", "  ", "a\u{0}"] {
+        p["text"] = json!(text);
+        assert!(purchase::prepare(true, &data, &tier, &p, "买家").is_err());
+    }
+    p["text"] = json!("你好");
+    p["amount"] = json!(2);
+    assert!(purchase::prepare(true, &data, &tier, &p, "买家").is_err());
+}
+
+#[test]
+fn new_quote_must_match_live_session_balance_and_anchor() {
+    let (item, _) = flower();
+    let mut data = context();
+    data["items"] = json!([item]);
+    assert!(check_offer(&data, &data, false, &item).is_ok());
+    for key in [
+        "roomId",
+        "canonicalRoomId",
+        "anchorUid",
+        "anchorName",
+        "accountUid",
+        "gold",
+        "liveStart",
+    ] {
+        let mut fresh = data.clone();
+        fresh[key] = Value::Null;
+        assert!(check_offer(&data, &fresh, false, &item).is_err());
+    }
+    let mut fresh = data.clone();
+    fresh["items"][0]["quoteVersion"] = json!("price-changed");
+    assert!(check_offer(&data, &fresh, false, &item).is_err());
+}
+
+#[test]
+fn durable_record_survives_restart_and_detects_foreign_or_broken_entries() {
+    let (item, p) = flower();
+    let order = purchase::prepare(false, &context(), &item, &p, "买家").unwrap();
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let journal = || Journal {
+        root: root.join("101"),
+        key: "gift-99".into(),
+    };
+    assert!(journal().load().unwrap().is_none());
+    journal().save(&order.receipt).unwrap();
+    assert!(unresolved(&journal().load().unwrap().unwrap()));
+    let result = receipt::submitted(
+        order.receipt,
+        &json!({"code":0,"data":{"order_id":"12345"}}),
+    );
+    journal().save(&result).unwrap();
+    assert!(!unresolved(&journal().load().unwrap().unwrap()));
+    let mut bad = result;
+    bad["accountUid"] = json!("102");
+    journal().save(&bad).unwrap();
+    assert!(journal().load().is_err());
+    fs::write(journal().root.join("gift-99.json"), b"{").unwrap();
+    assert!(journal().load().is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn lost_reply_survives_restart_without_replaying_or_replacing_the_request() {
+    let (item, p) = flower();
+    let original = purchase::prepare(false, &context(), &item, &p, "买家")
+        .unwrap()
+        .receipt;
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let journal = || Journal {
+        root: root.join("101"),
+        key: "gift-99".into(),
+    };
+    let lost = journal()
+        .dispatch_once(original.clone(), || {
+            assert_eq!(journal().load().unwrap().unwrap(), original);
+            Ok(None)
+        })
+        .unwrap();
+    assert!(unresolved(&lost));
+    let replay = journal()
+        .dispatch_once(original.clone(), || panic!("duplicate POST"))
+        .unwrap();
+    assert_eq!(replay, lost);
+    let mut other = original.clone();
+    other["clientRequestId"] = json!("gift-next");
+    assert_eq!(
+        journal()
+            .dispatch_once(other.clone(), || panic!("replaced original"))
+            .unwrap_err(),
+        BUSY
+    );
+    let late = receipt::submitted(
+        original.clone(),
+        &json!({"code":0,"data":{"order_id":"817"}}),
+    );
+    journal().save(&late).unwrap();
+    assert_eq!(
+        journal()
+            .dispatch_once(original, || panic!("sent again"))
+            .unwrap(),
+        late
+    );
+    let cancelled = journal()
+        .dispatch_once(other, || Err(STALE.to_owned()))
+        .unwrap();
+    assert_eq!(cancelled["status"], "rejected");
+    assert!(!unresolved(&journal().load().unwrap().unwrap()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn alternate_pc_recipients_never_use_an_ordinary_gift_form() {
+    let info = json!({"official_room_id":0, "is_studio":false});
+    let ordinary = json!({"anchor_team":null,"universal_interact_info_v2":{}});
+    assert!(!catalog::special_recipient(&info, &ordinary));
+    for special in [
+        json!({"is_studio":true}),
+        json!({"official_room_info":{"official_type":1}}),
+        json!({"official_room_id":99}),
+        json!({"all_special_types":[208]}),
+    ] {
+        assert!(catalog::special_recipient(&special, &ordinary));
+    }
+    for room in [
+        json!({"anchor_team":{"members":[{"uid":42}]}}),
+        json!({"universal_interact_info_v2":{"business_label":"multi_voice"}}),
+    ] {
+        assert!(catalog::special_recipient(&info, &room));
+    }
+}
+
+#[test]
+fn room_aliases_and_account_ids_accept_decimal_strings_without_rounding() {
+    for id in [json!("9007199254740993"), json!(9007199254740993u64)] {
+        assert!(matches_id(&id, "9007199254740993"));
+        assert!(!matches_id(&id, "9007199254740992"));
+    }
+    for id in [Value::Null, json!("001"), json!(1.0), json!(true)] {
+        assert!(!matches_id(&id, "1"));
+    }
+}

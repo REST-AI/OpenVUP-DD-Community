@@ -4,6 +4,7 @@ import type {
   CommerceGiftItem,
   CommerceMode,
   DesktopCommerceBridge,
+  PreflightFailure,
   GiftContextData,
   GiftOrderReceipt,
   SendGiftRequest,
@@ -15,12 +16,12 @@ import type {
 } from './commerce-types.ts'
 import type { ComposerRoom } from './composer-types.ts'
 import type { DesktopAccountStatus } from './desktop-account.ts'
-import { codePointLength } from './danmaku-wheel.ts'
+import { getDesktopAccountBridge } from './desktop-account.ts'
 
 const SC_DRAFTS_KEY = 'openvup-dd:sc-drafts:v1'
 const GIFT_FAVORITES_KEY = 'openvup-dd:gift-favorites:v1'
 
-export const BILI_OFFICIAL_ORDER_URL = 'https://link.bilibili.com/p/center/index#/user-center/my-info/operation'
+export const BILI_OFFICIAL_ORDER_URL = 'https://live.bilibili.com/p/html/live-app-protocol/help-android.html?is_live_webview=1'
 
 export type SuperChatDraftEntry = {
   text: string
@@ -29,39 +30,40 @@ export type SuperChatDraftEntry = {
 }
 
 export function getDesktopCommerceBridge(): DesktopCommerceBridge | null {
-  // Only the development harness may inject a test double. Releases are preview-only.
-  if (!import.meta.env?.DEV || typeof window === 'undefined') return null
-  const bridge = window.openvupDDDesktopCommerce
-  if (!bridge || typeof bridge !== 'object') return null
-  if (
-    typeof bridge.getGiftContext !== 'function'
-    || typeof bridge.sendGift !== 'function'
-    || typeof bridge.queryGiftOrder !== 'function'
-    || typeof bridge.getSuperChatConfig !== 'function'
-    || typeof bridge.sendSuperChat !== 'function'
-    || typeof bridge.querySuperChatOrder !== 'function'
-  ) {
-    return null
-  }
-  return bridge
+  if (typeof window === 'undefined') return null
+  if (import.meta.env?.DEV) return window.openvupDDDesktopCommerce ?? null
+  // No test injection in a release. Authority is checked again by the native
+  // command against the calling window and URL, then per order by the user.
+  const native = getDesktopAccountBridge()
+  const property = Object.getOwnPropertyDescriptor(window, 'openvupDDDesktopAccount')
+  if (!native?.commerce || property?.value !== native || property?.configurable || property?.writable
+    || !Object.isFrozen(native) || !Object.isFrozen(native.commerce)
+    || !/^http:\/\/127\.0\.0\.1:5341\/(?:index\.html)?$/.test(window.location.href)) return null
+  return native.commerce
+}
+
+function previewAvailable() {
+  return import.meta.env?.DEV ?? (typeof window === 'undefined')
 }
 
 export function openCommerceSession() {
   const bridge = getDesktopCommerceBridge()
-  const mode: CommerceMode = bridge ? 'bridge' : 'demo'
+  const mode: CommerceMode = !bridge && previewAvailable() ? 'demo' : 'bridge'
   return { mode, bridge } as const
 }
 
 type CommerceSession = ReturnType<typeof openCommerceSession>
 
 export function isCommerceSessionCurrent(session: CommerceSession) {
-  return session.bridge === getDesktopCommerceBridge() && Boolean(session.bridge) === (session.mode === 'bridge')
+  const current = openCommerceSession()
+  return session.bridge === current.bridge && session.mode === current.mode
 }
 
 function checkedBridge(session: CommerceSession) {
   if (!isCommerceSessionCurrent(session)) {
-    throw new Error('消费预览连接已变化，请重新打开面板。')
+    throw new Error('消费连接已变化，请重新打开面板。')
   }
+  if (session.mode === 'bridge' && !session.bridge) throw new Error('当前窗口无法连接消费服务，请使用 DD 桌面主窗口。')
   return session.bridge
 }
 
@@ -69,6 +71,9 @@ export function resolveCommerceAccount(
   desktopMode: boolean | undefined,
   status: DesktopAccountStatus | null | undefined,
 ): CommerceAccountView {
+  if (!desktopMode && !previewAvailable()) {
+    return { uid: '', name: '未连接桌面账号', signedIn: false, reason: '请在 DD 桌面主窗口中登录后使用。' }
+  }
   if (!desktopMode) {
     return {
       uid: 'demo-local',
@@ -130,11 +135,11 @@ export function saveSuperChatDrafts(mode: CommerceMode, drafts: Record<string, S
 export function loadFavoriteGiftIds(mode: CommerceMode): Set<string> {
   try {
     const raw = localStorage.getItem(GIFT_FAVORITES_KEY + ':' + mode)
-    if (!raw) return new Set(['flower', 'blindbox-star'])
+    if (!raw) return new Set(mode === 'demo' ? ['flower', 'blindbox-star'] : [])
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set()
   } catch {
-    return new Set(['flower', 'blindbox-star'])
+    return new Set(mode === 'demo' ? ['flower', 'blindbox-star'] : [])
   }
 }
 
@@ -181,7 +186,8 @@ export function validateGiftSelection(params: {
     || (gift.bagExpiresAt !== undefined && !(gift.bagExpiresAt > Date.now())))) {
     return { ok: false, reason: '背包批次无效或已过期，不会自动补买。', maxAllowedQty: 0 }
   }
-  const stockCap = gift.category === 'bag' ? Math.max(0, gift.bagStock ?? 0) : (gift.maxQuantity ?? 999)
+  const maximum = gift.maxQuantity ?? (gift.allowCustomQuantity === false ? Math.max(0, ...gift.quickQuantities ?? []) : 999)
+  const stockCap = gift.category === 'bag' ? Math.min(maximum, Math.max(0, gift.bagStock ?? 0)) : maximum
   if (gift.category === 'bag' && stockCap <= 0) {
     return { ok: false, reason: '该背包批次库存已耗尽，不会自动转为付费购买。', maxAllowedQty: 0 }
   }
@@ -194,15 +200,20 @@ export function validateGiftSelection(params: {
   if (quantity > stockCap || (gift.maxQuantity !== undefined && quantity > gift.maxQuantity)) {
     return { ok: false, reason: `单次最多赠送 ${gift.maxQuantity ?? stockCap} 个。`, maxAllowedQty: stockCap }
   }
-  const actualCost = gift.category === 'bag' ? 0 : gift.unitPrice * quantity
-  if (!Number.isSafeInteger(actualCost) || actualCost < 0 || (actualCost > 0
+  if (gift.allowCustomQuantity === false && !gift.quickQuantities?.includes(quantity)) {
+    return { ok: false, reason: '请使用平台指定的赠送数量。', maxAllowedQty: stockCap }
+  }
+  const totalGold = (gift.priceGold ?? gift.unitPrice * 100) * quantity
+  const actualCost = gift.category === 'bag' ? 0 : totalGold / 100
+  if ((gift.category !== 'bag' && (!Number.isSafeInteger(totalGold) || totalGold <= 0
+    || gift.priceGold === null || (gift.priceGold !== undefined && gift.priceGold / 100 !== gift.unitPrice))) || (actualCost > 0
     && (gift.unitLabel !== balanceUnit || balance === null || !Number.isFinite(balance)))) {
     return { ok: false, reason: '报价或余额异常，请刷新后重试。', maxAllowedQty: stockCap }
   }
   if (actualCost > 0 && balance !== null && actualCost > balance) {
     return {
       ok: false,
-      reason: `余额不足：需消耗 ${actualCost} ${gift.unitLabel}，当前余额 ${balance} ${balanceUnit}。`,
+      reason: '余额不足',
       maxAllowedQty: stockCap,
     }
   }
@@ -264,7 +275,7 @@ export function validateSuperChatDraft(params: {
   balanceCny: number | null
 }): SuperChatValidationResult {
   const trimmed = params.text.trim()
-  const textLength = codePointLength(trimmed)
+  const textLength = trimmed.length
   if (!params.account.signedIn || !params.account.uid) {
     return { ok: false, reason: params.account.reason ?? '请先登录本机 B 站账号后再发送醒目留言。', textLength }
   }
@@ -427,7 +438,7 @@ export function buildDemoGiftContext(roomId: string, accountUid: string): GiftCo
       bagBatchId: 'batch-stick-a',
       bagStock: stickStock,
       bagExpiresLabel: '今日 23:59 到期',
-      bagScopeLabel: '全站直播间可用 · 库存不足不自动补买',
+      bagScopeLabel: '全站直播间可用',
       recent: true,
       quoteVersion: `demo-bag-stick-${stickStock}`,
     },
@@ -442,7 +453,7 @@ export function buildDemoGiftContext(roomId: string, accountUid: string): GiftCo
       bagBatchId: 'batch-heart-b',
       bagStock: heartStock,
       bagExpiresLabel: '3 天后到期',
-      bagScopeLabel: '仅限虚拟主播分区 · 不自动补买',
+      bagScopeLabel: '仅限虚拟主播分区',
       recent: true,
       quoteVersion: `demo-bag-heart-${heartStock}`,
     },
@@ -469,7 +480,7 @@ export function buildDemoGiftContext(roomId: string, accountUid: string): GiftCo
       glyph: 'box',
       quickQuantities: [1, 5, 10],
       maxQuantity: 20,
-      blindboxNote: '盲盒模拟消耗 150 电池/个，不会实际开箱。奖品面值以平台结果为准。',
+      blindboxNote: '模拟开箱 · 奖品面值以平台结果为准',
       recent: true,
       quoteVersion: 'demo-blindbox-v1',
     },
@@ -535,12 +546,15 @@ export function buildDemoSuperChatConfig(roomId: string, accountUid: string): Su
 export async function fetchGiftContext(roomId: string, accountUid: string, session: CommerceSession): Promise<GiftContextData> {
   const bridge = checkedBridge(session)
   if (bridge) {
+    if (!bridge.getGiftContext) throw new Error('桌面端暂不支持礼物目录读取。')
     const data = await bridge.getGiftContext(roomId, accountUid)
-    if (data.mode !== session.mode || roomId !== data.roomId || accountUid !== data.accountUid) {
-      throw new Error('消费预览上下文不符。')
+    if (!isCommerceSessionCurrent(session) || data.mode !== session.mode || roomId !== data.roomId || accountUid !== data.accountUid
+      || (data.pendingOrder && (data.pendingOrder.roomId !== roomId || data.pendingOrder.accountUid !== accountUid))) {
+      throw new Error('消费上下文不符。')
     }
     return data
   }
+  if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
   return buildDemoGiftContext(roomId, accountUid)
 }
 
@@ -548,11 +562,13 @@ export async function submitGiftOrder(
   req: SendGiftRequest,
   meta: { roomName: string; gift: CommerceGiftItem },
   session: CommerceSession,
-): Promise<GiftOrderReceipt> {
+): Promise<GiftOrderReceipt | PreflightFailure> {
   const bridge = checkedBridge(session)
   if (bridge) {
+    if (!bridge.sendGift) throw new Error('桌面端暂不支持赠送。')
     return bridge.sendGift(req)
   }
+  if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
   // Demo idempotency by clientRequestId
   for (const existing of demoGiftOrders.values()) {
     if (existing.clientRequestId === req.clientRequestId && existing.accountUid === req.accountUid && existing.roomId === req.roomId) return existing
@@ -608,8 +624,10 @@ export async function queryGiftOrderStatus(
 ): Promise<GiftOrderReceipt | null> {
   const bridge = checkedBridge(session)
   if (bridge) {
+    if (!bridge.queryGiftOrder) throw new Error('桌面端暂不支持礼物查单。')
     return bridge.queryGiftOrder(orderId, roomId, accountUid)
   }
+  if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
   const existing = demoGiftOrders.get(orderId)
   return existing?.accountUid === accountUid && existing.roomId === roomId ? existing : null
 }
@@ -617,12 +635,15 @@ export async function queryGiftOrderStatus(
 export async function fetchSuperChatConfig(roomId: string, accountUid: string, session: CommerceSession): Promise<SuperChatConfigData> {
   const bridge = checkedBridge(session)
   if (bridge) {
+    if (!bridge.getSuperChatConfig) throw new Error('桌面端暂不支持醒目留言档位读取。')
     const data = await bridge.getSuperChatConfig(roomId, accountUid)
-    if (data.mode !== session.mode || roomId !== data.roomId || accountUid !== data.accountUid) {
-      throw new Error('消费预览上下文不符。')
+    if (!isCommerceSessionCurrent(session) || data.mode !== session.mode || roomId !== data.roomId || accountUid !== data.accountUid
+      || (data.pendingOrder && (data.pendingOrder.roomId !== roomId || data.pendingOrder.accountUid !== accountUid))) {
+      throw new Error('消费上下文不符。')
     }
     return data
   }
+  if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
   return buildDemoSuperChatConfig(roomId, accountUid)
 }
 
@@ -630,11 +651,13 @@ export async function submitSuperChatOrder(
   req: SendSuperChatRequest,
   meta: { roomName: string; tier: SuperChatTierOption },
   session: CommerceSession,
-): Promise<SuperChatOrderReceipt> {
+): Promise<SuperChatOrderReceipt | PreflightFailure> {
   const bridge = checkedBridge(session)
   if (bridge) {
+    if (!bridge.sendSuperChat) throw new Error('桌面端暂不支持醒目留言发送。')
     return bridge.sendSuperChat(req)
   }
+  if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
   for (const existing of demoScOrders.values()) {
     if (existing.clientRequestId === req.clientRequestId && existing.accountUid === req.accountUid && existing.roomId === req.roomId) return existing
   }
@@ -677,8 +700,10 @@ export async function querySuperChatOrderStatus(
 ): Promise<SuperChatOrderReceipt | null> {
   const bridge = checkedBridge(session)
   if (bridge) {
+    if (!bridge.querySuperChatOrder) throw new Error('桌面端暂不支持醒目留言查单。')
     return bridge.querySuperChatOrder(orderId, roomId, accountUid)
   }
+  if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
   const existing = demoScOrders.get(orderId)
   if (!existing || existing.accountUid !== accountUid || existing.roomId !== roomId) return null
   if (existing.status === 'auditing') {

@@ -820,6 +820,7 @@ export function RoomTile(props: Props) {
           <RoomPulseBadge
             pulse={props.pulse}
             roomName={props.room.name}
+            catalogLive={props.room.bili?.live === true}
             onInspect={ev => props.onInspectPulse?.(ev)}
             onDismiss={() => props.onDismissPulse?.()}
           />

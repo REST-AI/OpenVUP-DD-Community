@@ -374,9 +374,17 @@ test('binds live rooms, plays the focused feed, and scopes interactions to the g
     return route.fulfill({ contentType: 'text/event-stream', body: `retry: 60000\n\n${body}` })
   })
 
-  await page.route('**/api/dd/live/engine/stream?*', route => route.fulfill({
-    contentType: 'text/event-stream', body: 'retry: 60000\n\n',
-  }))
+  let sendGifts!: () => void
+  const trigger = new Promise<void>(resolve => { sendGifts = resolve })
+  await page.route('**/api/dd/live/engine/stream?*', async route => {
+    await trigger
+    const events = rooms.map(({ id, name }, index) => ({
+      id: 'gift:' + id, seq: index + 1, roomId: id, roomSessionId: id + ':s1',
+      kind: 'gift', giftName: name + '礼物', quantity: 1, occurredAt: Date.now(),
+      tier: 'S', amountRmb: 500, isPaid: true, text: '送出 ' + name + '礼物 ×1',
+    }))
+    await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' + packet('events', events) })
+  })
   await page.goto('/')
   await page.getByRole('button', { name: '接入 16 路直播' }).click()
   const tile = (name: string) => page.getByRole('article', { name, exact: true })
@@ -415,10 +423,24 @@ test('binds live rooms, plays the focused feed, and scopes interactions to the g
   await mixFocus.setChecked(true)
 
   const grouped = tile('联动甲').locator('[data-collaboration-rooms="7101,7102"]')
+  await expect(grouped).toBeAttached()
+  sendGifts()
+  const dock = grouped.getByTestId('live-gift-dock')
+  await expect(dock).toBeVisible()
   for (const { id, name } of rooms.slice(0, 2)) {
-    await expect(grouped.locator(`.danmaku-flight[data-room="${id}"]`).filter({ hasText: `${name}弹幕` })).toBeAttached()
-    await expect(grouped.locator(`.danmaku-flight[data-room="${id}"]`).filter({ hasText: `${name}礼物` })).toBeAttached()
+    await expect(grouped.locator('.danmaku-flight[data-room="' + id + '"]').filter({ hasText: name + '弹幕' })).toBeAttached()
+    await expect(grouped.locator('.danmaku-flight').filter({ hasText: name + '礼物' })).toHaveCount(0)
   }
+  // Both members route to the same dock. On a narrow focus only one card
+  // fits; dismiss its newest card to reveal the earlier member.
+  const second = dock.getByTestId('live-gift-card').filter({ hasText: '联动乙礼物' })
+  await expect(second).toHaveAttribute('data-room', '7102')
+  if (await dock.getAttribute('data-compact') === 'true') {
+    await expect(dock.getByTestId('live-gift-card')).toHaveCount(1)
+    await second.hover()
+    await second.getByRole('button', { name: '收起 联动乙礼物 提示' }).click()
+  }
+  await expect(dock.getByTestId('live-gift-card').filter({ hasText: '联动甲礼物' })).toHaveAttribute('data-room', '7101')
   await expect(grouped.locator('[data-room="7103"]')).toHaveCount(0)
   await page.getByTestId('sidebar-tab-danmaku').click()
   await expect(page.getByRole('link', { name: '查看联动组互动' })).toHaveAttribute('href', '?view=danmaku&mode=events&rooms=7101%2C7102&follow=0')

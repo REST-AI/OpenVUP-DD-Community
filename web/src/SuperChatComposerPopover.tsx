@@ -1,9 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { AlertTriangle, ExternalLink, Loader2, RefreshCw, User, X } from './icons.tsx'
-import type { ComposerRoom } from './composer-types.ts'
+import { AlertTriangle, Loader2, RefreshCw, User, X } from './icons.tsx'
 import type {
-  CommerceAccountView,
-  SuperChatConfigData,
   SuperChatOrderReceipt,
   SuperChatTierOption,
 } from './commerce-types.ts'
@@ -26,34 +23,35 @@ import {
   type SuperChatDraftEntry,
 } from './commerce-client.ts'
 import { superChatOrders } from './commerce-orders.ts'
-import { CommerceTargetRail } from './CommerceTargetRail.tsx'
+import { CommerceConfirmationTarget, CommerceOrderLink, CommerceTargetRail, orderReference } from './CommerceTargetRail.tsx'
+import { useCommerceContext, useConfirmationGuard, type CommercePanelProps, type ConfirmationIdentity } from './use-commerce-context.ts'
 
-export function SuperChatComposerPopover(props: {
-  account: CommerceAccountView
-  rooms: readonly ComposerRoom[]
-  targetRoomId: string | undefined
-  watchFocusRoomId: string | undefined
-  targetRemoved: boolean
-  onSelectTarget: (biliId: string) => void
-  onClose: () => void
-}) {
+export function SuperChatComposerPopover(props: CommercePanelProps) {
   const session = openCommerceSession()
   const demo = session.mode === 'demo'
-  const [config, setConfig] = createSignal<SuperChatConfigData | null>(null)
-  const [loading, setLoading] = createSignal(false)
-  const [loadError, setLoadError] = createSignal<string | null>(null)
-  const [refreshTick, setRefreshTick] = createSignal(0)
+  const [journalError, setJournalError] = createSignal(false)
+  const canQuery = demo || typeof session.bridge?.querySuperChatOrder === 'function'
+  const canSend = demo || typeof session.bridge?.sendSuperChat === 'function'
 
   const [drafts, setDrafts] = createSignal<Record<string, SuperChatDraftEntry>>(loadSuperChatDrafts(session.mode))
-  const [confirmSnapshot, setConfirmSnapshot] = createSignal<SuperChatConfirmationSnapshot | null>(null)
+  const [confirmSnapshot, setConfirmSnapshot] = createSignal<(SuperChatConfirmationSnapshot & ConfirmationIdentity) | null>(null)
   const [pendingRequestId, setPendingRequestId] = createSignal<string | null>(null)
   const [submitting, setSubmitting] = createSignal(false)
   const [receipt, setReceipt] = createSignal<SuperChatOrderReceipt | null>(null)
 
   let textareaRef: HTMLTextAreaElement | undefined
 
-  const roomPresent = createMemo(() =>
-    !props.targetRemoved && Boolean(props.targetRoomId) && props.rooms.some(r => r.biliId === props.targetRoomId && r.live !== false),
+  const { uid: accountUid, roomPresent, loading, loadError, setLoadError, refresh, data: activeConfig } = useCommerceContext(
+    props, session, fetchSuperChatConfig,
+    () => {
+      setConfirmSnapshot(null)
+      setPendingRequestId(null)
+    },
+    data => {
+      if (data.pendingOrder && !receipt() && !submitting()) {
+        superChatOrders.restore(session.mode, data.pendingOrder)
+      }
+    },
   )
 
   const currentDraftKey = createMemo(() =>
@@ -82,80 +80,40 @@ export function SuperChatComposerPopover(props: {
   }
 
   function patchDraft(patch: Partial<SuperChatDraftEntry>) {
+    setConfirmSnapshot(null)
+    setPendingRequestId(null)
     patchDraftForKey(currentDraftKey(), patch)
   }
 
   // Reopening a panel reattaches to the original request, including its late result.
   createEffect(
-    () => ({ uid: props.account.uid, roomId: props.targetRoomId }),
+    () => ({ uid: accountUid(), roomId: props.targetRoomId }),
     ({ uid, roomId }) => {
       setConfirmSnapshot(null)
       setPendingRequestId(null)
       setReceipt(null)
       setSubmitting(false)
+      setJournalError(false)
       if (!roomId || !uid) return
       return superChatOrders.watch(session.mode, uid, roomId, (next, busy) => {
         setSubmitting(busy)
         setReceipt(next)
-        if (busy && !next) setLoadError('无法读取待核对记录，已阻止提交。')
+        setJournalError(busy && !next)
         if (!next || busy) return
         if ((next.status === 'displaying' || next.status === 'display_ended')
           && currentDraft().text.trim() === next.text) {
           patchDraftForKey(superChatDraftKey(uid, roomId), { text: '' })
         }
-        setRefreshTick(t => t + 1)
+        refresh()
       })
     },
   )
-
-  // Fetch room-authoritative SC tiers & balance
-  createEffect(
-    () => ({
-      roomId: props.targetRoomId,
-      uid: props.account.uid,
-      removed: props.targetRemoved,
-      tick: refreshTick(),
-    }),
-    ({ roomId, uid, removed }) => {
-      if (!roomId || !uid || removed) {
-        setConfig(null)
-        setLoading(false)
-        return
-      }
-      let cancelled = false
-      const prev = config()
-      if (prev && (prev.roomId !== roomId || prev.accountUid !== uid)) {
-        setConfig(null)
-      }
-      setLoading(true)
-      setLoadError(null)
-      void fetchSuperChatConfig(roomId, uid, session).then(data => {
-        if (cancelled) return
-        setConfig(data)
-        setLoading(false)
-        if (data.error) setLoadError(data.error)
-      }).catch(() => {
-        if (cancelled) return
-        setConfig(null)
-        setLoading(false)
-        setLoadError('无法读取当前房间醒目留言档位，请稍后重试。')
-      })
-      return () => { cancelled = true }
-    },
-  )
-
-  const activeConfig = createMemo<SuperChatConfigData | null>(() => {
-    const cfg = config()
-    if (!cfg) return null
-    if (cfg.roomId !== props.targetRoomId || cfg.accountUid !== props.account.uid) return null
-    return cfg
-  })
 
   const activeTier = createMemo<SuperChatTierOption | undefined>(() => {
     const tiers = activeConfig()?.tiers ?? []
     if (!tiers.length) return undefined
     const chosenId = currentDraft().tierId
-    return tiers.find(t => t.id === chosenId) ?? tiers.find(t => !t.unavailableReason) ?? tiers[0]
+    return chosenId ? tiers.find(t => t.id === chosenId) : tiers.find(t => !t.unavailableReason) ?? tiers[0]
   })
 
   const validation = createMemo(() => {
@@ -164,9 +122,13 @@ export function SuperChatComposerPopover(props: {
       return {
         ok: false as const,
         reason: props.account.reason ?? loadError() ?? (loading() ? '正在读取当前房间醒目留言档位…' : '当前房间醒目留言档位尚未就绪。'),
-        textLength: [...currentDraft().text.trim()].length,
+        textLength: currentDraft().text.trim().length,
       }
     }
+    const reason = !cfg.enabled ? cfg.disabledReason ?? '当前直播间未开启醒目留言。'
+      : cfg.sendDisabledReason ?? (!canSend ? '当前连接仅支持浏览档位，暂不能发送醒目留言。'
+        : currentDraft().tierId && !activeTier() ? '草稿所选档位已不可用，请重新选择。' : null)
+    if (reason) return { ok: false as const, reason, textLength: currentDraft().text.trim().length }
     return validateSuperChatDraft({
       account: props.account,
       roomPresent: roomPresent(),
@@ -179,25 +141,22 @@ export function SuperChatComposerPopover(props: {
     })
   })
 
-  const staleConfirmReason = createMemo(() => {
-    const snap = confirmSnapshot()
-    if (!snap) return null
-    const reason = detectSuperChatConfirmationStale(snap, {
+  const staleConfirmReason = useConfirmationGuard(
+    confirmSnapshot, activeConfig, loading, validation,
+    snap => detectSuperChatConfirmationStale(snap, {
       accountUid: props.account.uid,
       roomId: props.targetRoomId,
       roomPresent: roomPresent(),
       tier: activeTier(),
       text: currentDraft().text,
-    })
-    const check = validation()
-    return reason ?? (loading() ? '正在刷新，请稍候。' : !check.ok ? check.reason : null)
-  })
+    }),
+  )
 
   const balanceText = createMemo(() => {
     if (!props.account.signedIn) return '未登录'
     const cfg = activeConfig()
-    if (!cfg || cfg.balanceCny === null) return loading() ? '读取余额…' : '--'
-    return `${demo ? '模拟余额' : '余额'} ¥${cfg.balanceCny.toFixed(1)}`
+    if (!cfg || cfg.balanceCny === null) return loading() ? '读取余额…' : '余额未知'
+    return `${demo ? '模拟余额' : '余额'} ¥${cfg.balanceCny}`
   })
 
   const isLockedByPendingOrder = createMemo(() => {
@@ -206,11 +165,16 @@ export function SuperChatComposerPopover(props: {
   })
 
   function armConfirmation() {
-    if (submitting() || loading() || receipt()) return
+    if (submitting() || loading() || receipt() || confirmSnapshot()) return
     const tier = activeTier()
     if (!tier || !props.targetRoomId || !validation().ok || isLockedByPendingOrder()) return
     setPendingRequestId(createClientRequestId('sc'))
+    const quote = activeConfig()
+    if (!quote) return
     setConfirmSnapshot({
+      anchorUid: quote.anchorUid,
+      canonicalRoomId: quote.canonicalRoomId,
+      balance: quote.balanceCny,
       accountUid: props.account.uid,
       roomId: props.targetRoomId,
       tierId: tier.id,
@@ -228,11 +192,12 @@ export function SuperChatComposerPopover(props: {
     if (receipt() || staleConfirmReason() || !validation().ok) return
     if (!isCommerceSessionCurrent(session)) {
       setConfirmSnapshot(null)
-      setLoadError('消费预览连接已变化，请重新打开面板。')
+      setLoadError(demo ? '消费预览连接已变化，请重新打开面板。' : '消费连接已变化，请重新打开面板。')
       return
     }
-    const requestId = pendingRequestId() ?? createClientRequestId('sc')
-    const roomName = formatCommerceRoomLabel(props.rooms, props.targetRoomId)
+    const requestId = pendingRequestId()
+    if (!requestId) return
+    const roomName = activeConfig()?.anchorName ?? formatCommerceRoomLabel(props.rooms, props.targetRoomId)
 
     const amountLabel = `${tier.currencySymbol}${snap.amount}`
     const uncertain: SuperChatOrderReceipt = {
@@ -246,7 +211,7 @@ export function SuperChatComposerPopover(props: {
       durationLabel: tier.durationLabel,
       text: snap.text,
       status: 'uncertain',
-      message: demo ? '模拟结果待核对，未真实发送或扣费。' : '弱网或代理切换导致未能确认最终状态。为防重复扣费，已禁止重新提交，请先核验原单或打开官方核对入口。',
+      message: demo ? '模拟结果待核对，未真实发送或扣费。' : '弱网或代理切换导致未能确认最终状态。为防重复扣费，已禁止重新提交，请先核对回执或打开官方核对入口。',
       stages: buildSuperChatStages('uncertain', amountLabel),
       officialCheckUrl: demo ? undefined : BILI_OFFICIAL_ORDER_URL,
       updatedAt: Date.now(),
@@ -270,21 +235,21 @@ export function SuperChatComposerPopover(props: {
 
   async function refreshPendingOrder() {
     const current = receipt()
-    if (!current || submitting()) return
+    if (!current || submitting() || !canQuery) return
     if (!isCommerceSessionCurrent(session)) {
-      setLoadError('消费预览连接已变化，请重新打开面板。')
+      setLoadError(demo ? '消费预览连接已变化，请重新打开面板。' : '消费连接已变化，请重新打开面板。')
       return
     }
     try {
       await superChatOrders.run(session.mode, 'query', current, () =>
         querySuperChatOrderStatus(current.orderId, current.roomId, current.accountUid, session))
     } catch {
-      setLoadError('无法核验原单，请稍后重试。')
+      setLoadError('无法核对回执，请稍后重试。')
     }
   }
 
   function handleTextareaKeyDown(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) return
+    if (event.isComposing || event.repeat || event.keyCode === 229) return
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
       armConfirmation()
@@ -308,9 +273,10 @@ export function SuperChatComposerPopover(props: {
           account={props.account}
           rooms={props.rooms}
           targetRoomId={props.targetRoomId}
-          watchFocusRoomId={props.watchFocusRoomId}
+          composerRoomId={props.composerRoomId}
           targetRemoved={props.targetRemoved}
           balanceText={balanceText()}
+          anchorName={activeConfig()?.anchorName}
           mode={session.mode}
           onSelectTarget={biliId => {
             setConfirmSnapshot(null)
@@ -323,7 +289,7 @@ export function SuperChatComposerPopover(props: {
             class="icon-button commerce-mini-icon"
             aria-label="刷新醒目留言档位"
             title="刷新档位"
-            onClick={() => setRefreshTick(t => t + 1)}
+            onClick={refresh}
           >
             <RefreshCw size={12} strokeWidth={1.9} class={loading() ? 'is-spinning' : undefined} />
           </button>
@@ -339,6 +305,15 @@ export function SuperChatComposerPopover(props: {
         </div>
       </div>
 
+      <Show when={journalError()}>
+        <div class="commerce-inline-banner is-error" role="alert">
+          无法读取待核对记录，已阻止提交。
+          <CommerceOrderLink openOfficialOrders={session.bridge?.openOfficialOrders} onError={setLoadError} />
+        </div>
+      </Show>
+      <Show when={activeConfig()?.warning}>
+        {warning => <div class="commerce-inline-banner" role="status">{warning()}</div>}
+      </Show>
       <Show when={loadError()}>
         {err => <div class="commerce-inline-banner is-error" role="alert">{err()}</div>}
       </Show>
@@ -355,11 +330,12 @@ export function SuperChatComposerPopover(props: {
                 {src => <img src={src()} alt="" referrerpolicy="no-referrer" />}
               </Show>
             </span>
-            <span class="sc-direct-name">{props.account.name}</span>
+            <span class="sc-direct-name" title={props.account.name}>{props.account.name}</span>
             <span class="sc-direct-hint">{demo ? '本地预览 · 不会发到直播间' : '预览 · 实际以平台审核为准'}</span>
           </div>
           <span class="sc-direct-price mono" data-testid="sc-preview-amount">
-            {activeTier() ? `${activeTier()!.currencySymbol}${activeTier()!.amount}` : '--'}
+            {isLockedByPendingOrder() ? `${receipt()!.currencySymbol}${receipt()!.amount}`
+              : activeTier() ? `${activeTier()!.currencySymbol}${activeTier()!.amount}` : '—'}
           </span>
         </div>
 
@@ -368,8 +344,8 @@ export function SuperChatComposerPopover(props: {
           class="sc-direct-textarea"
           aria-label="醒目留言正文"
           placeholder="直接在此撰写醒目留言（Enter 换行，⌘/Ctrl+Enter 核对发送）…"
-          value={currentDraft().text}
-          readonly={isLockedByPendingOrder() || submitting()}
+          value={isLockedByPendingOrder() ? receipt()!.text : currentDraft().text}
+          readonly={!currentDraftKey() || isLockedByPendingOrder() || submitting()}
           data-testid="sc-textarea"
           onInput={e => {
             patchDraft({ text: e.currentTarget.value })
@@ -379,7 +355,7 @@ export function SuperChatComposerPopover(props: {
 
         <div class="sc-direct-foot">
           <span data-testid="sc-duration-hint">
-            {activeTier()
+            {isLockedByPendingOrder() ? `原单预计展示 ${receipt()!.durationLabel}` : activeTier()
               ? `预计展示 ${activeTier()!.durationLabel}（按当前房间档位）`
               : loading()
                 ? '读取房间档位…'
@@ -389,7 +365,7 @@ export function SuperChatComposerPopover(props: {
             class={['mono', { 'is-over': Boolean(activeTier() && validation().textLength > activeTier()!.maxLength) }]}
             data-testid="sc-char-count"
           >
-            {validation().textLength}/{activeTier()?.maxLength ?? 0}
+            {isLockedByPendingOrder() ? `${receipt()!.text.length} 字` : `${validation().textLength}/${activeTier()?.maxLength || '—'}`}
           </span>
         </div>
       </div>
@@ -401,7 +377,7 @@ export function SuperChatComposerPopover(props: {
           fallback={(
             <div class="gift-shelf-empty" role="status">
               <Show when={loading()}><Loader2 size={13} class="is-spinning" aria-hidden="true" /></Show>
-              <span>{loading() ? '读取当前房间可用档位…' : props.account.reason ?? '暂无可用档位'}</span>
+              <span>{loading() ? '读取当前房间可用档位…' : loadError() ? '无法读取档位' : activeConfig()?.disabledReason ?? '当前房间暂无可用档位'}</span>
             </div>
           )}
         >
@@ -444,7 +420,8 @@ export function SuperChatComposerPopover(props: {
               <div class="sc-footer-row">
                 <div class="sc-footer-note">
                   <Show
-                    when={!validation().ok && (currentDraft().text.length > 0 || !props.account.signedIn || props.targetRemoved || !(activeConfig()?.enabled ?? true))}
+                    when={!validation().ok && (currentDraft().text.length > 0 || !props.account.signedIn || props.targetRemoved
+                      || !canSend || activeConfig()?.sendDisabledReason || activeTier()?.unavailableReason || !(activeConfig()?.enabled ?? true))}
                     fallback={(
                       <span class="sc-draft-isolation-note" data-testid="sc-draft-isolation">
                         草稿按 {props.account.name} × {props.targetRoomId ?? '--'} 独立保存
@@ -481,12 +458,16 @@ export function SuperChatComposerPopover(props: {
                     when={staleConfirmReason()}
                     fallback={(
                       <>
+                        <CommerceConfirmationTarget
+                          account={props.account}
+                          rooms={props.rooms}
+                          roomId={snap().roomId}
+                          quote={activeConfig()}
+                          balance={balanceText()}
+                          demo={demo}
+                        />
                         <span>
-                          <strong>{props.account.name}</strong> → <strong>{formatCommerceRoomLabel(props.rooms, snap().roomId)}</strong>
-                          <span class="mono"> ({snap().roomId})</span>
-                        </span>
-                        <span>
-                          档位 <strong class="mono">{activeTier()?.currencySymbol}{snap().amount}</strong> · 预计 {activeTier()?.durationLabel} · 正文 <strong class="mono">{validation().textLength}</strong> 字（切焦不改投）
+                          {demo ? '档位' : '实际消耗'} <strong class="mono">{activeTier()?.currencySymbol}{snap().amount}</strong> · 预计 {activeTier()?.durationLabel} · 正文 <strong class="mono">{validation().textLength}</strong> 字（切焦不改投）
                         </span>
                       </>
                     )}
@@ -550,30 +531,24 @@ export function SuperChatComposerPopover(props: {
               'is-error': cur().status === 'rejected' || cur().status === 'uncertain',
               'is-ok': cur().status === 'displaying' || cur().status === 'display_ended',
             }]}>
-              <span class="mono">[{cur().orderId}]</span> {submitting() ? '等待原单回执，请勿重复提交。' : cur().message}
+              <span class="mono">[{demo ? cur().orderId : orderReference(cur())}]</span> {submitting() ? '等待原单回执，请勿重复提交。' : cur().message}
             </div>
 
             <div class="commerce-receipt-actions">
-              <Show when={cur().status === 'auditing' || cur().status === 'uncertain'}>
+              <Show when={isLockedByPendingOrder() || (!demo && ['displaying', 'display_ended', 'recalled'].includes(cur().status))}>
                 <button
                   type="button"
                   class="quiet-button"
-                  disabled={submitting()}
+                  disabled={submitting() || !canQuery}
+                  title={canQuery ? undefined : '当前连接不支持核对回执，请前往官方核对。'}
                   data-testid="sc-query-order-btn"
                   onClick={() => void refreshPendingOrder()}
                 >
-                  {submitting() ? '核验中…' : demo ? '模拟核验' : '核验原单'}
+                  {!canQuery ? '暂不能核验' : submitting() ? '核验中…' : demo ? '模拟核验' : '核对回执'}
                 </button>
               </Show>
-              <Show when={cur().officialCheckUrl?.startsWith('https://link.bilibili.com/') && (cur().status === 'rejected' || cur().status === 'uncertain' || cur().status === 'recalled')}>
-                <a
-                  class="quiet-button commerce-ext-link"
-                  href={cur().officialCheckUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  官方核对入口 <ExternalLink size={11} aria-hidden="true" />
-                </a>
+              <Show when={!demo}>
+                <CommerceOrderLink openOfficialOrders={session.bridge?.openOfficialOrders} onError={setLoadError} />
               </Show>
               <Show when={cur().status === 'revise_required'}>
                 <button
@@ -592,6 +567,7 @@ export function SuperChatComposerPopover(props: {
                 <button
                   type="button"
                   class="add-button commerce-primary-btn"
+                  disabled={submitting()}
                   data-testid="sc-receipt-dismiss"
                   onClick={() => setReceipt(null)}
                 >

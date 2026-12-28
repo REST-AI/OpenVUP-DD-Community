@@ -28,7 +28,7 @@ const maxActive = 180
 const verticalSpace = { normal: 17, more: 9, overlap: 9 }
 
 function isPriority(item: FlowItem): boolean {
-  return Boolean(item.gift || item.own || item.message.amount !== undefined)
+  return Boolean(item.own || item.message.amount !== undefined)
 }
 
 export class FlowTracks {

@@ -1,5 +1,7 @@
+import { displayEvent, foldEventsWithGiftCombos } from '../src/gift-display.ts'
 import {
   eventValueRmb,
+  isFreeGift,
   parseSpotlightQuery,
   type DDEvent,
   type DDEventKind,
@@ -52,6 +54,9 @@ export type DDSearchOptions = {
   kinds?: readonly DDEventKind[]
   minAmount?: number
   uid?: string
+  /** Display-only search. Raw ledger, context, and UID exports stay per transaction. */
+  groupGifts?: boolean
+  foldFreeGifts?: boolean
   beforeSeq?: number
   limit?: number
   highlightUids?: ReadonlySet<string>
@@ -78,9 +83,13 @@ export function createEventQueries(index: {
       ? (parsed.minAmount !== undefined ? Math.max(options.minAmount, parsed.minAmount) : options.minAmount)
       : parsed.minAmount
     const roomSet = options.rooms?.length ? new Set(options.rooms) : undefined
-    const kindSet = (options.kinds?.length || parsed.kinds?.length)
-      ? new Set<DDEventKind>([...(options.kinds ?? []), ...(parsed.kinds ?? [])])
-      : undefined
+    // A keyword can narrow an active category, never broaden the Gift tab
+    // to unrelated messages. Keep the legacy ungrouped API's union semantics.
+    const kinds = options.groupGifts && options.kinds?.length && parsed.kinds?.length
+      ? options.kinds.filter(kind => parsed.kinds!.includes(kind))
+      : [...(options.kinds ?? []), ...(parsed.kinds ?? [])]
+    if (!kinds.length && options.kinds?.length) return { items: [], totalMatched: 0, hasMore: false }
+    const kindSet = kinds.length ? new Set<DDEventKind>(kinds) : undefined
     const tierSet = (options.tiers?.length || parsed.tiers?.length)
       ? new Set<DDValueTier>([...(options.tiers ?? []), ...(parsed.tiers ?? [])])
       : undefined
@@ -89,15 +98,17 @@ export function createEventQueries(index: {
     const needles = parsed.keywords.map(k => k.toLowerCase())
     const roomQueryNeedle = parsed.roomQuery?.toLowerCase()
 
-    // Choose optimal index scan source
+    const groupGifts = options.groupGifts && (!kindSet || kindSet.has('gift'))
+    // A combo may exceed a threshold which none of its individual payments met.
+    // Gather the full retained room history before paging grouped rows.
     let candidates: DDEvent[]
-    if (targetUid) {
+    if (targetUid && !groupGifts) {
       candidates = recentForUid(targetUid)?.slice() ?? []
-    } else if (
+    } else if (!groupGifts && (
       (minAmount !== undefined && minAmount > 0)
       || (tierSet && !tierSet.has('C'))
       || (kindSet?.size === 1 && kindSet.has('superchat'))
-    ) {
+    )) {
       candidates = valueLedger.slice()
     } else {
       // Merge per-room buffers + valueLedger deduplicated by seq, ordered newest-first
@@ -123,6 +134,11 @@ export function createEventQueries(index: {
       candidates = merged
     }
 
+    if (groupGifts) {
+      const scoped = candidates.filter(ev => (!targetUid || ev.senderUid === targetUid)
+        && (!kindSet || kindSet.has(ev.kind)))
+      candidates = foldEventsWithGiftCombos(scoped, { reconciled: true }).map(displayEvent)
+    }
     const matched: DDEvent[] = []
     let totalMatched = 0
     for (const rawEv of candidates) {
@@ -133,6 +149,7 @@ export function createEventQueries(index: {
       if (targetUid && ev.senderUid !== targetUid) continue
       if (minAmount !== undefined && eventValueRmb(ev) < minAmount) continue
       if (kindSet && !kindSet.has(ev.kind)) continue
+      if (options.foldFreeGifts && isFreeGift(ev)) continue
       if (tierSet && !tierSet.has(ev.tier)) continue
       if (needles.length) {
         const hay = `${ev.titleChange ? '改标题 更新标题 标题变更 ' : ''}${ev.text}\n${ev.sender ?? ''}\n${ev.senderUid ?? ''}\n${ev.giftName ?? ''}\n${ev.blindBoxName ?? ''}\n${ev.roomId}`.toLowerCase()

@@ -88,6 +88,7 @@ export type DesktopDanmakuTextLimitResult =
     }
 
 export type DesktopAccountBridge = {
+  readonly commerce?: import('./commerce-types.ts').DesktopCommerceBridge
   openDanmaku?: (ticket: string) => Promise<void>
   status: () => Promise<DesktopAccountStatus>
   followings: () => Promise<DesktopFollowingsResult>

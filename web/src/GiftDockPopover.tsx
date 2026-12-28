@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import {
   AlertTriangle,
   Check,
-  ExternalLink,
   Flower,
   Heart,
   Loader2,
@@ -16,11 +15,8 @@ import {
   Star,
   X,
 } from './icons.tsx'
-import type { ComposerRoom } from './composer-types.ts'
 import type {
-  CommerceAccountView,
   CommerceGiftItem,
-  GiftContextData,
   GiftGlyphKind,
   GiftOrderReceipt,
 } from './commerce-types.ts'
@@ -40,9 +36,48 @@ import {
   type GiftConfirmationSnapshot,
 } from './commerce-client.ts'
 import { giftOrders } from './commerce-orders.ts'
-import { CommerceTargetRail } from './CommerceTargetRail.tsx'
+import { CommerceConfirmationTarget, CommerceOrderLink, CommerceTargetRail, orderReference } from './CommerceTargetRail.tsx'
+import { useCommerceContext, useConfirmationGuard, type CommercePanelProps, type ConfirmationIdentity } from './use-commerce-context.ts'
 
 type GiftFilterTab = 'all' | 'bag' | 'blindbox' | 'fav'
+
+function quantityCap(gift: CommerceGiftItem) {
+  return Math.min(gift.maxQuantity ?? Infinity, gift.category === 'bag' ? gift.bagStock ?? 0 : Infinity)
+}
+
+function allowedPresets(gift: CommerceGiftItem) {
+  const cap = quantityCap(gift)
+  return (gift.quickQuantities ?? []).filter(q => q > 0 && q <= cap).sort((a, b) => a - b)
+}
+
+function defaultQuantity(gift?: CommerceGiftItem) {
+  return gift?.allowCustomQuantity === false ? allowedPresets(gift)[0] ?? 1 : 1
+}
+
+function bagExpiry(gift: CommerceGiftItem) {
+  if (gift.bagExpiresLabel) return gift.bagExpiresLabel
+  if (!gift.bagExpiresAt) return '有效期未知'
+  return new Date(gift.bagExpiresAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' }) + ' 到期'
+}
+
+function giftLimit(gift: CommerceGiftItem) {
+  return gift.maxQuantity ? `单次最多 ${gift.maxQuantity} 个` : '数量限制未知'
+}
+
+function giftDescription(gift: CommerceGiftItem) {
+  return [
+    gift.platformGiftId && `#${gift.platformGiftId}`,
+    gift.categoryLabel ?? (gift.platformGiftId ? '分类未知' : undefined),
+    gift.priceGold !== null && gift.cnyPerUnit && `¥${Number((gift.unitPrice * gift.cnyPerUnit).toFixed(3))}/个`,
+    giftLimit(gift),
+    gift.unavailableReason,
+  ].filter(Boolean).join(' · ')
+}
+
+function giftCost(gift: CommerceGiftItem, quantity: number) {
+  return gift.category === 'bag' ? 0 : gift.unitLabel === '电池' && typeof gift.priceGold === 'number'
+    ? gift.priceGold * quantity / 100 : gift.unitPrice * quantity
+}
 
 function GiftGlyph(props: { kind: GiftGlyphKind }) {
   switch (props.kind) {
@@ -62,21 +97,12 @@ function GiftGlyph(props: { kind: GiftGlyphKind }) {
   }
 }
 
-export function GiftDockPopover(props: {
-  account: CommerceAccountView
-  rooms: readonly ComposerRoom[]
-  targetRoomId: string | undefined
-  watchFocusRoomId: string | undefined
-  targetRemoved: boolean
-  onSelectTarget: (biliId: string) => void
-  onClose: () => void
-}) {
+export function GiftDockPopover(props: CommercePanelProps) {
   const session = openCommerceSession()
   const demo = session.mode === 'demo'
-  const [context, setContext] = createSignal<GiftContextData | null>(null)
-  const [loading, setLoading] = createSignal(false)
-  const [loadError, setLoadError] = createSignal<string | null>(null)
-  const [refreshTick, setRefreshTick] = createSignal(0)
+  const [journalError, setJournalError] = createSignal(false)
+  const canQuery = demo || typeof session.bridge?.queryGiftOrder === 'function'
+  const canSend = demo || typeof session.bridge?.sendGift === 'function'
 
   const [filterTab, setFilterTab] = createSignal<GiftFilterTab>('all')
   const [cheapOnly, setCheapOnly] = createSignal(false)
@@ -86,84 +112,65 @@ export function GiftDockPopover(props: {
 
   const [selectedGiftId, setSelectedGiftId] = createSignal<string>('')
   const [quantity, setQuantity] = createSignal(1)
-  const [confirmSnapshot, setConfirmSnapshot] = createSignal<GiftConfirmationSnapshot | null>(null)
+  const [confirmSnapshot, setConfirmSnapshot] = createSignal<(GiftConfirmationSnapshot & ConfirmationIdentity) | null>(null)
   const [submitting, setSubmitting] = createSignal(false)
   const [pendingRequestId, setPendingRequestId] = createSignal<string | null>(null)
   const [receipt, setReceipt] = createSignal<GiftOrderReceipt | null>(null)
 
-  const roomPresent = createMemo(() =>
-    !props.targetRemoved && Boolean(props.targetRoomId) && props.rooms.some(r => r.biliId === props.targetRoomId && r.live !== false),
+  const { uid: accountUid, roomPresent, loading, loadError, setLoadError, refresh, data: activeContext } = useCommerceContext(
+    props, session, fetchGiftContext,
+    () => {
+      setConfirmSnapshot(null)
+      setPendingRequestId(null)
+      setSelectedGiftId('')
+      setQuantity(1)
+    },
+    data => {
+      if (data.pendingOrder && !receipt() && !submitting()) {
+        giftOrders.restore(session.mode, data.pendingOrder)
+      }
+      if (!data.items.some(item => item.id === selectedGiftId())) {
+        const first = data.items.find(item => !item.unavailableReason) ?? data.items[0]
+        setSelectedGiftId(first?.id ?? '')
+        setQuantity(defaultQuantity(first))
+      }
+    },
   )
 
   // Reopening a panel reattaches to the original request, including its late result.
   createEffect(
-    () => ({ uid: props.account.uid, roomId: props.targetRoomId }),
+    () => ({ uid: accountUid(), roomId: props.targetRoomId }),
     ({ uid, roomId }) => {
       setConfirmSnapshot(null)
       setPendingRequestId(null)
       setReceipt(null)
       setSubmitting(false)
+      setJournalError(false)
       if (!roomId || !uid) return
       return giftOrders.watch(session.mode, uid, roomId, (next, busy) => {
         setSubmitting(busy)
         setReceipt(next)
-        if (busy && !next) setLoadError('无法读取待核对记录，已阻止提交。')
-        if (next && !busy) setRefreshTick(t => t + 1)
+        setJournalError(busy && !next)
+        if (next && !busy) refresh()
       })
     },
   )
-
-  // Load room gift catalog & bag whenever target room or account changes
-  createEffect(
-    () => ({
-      roomId: props.targetRoomId,
-      uid: props.account.uid,
-      removed: props.targetRemoved,
-      tick: refreshTick(),
-    }),
-    ({ roomId, uid, removed }) => {
-      if (!roomId || !uid || removed) {
-        setContext(null)
-        setLoading(false)
-        return
-      }
-      let cancelled = false
-      const prev = context()
-      if (prev && (prev.roomId !== roomId || prev.accountUid !== uid)) {
-        setContext(null)
-      }
-      setLoading(true)
-      setLoadError(null)
-      void fetchGiftContext(roomId, uid, session).then(data => {
-        if (cancelled) return
-        setContext(data)
-        setLoading(false)
-        if (data.error) setLoadError(data.error)
-        if (!data.items.some(item => item.id === selectedGiftId()) && data.items.length > 0) {
-          const firstAvailable = data.items.find(item => !item.unavailableReason) ?? data.items[0]
-          setSelectedGiftId(firstAvailable.id)
-          setQuantity(1)
-        }
-      }).catch(() => {
-        if (cancelled) return
-        setContext(null)
-        setLoading(false)
-        setLoadError('无法加载当前房间礼物目录，请稍后重试。')
-      })
-      return () => { cancelled = true }
-    },
-  )
-
-  const activeContext = createMemo<GiftContextData | null>(() => {
-    const ctx = context()
-    if (!ctx) return null
-    if (ctx.roomId !== props.targetRoomId || ctx.accountUid !== props.account.uid) return null
-    return ctx
-  })
 
   const bagCount = createMemo(() =>
     (activeContext()?.items ?? []).filter(item => item.category === 'bag' && (item.bagStock ?? 0) > 0).length,
   )
+
+  const emptyShelf = createMemo(() => {
+    const ctx = activeContext()
+    if (!ctx) return '礼物目录不可用'
+    if (filterTab() === 'bag') {
+      if (!props.account.signedIn) return '登录后可查看背包'
+      if (!ctx.items.some(item => item.category === 'bag')) {
+        return ctx.warning ? '暂无可用背包礼物' : '背包为空'
+      }
+    }
+    return ctx.items.length ? '没有匹配的礼物' : '当前房间暂无礼物'
+  })
 
   const filteredItems = createMemo(() => {
     const items = activeContext()?.items ?? []
@@ -174,11 +181,9 @@ export function GiftDockPopover(props: {
       if (tab === 'bag' && item.category !== 'bag') return false
       if (tab === 'blindbox' && item.category !== 'blindbox') return false
       if (tab === 'fav' && !favs.has(item.id) && !item.recent) return false
-      if (cheapOnly() && item.unitPrice > 50) return false
-      if (query && !item.name.toLowerCase().includes(query) && !(item.bagScopeLabel?.toLowerCase().includes(query))) {
-        return false
-      }
-      return true
+      if (cheapOnly() && (item.unitPrice > 50 || item.priceGold === null)) return false
+      return !query || [item.name, item.platformGiftId, item.categoryLabel, item.bagScopeLabel, item.bagBatchId]
+        .some(value => value?.toLowerCase().includes(query))
     })
   })
 
@@ -191,8 +196,11 @@ export function GiftDockPopover(props: {
     () => selectedGift(),
     gift => {
       if (!gift) return
-      const cap = gift.category === 'bag' ? Math.max(1, gift.bagStock ?? 0) : (gift.maxQuantity ?? 999)
-      if (quantity() > cap) setQuantity(cap)
+      const cap = quantityCap(gift)
+      setQuantity(current => {
+        if (gift.allowCustomQuantity === false && !allowedPresets(gift).includes(current)) return defaultQuantity(gift)
+        return Math.max(1, Math.min(cap, current))
+      })
     },
   )
 
@@ -201,9 +209,12 @@ export function GiftDockPopover(props: {
     if (!ctx || ctx.error) {
       return {
         ok: false as const,
-        reason: props.account.reason ?? loadError() ?? (loading() ? '正在读取当前房间礼物目录…' : '当前房间礼物目录尚未就绪。'),
+        reason: props.account.reason ?? loadError() ?? (loading() ? '正在读取礼物…' : '当前房间礼物目录尚未就绪。'),
         maxAllowedQty: 1,
       }
+    }
+    if (ctx.sendDisabledReason || !canSend) {
+      return { ok: false as const, reason: ctx.sendDisabledReason ?? '当前连接仅支持浏览礼物，暂不能赠送。', maxAllowedQty: 1 }
     }
     return validateGiftSelection({
       account: props.account,
@@ -212,28 +223,31 @@ export function GiftDockPopover(props: {
       gift: selectedGift(),
       quantity: quantity(),
       balance: ctx.balance ?? null,
-      balanceUnit: ctx.balanceUnit ?? '电池',
+      balanceUnit: ctx.balanceUnit,
     })
   })
 
-  const staleConfirmReason = createMemo(() => {
-    const snap = confirmSnapshot()
-    if (!snap) return null
-    const reason = detectGiftConfirmationStale(snap, {
+  const blockReason = createMemo(() => {
+    const result = validation()
+    if (result.ok || !selectedGift() || result.reason === loadError()) return null
+    return result.reason
+  })
+
+  const staleConfirmReason = useConfirmationGuard(
+    confirmSnapshot, activeContext, loading, validation,
+    snap => detectGiftConfirmationStale(snap, {
       accountUid: props.account.uid,
       roomId: props.targetRoomId,
       roomPresent: roomPresent(),
       gift: selectedGift(),
       quantity: quantity(),
-    })
-    const check = validation()
-    return reason ?? (loading() ? '正在刷新，请稍候。' : !check.ok ? check.reason : null)
-  })
+    }),
+  )
 
   const balanceText = createMemo(() => {
     if (!props.account.signedIn) return '未登录'
     const ctx = activeContext()
-    if (!ctx || ctx.balance === null) return loading() ? '读取余额…' : '--'
+    if (!ctx || ctx.balance === null) return loading() ? '读取余额…' : '余额未知'
     return `${demo ? '模拟余额' : '余额'} ${ctx.balance} ${ctx.balanceUnit}`
   })
 
@@ -249,11 +263,16 @@ export function GiftDockPopover(props: {
   }
 
   function armConfirmation() {
-    if (submitting() || loading() || receipt()) return
+    if (submitting() || loading() || receipt() || confirmSnapshot()) return
     const gift = selectedGift()
     if (!gift || !props.targetRoomId || !validation().ok) return
     setPendingRequestId(createClientRequestId('gift'))
+    const quote = activeContext()
+    if (!quote) return
     setConfirmSnapshot({
+      anchorUid: quote.anchorUid,
+      canonicalRoomId: quote.canonicalRoomId,
+      balance: quote.balance,
       accountUid: props.account.uid,
       roomId: props.targetRoomId,
       giftId: gift.id,
@@ -274,17 +293,18 @@ export function GiftDockPopover(props: {
     if (!snap || !gift || !props.targetRoomId) return
     if (gift.bagExpiresAt !== undefined && !(gift.bagExpiresAt > Date.now())) {
       setConfirmSnapshot(null)
-      setRefreshTick(t => t + 1)
+      refresh()
       return
     }
     if (receipt() || staleConfirmReason() || !validation().ok) return
     if (!isCommerceSessionCurrent(session)) {
       setConfirmSnapshot(null)
-      setLoadError('消费预览连接已变化，请重新打开面板。')
+      setLoadError(demo ? '消费预览连接已变化，请重新打开面板。' : '消费连接已变化，请重新打开面板。')
       return
     }
-    const requestId = pendingRequestId() ?? createClientRequestId('gift')
-    const roomName = formatCommerceRoomLabel(props.rooms, props.targetRoomId)
+    const requestId = pendingRequestId()
+    if (!requestId) return
+    const roomName = activeContext()?.anchorName ?? formatCommerceRoomLabel(props.rooms, props.targetRoomId)
 
     const uncertain: GiftOrderReceipt = {
       orderId: requestId,
@@ -295,11 +315,11 @@ export function GiftDockPopover(props: {
       giftId: snap.giftId,
       giftName: gift.name,
       quantity: snap.quantity,
-      actualCost: gift.category === 'bag' ? 0 : gift.unitPrice * snap.quantity,
+      actualCost: giftCost(gift, snap.quantity),
       unitLabel: gift.unitLabel,
       isBag: gift.category === 'bag',
       status: 'uncertain',
-      message: demo ? '模拟结果待核对，未真实发送或扣费。' : '网络中断或超时，无法确认扣费结果。已禁止重复赠送，请先查询原单或前往官方记录核对。',
+      message: demo ? '模拟结果待核对，未真实发送或扣费。' : '网络中断或超时，无法确认扣费结果。已禁止重复赠送，请查看本机记录并核对官方消费记录。',
       officialCheckUrl: demo ? undefined : BILI_OFFICIAL_ORDER_URL,
       updatedAt: Date.now(),
     }
@@ -323,32 +343,48 @@ export function GiftDockPopover(props: {
 
   async function refreshPendingOrder() {
     const current = receipt()
-    if (!current || submitting()) return
+    if (!current || submitting() || !canQuery) return
     if (!isCommerceSessionCurrent(session)) {
-      setLoadError('消费预览连接已变化，请重新打开面板。')
+      setLoadError(demo ? '消费预览连接已变化，请重新打开面板。' : '消费连接已变化，请重新打开面板。')
       return
     }
     try {
       await giftOrders.run(session.mode, 'query', current, () =>
         queryGiftOrderStatus(current.orderId, current.roomId, current.accountUid, session))
     } catch {
-      setLoadError('无法核验原单，请稍后重试。')
+      setLoadError('无法读取本机回执，请核对官方消费记录。')
     }
+  }
+
+  function chooseGift(item: CommerceGiftItem) {
+    setSelectedGiftId(item.id)
+    setQuantity(defaultQuantity(item))
+    setConfirmSnapshot(null)
   }
 
   const quickQuantities = createMemo(() => {
     const gift = selectedGift()
-    const base = gift?.quickQuantities ?? [1, 5, 10]
-    const cap = gift?.category === 'bag' ? (gift.bagStock ?? 0) : (gift?.maxQuantity ?? 999)
-    return base.filter(q => q <= cap)
+    return gift ? allowedPresets(gift) : []
   })
+
+  function step(direction: 1 | -1) {
+    const gift = selectedGift()
+    if (!gift) return quantity()
+    if (gift.allowCustomQuantity === false) {
+      const presets = quickQuantities()
+      return presets[presets.indexOf(quantity()) + direction] ?? quantity()
+    }
+    return direction === -1 ? Math.max(1, quantity() - 1)
+      : quantity() < validation().maxAllowedQty ? quantity() + 1 : quantity()
+  }
 
   const actualCostLabel = createMemo(() => {
     const gift = selectedGift()
     if (!gift) return ''
     if (gift.category === 'bag') return `背包 ×${quantity()}`
-    const total = gift.unitPrice * quantity()
-    const cny = gift.cnyPerUnit ? `（¥${(total * gift.cnyPerUnit).toFixed(1)}）` : ''
+    if (gift.priceGold === null) return '价格未知'
+    const total = giftCost(gift, quantity())
+    const cny = gift.cnyPerUnit ? `（¥${Number((total * gift.cnyPerUnit).toFixed(3))}）` : ''
     return `${total} ${gift.unitLabel}${cny}`
   })
 
@@ -367,9 +403,10 @@ export function GiftDockPopover(props: {
           account={props.account}
           rooms={props.rooms}
           targetRoomId={props.targetRoomId}
-          watchFocusRoomId={props.watchFocusRoomId}
+          composerRoomId={props.composerRoomId}
           targetRemoved={props.targetRemoved}
           balanceText={balanceText()}
+          anchorName={activeContext()?.anchorName}
           mode={session.mode}
           onSelectTarget={biliId => {
             setConfirmSnapshot(null)
@@ -437,7 +474,7 @@ export function GiftDockPopover(props: {
             class={['commerce-chip-btn', { 'is-active': cheapOnly() }]}
             aria-pressed={cheapOnly() ? 'true' : 'false'}
             data-testid="gift-filter-cheap"
-            onClick={() => setCheapOnly(v => !v)}
+            onClick={() => { setCheapOnly(v => !v); setConfirmSnapshot(null) }}
           >
             ≤50
           </button>
@@ -462,9 +499,9 @@ export function GiftDockPopover(props: {
               <input
                 type="search"
                 aria-label="搜索礼物名称"
-                placeholder="搜礼物…"
+                placeholder="名称、ID、分类…"
                 value={searchQuery()}
-                onInput={e => setSearchQuery(e.currentTarget.value)}
+                onInput={e => { setSearchQuery(e.currentTarget.value); setConfirmSnapshot(null) }}
               />
               <button
                 type="button"
@@ -482,13 +519,22 @@ export function GiftDockPopover(props: {
             class="icon-button commerce-mini-icon"
             aria-label="刷新礼物与背包"
             title="刷新"
-            onClick={() => setRefreshTick(t => t + 1)}
+            onClick={refresh}
           >
             <RefreshCw size={12} strokeWidth={1.9} class={loading() ? 'is-spinning' : undefined} />
           </button>
         </div>
       </div>
 
+      <Show when={journalError()}>
+        <div class="commerce-inline-banner is-error" role="alert">
+          无法读取待核对记录，已阻止提交。
+          <CommerceOrderLink openOfficialOrders={session.bridge?.openOfficialOrders} onError={setLoadError} />
+        </div>
+      </Show>
+      <Show when={activeContext()?.warning}>
+        {warning => <div class="commerce-inline-banner" role="status">{warning()}</div>}
+      </Show>
       <Show when={loadError()}>
         {err => <div class="commerce-inline-banner is-error" role="alert">{err()}</div>}
       </Show>
@@ -499,16 +545,21 @@ export function GiftDockPopover(props: {
           fallback={(
             <div class="gift-shelf-empty" role="status">
               <Loader2 size={14} class="is-spinning" aria-hidden="true" />
-              <span>正在读取当前房间礼物目录…</span>
+              <span>正在读取礼物…</span>
             </div>
           )}
         >
           <Show
             when={filteredItems().length > 0}
-            fallback={<div class="gift-shelf-empty" role="status">当前筛选下暂无可用礼物</div>}
+            fallback={(
+              <Show when={!loadError()}>
+                <div class="gift-shelf-empty" role="status">{emptyShelf()}</div>
+              </Show>
+            )}
           >
             <For each={filteredItems()}>
               {item => {
+                const description = giftDescription(item)
                 const isSelected = () => selectedGift()?.id === item.id
                 const isFav = () => favorites().has(item.id)
                 const isUnavailable = () => Boolean(item.unavailableReason) || (item.category === 'bag' && (item.bagStock ?? 0) <= 0)
@@ -528,17 +579,13 @@ export function GiftDockPopover(props: {
                       },
                     ]}
                     data-testid={`gift-card-${item.id}`}
-                    onClick={() => {
-                      setSelectedGiftId(item.id)
-                      setQuantity(1)
-                      setConfirmSnapshot(null)
-                    }}
+                    title={`${item.name} · ${description}`}
+                    aria-description={description}
+                    onClick={() => chooseGift(item)}
                     onKeyDown={e => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault()
-                        setSelectedGiftId(item.id)
-                        setQuantity(1)
-                        setConfirmSnapshot(null)
+                        chooseGift(item)
                       }
                     }}
                   >
@@ -551,6 +598,9 @@ export function GiftDockPopover(props: {
                           {url => <img src={url()} alt="" referrerpolicy="no-referrer" />}
                         </Show>
                       </span>
+                      <Show when={isUnavailable()}>
+                        <span class="gift-card-sub">不可用</span>
+                      </Show>
                       <button
                         type="button"
                         class={['gift-fav-btn', { 'is-active': isFav() }]}
@@ -560,23 +610,17 @@ export function GiftDockPopover(props: {
                         <Star size={11} filled={isFav()} />
                       </button>
                     </div>
-                    <div class="gift-card-name" title={item.name}>{item.name}</div>
+                    <div class="gift-card-name">
+                      {item.category === 'blindbox' && !item.name.includes('盲盒') ? `盲盒 · ${item.name}` : item.name}
+                    </div>
                     <div class="gift-card-meta mono">
                       {item.category === 'bag'
                         ? `库存 ×${item.bagStock ?? 0}`
-                        : `${item.unitPrice} ${item.unitLabel}`}
+                        : item.priceGold === null ? '价格未知' : `${item.unitPrice} ${item.unitLabel}`}
                     </div>
-                    <div class="gift-card-sub">
-                      {item.unavailableReason
-                        ? '暂不可用'
-                        : item.category === 'bag'
-                          ? (item.bagExpiresLabel ?? '背包批次')
-                          : item.category === 'blindbox'
-                            ? '盲盒·实付结算'
-                            : item.cnyPerUnit
-                              ? `¥${(item.unitPrice * item.cnyPerUnit).toFixed(1)}/个`
-                              : '常规道具'}
-                    </div>
+                    <Show when={item.category === 'bag'}>
+                      <div class="gift-card-sub">{bagExpiry(item)}</div>
+                    </Show>
                   </div>
                 )
               }}
@@ -594,22 +638,19 @@ export function GiftDockPopover(props: {
             fallback={(
               <div class="gift-dock-footer" data-testid="gift-dock-footer">
                 <div class="gift-dock-disclosure">
-                  <Show
-                    when={!validation().ok}
-                    fallback={(
-                      <span class="gift-disclosure-text">
-                        {selectedGift()?.blindboxNote
-                          ?? (selectedGift()?.category === 'bag'
-                            ? `${selectedGift()?.bagExpiresLabel ?? ''} · ${selectedGift()?.bagScopeLabel ?? '库存不足不自动补买'}`
-                            : selectedGift()
-                              ? `向 ${formatCommerceRoomLabel(props.rooms, props.targetRoomId)} 赠送 ${selectedGift()!.name}，${demo ? '模拟消耗' : '实际消耗'}按确认页为准。`
-                              : '请选择礼物')}
-                      </span>
+                  <Show when={selectedGift()}>
+                    {item => (
+                      <div class="gift-disclosure-text" data-testid="gift-details">
+                        {item().category === 'bag'
+                          ? `批次 ${item().bagBatchId ?? '未知'} · ${bagExpiry(item())} · ${item().bagScopeLabel ?? '适用范围未知'} · 不自动补买`
+                          : item().category === 'blindbox'
+                            ? item().blindboxNote ?? '奖品面值以开箱结果为准'
+                            : `${item().name} · ${giftLimit(item())}`}
+                      </div>
                     )}
-                  >
-                    <span class="gift-disclosure-error" role="status" data-testid="gift-block-reason">
-                      {validation().ok ? '' : (validation() as { ok: false; reason: string }).reason}
-                    </span>
+                  </Show>
+                  <Show when={blockReason()}>
+                    {reason => <span class="gift-disclosure-error" role="status" data-testid="gift-block-reason">{reason()}</span>}
                   </Show>
                 </div>
 
@@ -619,8 +660,8 @@ export function GiftDockPopover(props: {
                       type="button"
                       class="commerce-step-btn"
                       aria-label="减少数量"
-                      disabled={quantity() <= 1}
-                      onClick={() => setQuantity(q => Math.max(1, q - 1))}
+                      disabled={step(-1) === quantity()}
+                      onClick={() => setQuantity(step(-1))}
                     >
                       <Minus size={11} />
                     </button>
@@ -629,8 +670,8 @@ export function GiftDockPopover(props: {
                       type="button"
                       class="commerce-step-btn"
                       aria-label="增加数量"
-                      disabled={quantity() >= validation().maxAllowedQty}
-                      onClick={() => setQuantity(q => Math.min(validation().maxAllowedQty, q + 1))}
+                      disabled={step(1) === quantity()}
+                      onClick={() => setQuantity(step(1))}
                     >
                       <Plus size={11} />
                     </button>
@@ -679,14 +720,18 @@ export function GiftDockPopover(props: {
                     when={staleConfirmReason()}
                     fallback={(
                       <>
-                        <span>
-                          <strong>{props.account.name}</strong> → <strong>{formatCommerceRoomLabel(props.rooms, snap().roomId)}</strong>
-                          <span class="mono"> ({snap().roomId})</span>
-                        </span>
+                        <CommerceConfirmationTarget
+                          account={props.account}
+                          rooms={props.rooms}
+                          roomId={snap().roomId}
+                          quote={activeContext()}
+                          balance={balanceText()}
+                          demo={demo}
+                        />
                         <span>
                           {selectedGift()?.name} × <strong class="mono">{snap().quantity}</strong> · {demo ? '模拟消耗' : '实际消耗'} <strong class="mono">{actualCostLabel()}</strong>
                           {selectedGift()?.category === 'blindbox' ? '（奖品面值以开箱结果为准）' : ''}
-                          {selectedGift()?.category === 'bag' ? '（背包批次，不自动补买）' : ''}
+                          {selectedGift()?.category === 'bag' ? `（背包批次 ${snap().bagBatchId}，库存 ${snap().bagStock}，不自动补买）` : ''}
                         </span>
                       </>
                     )}
@@ -742,13 +787,19 @@ export function GiftDockPopover(props: {
                 <Show when={cur().status === 'confirmed'}><Check size={12} aria-hidden="true" /></Show>
                 <Show when={cur().status !== 'confirmed'}><AlertTriangle size={12} aria-hidden="true" /></Show>
                 {demo ? '本地模拟回执 · 未真实发送或扣费' : submitting() ? '等待原单回执' : cur().status === 'confirmed'
-                  ? `平台回执成功 · 单号 ${cur().orderId}`
+                  ? '平台已受理'
                   : cur().status === 'broadcast_delayed'
-                    ? `已扣费 · 等待房间广播（${cur().orderId}）`
+                    ? '已扣费 · 等待房间广播'
                     : cur().status === 'rejected'
-                      ? `赠送被拒绝（${cur().orderId}）`
-                      : `结果待核对 · 禁止重复赠送（${cur().orderId}）`}
+                      ? '赠送未完成'
+                      : '结果待核对 · 禁止重复赠送'}
               </strong>
+              <Show when={!demo && !submitting()}>
+                <span class="mono">{orderReference(cur())}</span>
+                <span>{cur().roomName} ({cur().roomId}) · {cur().giftName} ×{cur().quantity}
+                  {cur().status === 'confirmed' ? cur().isBag ? ' · 背包赠送' : ` · 报价 ${cur().actualCost} ${cur().unitLabel}，扣费以官方记录为准` : ''}
+                </span>
+              </Show>
               <span>{submitting() ? '正在处理，请勿重复提交。' : cur().message}</span>
             </div>
             <div class="commerce-receipt-actions">
@@ -756,22 +807,16 @@ export function GiftDockPopover(props: {
                 <button
                   type="button"
                   class="quiet-button"
-                  disabled={submitting()}
+                  disabled={submitting() || !canQuery}
+                  title={canQuery ? '仅读取本机保存的回执，实际扣费请核对官方消费记录。' : '无法读取本机回执，请前往官方核对。'}
                   data-testid="gift-query-order-btn"
                   onClick={() => void refreshPendingOrder()}
                 >
-                  {submitting() ? '查询中…' : '查询原单'}
+                  {!canQuery ? '本机记录不可用' : submitting() ? '处理中…' : '查看本机回执'}
                 </button>
               </Show>
-              <Show when={cur().officialCheckUrl?.startsWith('https://link.bilibili.com/') && (cur().status === 'uncertain' || cur().status === 'rejected')}>
-                <a
-                  class="quiet-button commerce-ext-link"
-                  href={cur().officialCheckUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  官方核对 <ExternalLink size={11} aria-hidden="true" />
-                </a>
+              <Show when={!demo}>
+                <CommerceOrderLink openOfficialOrders={session.bridge?.openOfficialOrders} onError={setLoadError} />
               </Show>
               <Show when={cur().status === 'confirmed' || cur().status === 'rejected'}>
                 <button

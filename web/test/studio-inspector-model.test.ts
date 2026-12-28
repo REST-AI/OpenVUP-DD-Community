@@ -129,7 +129,7 @@ test('extracts hot words and merges server/local room stats cleanly', () => {
   assert.equal(view.topPaid[0]?.name, '甲')
 })
 
-test('blind prize filters and labels use face value while room income and payer rankings use settlement', () => {
+test('blind prize filters use the larger value while room income and payer rankings use settlement', () => {
   const prize = sampleEvent({
     kind: 'gift', giftName: '星舰', blindBoxName: '新春福袋', text: '送出 星舰 ×1',
     amountRmb: 15, isPaid: true, giftFaceValueRmb: 2233, tier: 'S',
@@ -141,16 +141,19 @@ test('blind prize filters and labels use face value while room income and payer 
   const events = [prize, small, unknown, normal, silver]
 
   assert.equal(matchesStudioSearch(prize, '新春福袋 >=500'), true)
-  assert.equal(matchesStudioSearch(small, '>=30'), false)
-  assert.equal(matchesStudioSearch({ ...small, giftFaceValueRmb: 0 }, '>=1'), false)
+  assert.equal(matchesStudioSearch(small, '>=30'), true)
+  assert.equal(matchesStudioSearch({ ...small, giftFaceValueRmb: 0 }, '>=1'), true)
   assert.equal(matchesStudioSearch(unknown, '>=500'), true)
   assert.equal(matchesStudioSearch(normal, '>=30'), true)
   assert.equal(countFocusCategories(events, 500).all, 2)
-  assert.equal(countFocusCategories(events, 500).paidGift, 1)
+  assert.equal(countFocusCategories(events, 500).paidGift, 2)
   assert.equal(classifyStudioCardModel(unknown), 'M')
   assert.equal(isFreeGift(unknown), false)
   assert.equal(isFreeGift(silver), true)
-  assert.equal(matchesFocusCategory(unknown, 'paidGift'), false)
+  assert.equal(matchesFocusCategory(unknown, 'paidGift'), true)
+  assert.equal(matchesFocusCategory({ ...unknown, giftPaymentUnknown: undefined }, 'paidGift'), true)
+  assert.equal(isFreeGift({ ...silver, fromBox: true }), false)
+  assert.equal(isFreeGift({ ...silver, isWatchedUid: true }), false)
   assert.equal(eventAmountLabel(normal), '¥30')
   assert.equal(eventAmountLabel(silver), undefined)
   assert.equal(eventAmountLabel(prize), '面值 ¥2,233 · 计入 ¥15')

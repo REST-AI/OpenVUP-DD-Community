@@ -182,7 +182,8 @@ export function useComposerState(props: ComposerProps) {
     () => ({ missing: missingTarget(), hasDraft: Boolean(text().trim()) }),
     ({ missing, hasDraft }) => {
       if (!missing) return
-      setTab('none')
+      // A separate in-progress purchase may still have a valid recipient.
+      setTab(current => current === 'gift' || current === 'superchat' ? current : 'none')
       setManualTargetId(hasDraft ? null : undefined)
     },
   )

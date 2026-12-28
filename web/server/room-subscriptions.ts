@@ -1,4 +1,5 @@
 import { subscribeRoom } from './bilibili.ts'
+import { createRoomSessions } from './room-sessions.ts'
 import type { LiveUpdate } from '../src/live-danmaku.ts'
 
 type RoomSink = Parameters<typeof subscribeRoom>[1]
@@ -15,6 +16,7 @@ type Subscription = {
 
 export function createRoomSubscriptions(connect = subscribeRoom) {
   const rooms = new Map<string, Subscription>()
+  const sessions = createRoomSessions()
   return (id: string, sink: RoomSink, signal: AbortSignal) => {
     if (signal.aborted) return
 
@@ -55,7 +57,11 @@ export function createRoomSubscriptions(connect = subscribeRoom) {
         const audience = event.kind === 'unknown' ? room.allEventViewers : room.eventViewers
         for (const viewer of audience) viewer.event!(event)
       },
-      gift: gift => { for (const viewer of room.viewers) viewer.gift?.(gift) },
+      lifecycle: cmd => sessions.observe(id, cmd),
+      gift: gift => {
+        const sessionId = sessions.id(id)
+        for (const viewer of room.viewers) viewer.gift?.(gift, sessionId)
+      },
       audience: (count, cappedDisplay) => {
         if (count === (room.audience?.count ?? null) && cappedDisplay === room.audience?.cappedDisplay) return
         room.audience = count === null ? undefined : { count, cappedDisplay }

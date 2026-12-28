@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import {
   buildDemoGiftContext,
   buildDemoSuperChatConfig,
@@ -274,6 +274,7 @@ test('demo commerce submissions are idempotent by clientRequestId and support SC
     expectedUnitPrice: flower.unitPrice,
     quoteVersion: flower.quoteVersion,
   }, { roomName: '星野澪', gift: flower }, session)
+  assert.ok('orderId' in r1 && 'orderId' in r2)
   assert.equal(r1.orderId, r2.orderId)
   assert.equal(r2.remainingBalance, 2795)
   assert.equal(await queryGiftOrderStatus(r1.orderId, '24104', uid, session), null)
@@ -291,6 +292,7 @@ test('demo commerce submissions are idempotent by clientRequestId and support SC
     text: '第一行\n第二行',
     quoteVersion: tier50.quoteVersion,
   }, { roomName: '星野澪', tier: tier50 }, session)
+  assert.ok('orderId' in sc1)
   assert.equal(sc1.status, 'auditing')
   assert.equal(await querySuperChatOrderStatus(sc1.orderId, '24104', uid, session), null)
   assert.equal(await querySuperChatOrderStatus(sc1.orderId, '24101', 'other', session), null)
@@ -330,7 +332,7 @@ test('in-flight orders survive panel disposal, block another ID, and notify a re
   assert.deepEqual(events, ['uncertain:true', 'confirmed:false'])
 })
 
-test('only bridge orders are journalled before dispatch and can be recovered in a fresh session', async t => {
+function installJournal(t: TestContext) {
   const storage = new Map<string, string>()
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -342,6 +344,11 @@ test('only bridge orders are journalled before dispatch and can be recovered in 
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   })
+  return storage
+}
+
+test('only bridge orders are journalled before dispatch and can be recovered in a fresh session', async t => {
+  const storage = installJournal(t)
   const orders = new CommerceOrders<GiftOrderReceipt>('gift')
   const original = giftReceipt()
   let journalled = false
@@ -433,14 +440,163 @@ test('querying an older simulated SC does not restore a stale balance from a dif
   const accountUid = 'shared-preview'
   async function send(roomId: string) {
     const tier = buildDemoSuperChatConfig(roomId, accountUid).tiers[2]
-    return submitSuperChatOrder({
+    const receipt = await submitSuperChatOrder({
       roomId, accountUid, clientRequestId: createClientRequestId('sc'),
       tierId: tier.id, amount: tier.amount, quoteVersion: tier.quoteVersion, text: '你好',
     }, { roomName: roomId, tier }, session)
+    assert.ok('orderId' in receipt)
+    return receipt
   }
   const first = await send('A')
   assert.equal(first.remainingBalanceCny, 180)
   assert.equal((await send('B')).remainingBalanceCny, 80)
   assert.equal((await querySuperChatOrderStatus(first.orderId, 'A', accountUid, session))?.remainingBalanceCny, 80)
   await assert.rejects(send('A'), /余额不足/)
+})
+
+function pendingSc(): SuperChatOrderReceipt {
+  return {
+    orderId: 'sc-request', clientRequestId: 'sc-request', accountUid: 'uid', roomId: '101', roomName: 'A',
+    amount: 30, currencySymbol: '¥', durationLabel: '60s', text: '晚安', status: 'uncertain',
+    message: '待核对', stages: buildSuperChatStages('uncertain', '¥30'), updatedAt: Date.now(),
+  }
+}
+
+test('an SC settled while closed is shown once on return to its account and room, never as a pending payment', async t => {
+  const storage = installJournal(t)
+  const orders = new CommerceOrders<SuperChatOrderReceipt>('superchat')
+  const request = pendingSc()
+  const response = deferred<SuperChatOrderReceipt>()
+  const close = orders.watch('bridge', 'uid', '101', () => {})
+  const send = orders.run('bridge', 'submit', request, () => response.promise)
+  close?.()
+  response.resolve({ ...request, orderId: 'SC-1', status: 'displaying', stages: buildSuperChatStages('displaying', '¥30') })
+  await send
+  assert.equal(storage.size, 0)
+  orders.watch('bridge', 'uid', '102', value => assert.equal(value, null))
+  orders.watch('bridge', 'other', '101', value => assert.equal(value, null))
+  orders.watch('demo', 'uid', '101', value => assert.equal(value, null))
+  const seen: string[] = []
+  const leave = orders.watch('bridge', 'uid', '101', (value, busy) => seen.push(`${value?.orderId}:${busy}`))
+  leave?.()
+  assert.deepEqual(seen, ['SC-1:false'])
+  orders.watch('bridge', 'uid', '101', value => assert.equal(value, null))
+})
+
+test('only nonempty preflight failures bound to the original submission can clear a pending payment', async t => {
+  const storage = installJournal(t)
+  const original = pendingSc()
+  const cancelled = {
+    accountUid: original.accountUid, roomId: original.roomId, clientRequestId: original.clientRequestId,
+    notSubmitted: '用户取消',
+  }
+  for (const patch of [
+    { accountUid: 'other' }, { roomId: '100' }, { clientRequestId: 'other' }, { notSubmitted: '' }, { status: 'uncertain' },
+  ]) {
+    storage.clear()
+    const orders = new CommerceOrders<SuperChatOrderReceipt>('superchat')
+    await orders.run('bridge', 'submit', original, async () => ({ ...cancelled, ...patch }))
+    assert.equal(storage.size, 1)
+    await orders.run('bridge', 'query', original, async () => cancelled)
+    assert.equal(storage.size, 1)
+  }
+  storage.clear()
+  const orders = new CommerceOrders<SuperChatOrderReceipt>('superchat')
+  const settled: SuperChatOrderReceipt[] = []
+  orders.watch('bridge', 'uid', '101', (value, busy) => {
+    if (value && !busy) settled.push(value)
+  })
+  await orders.run('bridge', 'submit', original, async () => cancelled)
+  assert.equal(storage.size, 0)
+  assert.equal(settled[0].status, 'rejected')
+  assert.equal(settled[0].stages.submit.label, '未提交')
+  assert.equal(settled[0].stages.charge.label, '未扣费')
+})
+
+test('only a well-formed pending receipt of the correct kind can restore the native journal', async t => {
+  const storage = installJournal(t)
+  const orders = new CommerceOrders<GiftOrderReceipt>('gift')
+  const original = giftReceipt()
+  for (const invalid of [
+    pendingSc(), { ...original, clientRequestId: '' }, { ...original, orderId: '' },
+    { ...original, status: 'confirmed' }, { ...original, actualCost: NaN }, { ...original, quantity: 0 },
+  ]) {
+    assert.throws(() => orders.restore('bridge', invalid as GiftOrderReceipt), /记录异常/)
+  }
+  assert.equal(storage.size, 0)
+  orders.restore('bridge', original)
+  orders.restore('bridge', { ...original, clientRequestId: 'older' })
+  assert.equal(storage.size, 1)
+  const reloaded = new CommerceOrders<GiftOrderReceipt>('gift')
+  reloaded.watch('bridge', 'uid', '101', value => assert.deepEqual(value, original))
+  const key = [...storage.keys()][0]
+  storage.set(key, JSON.stringify({ ...original, roomId: '202' }))
+  const dispatch = t.mock.fn(async () => original)
+  await assert.rejects(reloaded.run('bridge', 'submit', original, dispatch), /已阻止提交/)
+  assert.equal(dispatch.mock.callCount(), 0)
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('a late submission during verification settles only its still-unknown order', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const storage = installJournal(t)
+  const original = giftReceipt()
+  const paid = { ...original, orderId: 'G-9', status: 'confirmed' as const }
+  const cancelled = { clientRequestId: 'request', accountUid: 'uid', roomId: '101', notSubmitted: '用户取消' }
+  for (const [late, query, expected] of [
+    [paid, null, 'confirmed'], [cancelled, null, 'rejected'], [cancelled, paid, 'confirmed'],
+  ] as const) {
+    const orders = new CommerceOrders<GiftOrderReceipt>('gift')
+    const settled: string[] = []
+    orders.watch('bridge', 'uid', '101', (value, busy) => {
+      if (value && !busy) settled.push(value.status)
+    })
+    const response = deferred<GiftOrderReceipt | typeof cancelled>()
+    const submit = orders.run('bridge', 'submit', original, () => response.promise)
+    t.mock.timers.tick(20_000)
+    await submit
+    assert.equal(storage.size, 1)
+    const lookup = deferred<GiftOrderReceipt | null>()
+    const check = orders.run('bridge', 'query', original, () => lookup.promise)
+    response.resolve(late)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    lookup.resolve(query)
+    await check
+    assert.deepEqual(settled, ['uncertain', expected])
+    assert.equal(storage.size, 0)
+  }
+})
+
+test('checking an older SC display can advance its status but never delete a newer pending request in another window', async t => {
+  const storage = installJournal(t)
+  const a = new CommerceOrders<SuperChatOrderReceipt>('superchat')
+  const b = new CommerceOrders<SuperChatOrderReceipt>('superchat')
+  const original = pendingSc()
+  const showing: SuperChatOrderReceipt = {
+    ...original, status: 'displaying', clientRequestId: 'old-request', orderId: 'SC-1', stages: buildSuperChatStages('displaying', '¥30'),
+  }
+  const ended: SuperChatOrderReceipt = {
+    ...showing, status: 'display_ended', stages: buildSuperChatStages('display_ended', '¥30'),
+  }
+  const seen: string[] = []
+  a.watch('bridge', 'uid', '101', (value, busy) => {
+    if (value && !busy) seen.push(value.status)
+  })
+  await a.run('bridge', 'query', showing, async () => ended)
+  assert.deepEqual(seen, ['display_ended'])
+  assert.equal(storage.size, 0)
+  const lookup = deferred<SuperChatOrderReceipt>()
+  const check = a.run('bridge', 'query', ended, () => lookup.promise)
+  await b.run('bridge', 'submit', original, async () => null)
+  assert.equal(storage.size, 1)
+  lookup.resolve({ ...ended, status: 'recalled', stages: buildSuperChatStages('recalled', '¥30') })
+  await check
+  assert.equal(storage.size, 1)
+  assert.deepEqual(JSON.parse([...storage.values()][0]), original)
+  assert.deepEqual(seen, ['display_ended', 'uncertain'])
 })

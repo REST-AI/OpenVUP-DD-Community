@@ -9,8 +9,10 @@ import {
 import { emoteUrl, isGuardLevel, normalizeBiliUid, roomIdPattern, type LiveUpdate } from '../src/live-danmaku.ts'
 import { maskedAuthor, readComment, readSuperChat } from './bilibili-events.ts'
 import { hasUnsafeIntegerToken, parseBiliJson } from './bilibili-json.ts'
-import { giftPayment, readGiftEvents, type GiftValuation } from './live-gifts.ts'
+import { readGiftEvents } from './live-gifts.ts'
+import { createGiftTransactions, type GiftFields } from './gift-transactions.ts'
 import { readRoomEntry } from './room-entry.ts'
+import { createRoomSessions } from './room-sessions.ts'
 import { MAX_ROOMS_RETAINED, roundRmb, createEventStats } from './dd-event-stats.ts'
 import { EventRing, createEventQueries } from './dd-event-queries.ts'
 import { createViewerSubscriptions, type UpstreamSuperChat } from './dd-viewer-subscriptions.ts'
@@ -81,8 +83,7 @@ export function createDDEventEngine() {
   let nextSeq = 0
   const roomOwners = new Map<string, string>()
   const knownWatchedUids = new Set<string>()
-  const roomSessionCounters = new Map<string, number>()
-  const roomWasOffline = new Set<string>()
+  const sessions = createRoomSessions()
   const roomBuffers = new Map<string, EventRing>()
   const eventsBySeq = new Map<number, DDEvent>()
   const scRevisions = new Map<string, number>()
@@ -90,9 +91,8 @@ export function createDDEventEngine() {
   const guardOrderKeys = new Map<string, string>()
   const recentGuardToasts = new Map<string, { at: number; order?: string; paired?: boolean }>()
   const pendingGuards = new Map<string, { draft: EventDraft; masked: boolean; timer: ReturnType<typeof setTimeout>; at: number; order?: string }>()
-  type GiftTransaction = { event: DDEvent; valuation: GiftValuation; giftId?: string; nameKey: string }
-  const seenTransactions = new Map<string, true | GiftTransaction>()
-  const giftOrdersByName = new Map<string, Set<GiftTransaction>>()
+  const receiveGift = createGiftTransactions<DDEvent>(MAX_TRANSACTION_IDS, { rooms: MAX_ROOMS_RETAINED, perRoom: MAX_ROOM_BUFFER })
+  const guardTransactions = new Set<string>()
   const revisedGifts = new Map<number, DDEvent>()
   const valueLedger: DDEvent[] = []
   const markers: DDTimelineMarker[] = []
@@ -113,36 +113,11 @@ export function createDDEventEngine() {
     roomBuffers, eventsBySeq, valueLedger, recentForUid, projectForViewer,
   })
 
-  function getRoomSessionId(roomId: string): string {
-    let idx = roomSessionCounters.get(roomId)
-    if (!idx) {
-      idx = 1
-      roomSessionCounters.set(roomId, idx)
-    }
-    return `${roomId}:s${idx}`
-  }
-
-  function repeatedTransaction(key: string): boolean {
-    if (seenTransactions.has(key)) return true
-    rememberTransaction(key, true)
+  function repeatedGuardTransaction(key: string): boolean {
+    if (guardTransactions.has(key)) return true
+    guardTransactions.add(key)
+    if (guardTransactions.size > MAX_TRANSACTION_IDS) guardTransactions.delete(guardTransactions.values().next().value!)
     return false
-  }
-
-  function rememberTransaction(key: string, value: true | GiftTransaction) {
-    seenTransactions.set(key, value)
-    if (seenTransactions.size <= MAX_TRANSACTION_IDS) return
-    const [oldKey, old] = seenTransactions.entries().next().value!
-    seenTransactions.delete(oldKey)
-    if (old !== true) {
-      const names = giftOrdersByName.get(old.nameKey)!
-      names.delete(old)
-      if (!names.size) giftOrdersByName.delete(old.nameKey)
-    }
-  }
-
-  function bumpRoomSession(roomId: string) {
-    const next = (roomSessionCounters.get(roomId) ?? 1) + 1
-    roomSessionCounters.set(roomId, next)
   }
 
   function ensureRoomBuffer(roomId: string): EventRing {
@@ -176,19 +151,13 @@ export function createDDEventEngine() {
     const isWatchedUid = Boolean(draft.senderUid && knownWatchedUids.has(draft.senderUid))
     const amountRmb = roundRmb(draft.amountRmb)
     const isPaid = amountRmb > 0
-    const tier = classifyValueTier({
-      amountRmb,
-      kind: draft.kind,
-      giftFaceValueRmb: draft.giftFaceValueRmb,
-      isHost,
-      isWatchedUid,
-    })
+    const tier = classifyValueTier({ ...draft, amountRmb, isHost, isWatchedUid })
 
     const event: DDEvent = {
       ...draft,
       seq,
       id: draft.id ?? `ev:${seq}`,
-      roomSessionId: getRoomSessionId(draft.roomId),
+      roomSessionId: sessions.id(draft.roomId),
       amountRmb,
       isPaid,
       tier,
@@ -216,30 +185,10 @@ export function createDDEventEngine() {
     return event
   }
 
-  function reviseGift(transaction: GiftTransaction, incoming: GiftValuation): DDEvent | undefined {
-    const { event, valuation: old } = transaction
-    if (old.currency && incoming.currency && old.currency !== incoming.currency) return
-    const invalidTotal = old.reported === null || incoming.reported === null
-    const value: GiftValuation = {
-      currency: old.currency ?? incoming.currency,
-      reported: old.reported ?? incoming.reported ?? (invalidTotal ? null : undefined),
-      itemValue: incoming.fromBox && !old.fromBox ? incoming.itemValue ?? old.itemValue : old.itemValue ?? incoming.itemValue,
-      boxCost: old.boxCost ?? incoming.boxCost,
-      fromBox: old.fromBox ?? incoming.fromBox,
-      boxName: old.boxName ?? incoming.boxName,
-    }
-    transaction.valuation = value
-    const payment = giftPayment(value)
-    const amount = payment.amountRmb ?? 0
-    const unknown = payment.amountRmb === undefined
-    if (amount === event.amountRmb && unknown === !!event.giftPaymentUnknown &&
-        payment.giftFaceValueRmb === event.giftFaceValueRmb && payment.blindGiftName === event.blindBoxName) return
-
+  function reviseGift(event: DDEvent, fields: GiftFields) {
     const previous = { amountRmb: event.amountRmb, tier: event.tier, isPaid: event.isPaid }
-    event.amountRmb = amount
-    event.giftPaymentUnknown = unknown || undefined
-    event.giftFaceValueRmb = payment.giftFaceValueRmb
-    event.blindBoxName = payment.blindGiftName
+    Object.assign(event, fields)
+    const amount = event.amountRmb
     event.text = giftText(event.giftName!, event.quantity!, event.blindBoxName)
     event.isPaid = amount > 0
     event.tier = classifyValueTier(event)
@@ -249,7 +198,7 @@ export function createDDEventEngine() {
     if (revisedGifts.size > MAX_VALUE_LEDGER) revisedGifts.delete(revisedGifts.keys().next().value!)
 
     adjustGiftTotals(event, amount - previous.amountRmb, Number(event.isPaid) - Number(previous.isPaid))
-    recordEnergy(event, previous)
+    if (amount !== previous.amountRmb || event.tier !== previous.tier) recordEnergy(event, previous)
     if ((previous.tier === 'C') !== (event.tier === 'C')) {
       if (event.tier === 'C') {
         const index = valueLedger.indexOf(event)
@@ -261,10 +210,12 @@ export function createDDEventEngine() {
       }
     }
     for (const marker of markers) {
-      if (marker.triggerEvent?.seq === event.seq) Object.assign(marker.triggerEvent, {
+      if (marker.triggerEvent?.seq !== event.seq) continue
+      Object.assign(marker.triggerEvent, {
         tier: event.tier, amountRmb: amount, giftFaceValueRmb: event.giftFaceValueRmb,
-        giftPaymentUnknown: event.giftPaymentUnknown, blindBoxName: event.blindBoxName, text: event.text,
+        giftPaymentUnknown: event.giftPaymentUnknown, fromBox: event.fromBox, blindBoxName: event.blindBoxName, text: event.text,
       })
+      for (const sub of subscribers) if (sub.rooms.has(event.roomId)) sub.onMarker('upsert', marker)
     }
     return event
   }
@@ -412,59 +363,24 @@ export function createDDEventEngine() {
 
     if (cmd === 'SEND_GIFT' || cmd === 'SEND_GIFT_V2') {
       const emitted: DDEvent[] = []
-      for (const { gift: g, payment, valuation } of readGiftEvents(cmd, data)) {
-        const tid = payment.transactionId
-        const nameKey = tid && JSON.stringify(['gift-name', roomId, tid, g.giftName])
-        const key = tid && g.giftId ? JSON.stringify(['gift-id', roomId, tid, g.giftId]) : nameKey
-        if (key && nameKey) {
-          let existing = seenTransactions.get(key)
-          if (!existing) {
-            const names = giftOrdersByName.get(nameKey)
-            // A sparse projection can match by name only when the item is unambiguous.
-            if (!g.giftId && names && names.size > 1) continue
-            if (names?.size === 1) {
-              const candidate = names.values().next().value!
-              if (!candidate.giftId || !g.giftId) existing = candidate
-            }
-          }
-          if (existing && existing !== true) {
-            if (existing.event.quantity !== g.quantity) continue
-            if (!existing.giftId && g.giftId) {
-              seenTransactions.delete(nameKey)
-              existing.giftId = g.giftId
-              rememberTransaction(key, existing)
-            }
-            const revised = reviseGift(existing, valuation)
-            if (revised) emitted.push(revised)
-            continue
-          }
-        }
-        const event = commitEvent({
+      for (const item of readGiftEvents(cmd, data)) {
+        const { gift: g, payment } = item
+        const event = receiveGift(roomId, item, fields => commitEvent({
+          ...fields,
           roomId,
           occurredAt: g.occurredAt ?? now,
           kind: 'gift',
-          amountRmb: payment.amountRmb ?? 0,
-          ...(payment.amountRmb === undefined ? { giftPaymentUnknown: true } : {}),
-          ...(payment.giftFaceValueRmb !== undefined ? { giftFaceValueRmb: payment.giftFaceValueRmb } : {}),
-          ...(payment.blindGiftName ? { blindBoxName: payment.blindGiftName } : {}),
           giftName: g.giftName,
           quantity: g.quantity,
-          text: giftText(g.giftName, g.quantity, payment.blindGiftName),
+          text: giftText(g.giftName, g.quantity, fields.blindBoxName),
+          ...(payment.transactionId ? { tid: payment.transactionId } : {}),
           ...(g.sender ? { sender: g.sender } : {}),
           ...(g.senderUid ? { senderUid: g.senderUid } : {}),
-          ...(g.avatar ? { senderAvatar:g.avatar } : {}),
-          ...(g.medal ? { medal:g.medal } : {}),
-          ...(g.guardLevel ? { guardLevel:g.guardLevel } : {}),
-          ...(g.iconUrl ? { iconUrl: g.iconUrl } : {}),
-        })
-        emitted.push(event)
-        if (key && nameKey) {
-          const transaction = { event, valuation, giftId: g.giftId, nameKey }
-          const names = giftOrdersByName.get(nameKey) ?? new Set<GiftTransaction>()
-          names.add(transaction)
-          giftOrdersByName.set(nameKey, names)
-          rememberTransaction(key, transaction)
-        }
+          ...(g.avatar ? { senderAvatar: g.avatar } : {}),
+          ...(g.medal ? { medal: g.medal } : {}),
+          ...(g.guardLevel ? { guardLevel: g.guardLevel } : {}),
+        }), reviseGift)
+        if (event) emitted.push(event)
       }
       broadcastEvents(roomId, emitted)
       return emitted
@@ -511,7 +427,7 @@ export function createDDEventEngine() {
         if (guardOrderKeys.size > MAX_TRANSACTION_IDS) guardOrderKeys.delete(guardOrderKeys.keys().next().value!)
       }
       const isBuy = cmd === 'GUARD_BUY'
-      if (order && repeatedTransaction(JSON.stringify([isBuy ? 'guard-buy' : 'guard-toast', roomId, order]))) return []
+      if (order && repeatedGuardTransaction(JSON.stringify([isBuy ? 'guard-buy' : 'guard-toast', roomId, order]))) return []
       const priceSeeds = asPositiveNumber(payInfo.price ?? data.price) ?? 0
       const text = toastMsg ? stripCopyWritingTags(toastMsg) : `开通 ${roleName} ×${quantity}`
       const senderAvatar = masked ? undefined : emoteUrl(
@@ -641,12 +557,7 @@ export function createDDEventEngine() {
     }
 
     if (cmd === 'LIVE' || cmd === 'PREPARING' || cmd === 'ROOM_CHANGE' || cmd === 'NOTICE_MSG' || cmd === 'COMMON_NOTICE_DANMAKU') {
-      if (cmd === 'PREPARING') {
-        roomWasOffline.add(roomId)
-      } else if (cmd === 'LIVE' && roomWasOffline.has(roomId)) {
-        roomWasOffline.delete(roomId)
-        bumpRoomSession(roomId)
-      }
+      if (cmd === 'PREPARING' || cmd === 'LIVE') sessions.observe(roomId, cmd)
       let text = ''
       if (cmd === 'LIVE') text = '直播间已开始直播'
       else if (cmd === 'PREPARING') text = '直播间已下播或进入轮播'
@@ -757,7 +668,7 @@ export function createDDEventEngine() {
     const marker: DDTimelineMarker = {
       id: `mk:${randomUUID()}`,
       roomId: input.roomId,
-      roomSessionId: trigger?.roomSessionId ?? getRoomSessionId(input.roomId),
+      roomSessionId: trigger?.roomSessionId ?? sessions.id(input.roomId),
       occurredAt,
       createdAt: now,
       label: cleanString(input.label, 100) ?? defaultLabel,
@@ -768,6 +679,7 @@ export function createDDEventEngine() {
           tier: trigger.tier,
           amountRmb: trigger.amountRmb,
           ...(trigger.giftFaceValueRmb !== undefined ? { giftFaceValueRmb: trigger.giftFaceValueRmb } : {}),
+          ...(trigger.fromBox ? { fromBox: true } : {}),
           ...(trigger.blindBoxName ? { blindBoxName: trigger.blindBoxName } : {}),
           ...(trigger.giftPaymentUnknown ? { giftPaymentUnknown: true } : {}),
           ...(trigger.sender ? { sender: trigger.sender } : {}),
@@ -790,24 +702,32 @@ export function createDDEventEngine() {
     return true
   }
 
-  function getRoomSnapshot(rooms: readonly string[]) {
-    const energy: Record<string, DDEnergyBucket[]> = {}
-    const states: Record<string, LiveUpdate> = {}
+  // Live corrections already emit the touched energy bucket and marker.
+  // Sending a full history for all other rooms here can exhaust the SSE queue.
+  function getRevisionSnapshot(rooms: readonly string[], changed: ReadonlySet<string>) {
     const paidTotalsByRoom: Record<string, number> = {}
     const countsByRoom: Record<string, number> = {}
     const roomStats: Record<string, DDRoomStats> = {}
+    for (const id of rooms) {
+      const total = getRoomTotal(id)
+      paidTotalsByRoom[id] = total?.paidRmb ?? 0
+      countsByRoom[id] = total?.count ?? 0
+      if (changed.has(id) && hasRoomStats(id)) roomStats[id] = getRoomStats(id)
+    }
+    return { paidTotalsByRoom, countsByRoom, roomStats }
+  }
+
+  function getRoomSnapshot(rooms: readonly string[]) {
+    const energy: Record<string, DDEnergyBucket[]> = {}
+    const states: Record<string, LiveUpdate> = {}
     for (const id of rooms) {
       const buckets = getRoomEnergy(id)
       if (buckets.length) energy[id] = buckets
       const lastState = lastRoomState(id)
       if (lastState) states[id] = lastState
-      const total = getRoomTotal(id)
-      paidTotalsByRoom[id] = total?.paidRmb ?? 0
-      countsByRoom[id] = total?.count ?? 0
-      if (hasRoomStats(id)) roomStats[id] = getRoomStats(id)
     }
     const roomSet = new Set(rooms)
-    return { energy, states, paidTotalsByRoom, countsByRoom, roomStats, markers: listMarkers().filter(m => roomSet.has(m.roomId)) }
+    return { energy, states, ...getRevisionSnapshot(rooms, roomSet), markers: listMarkers().filter(m => roomSet.has(m.roomId)) }
   }
 
   function getInitialSnapshot(rooms: readonly string[], highlightUids: ReadonlySet<string>) {
@@ -816,15 +736,24 @@ export function createDDEventEngine() {
       .filter(ev => roomSet.has(ev.roomId))
       .slice(0, 60)
       .map(ev => projectForViewer(ev, highlightUids))
+    // Retain the active combo window even if the last 120 room records
+    // contain nothing but chat. Keep this separate from the mixed history.
+    const recentGifts: DDEvent[] = []
+    const since = Date.now() - 70_000
     const recentByRoom: Record<string, DDEvent[]> = {}
     for (const id of rooms) {
       const ring = roomBuffers.get(id)
-      if (ring) recentByRoom[id] = ring.valuesNewestFirst().slice(0, 120).map(ev => projectForViewer(ev, highlightUids))
+      if (!ring) continue
+      const events = ring.valuesNewestFirst()
+      recentByRoom[id] = events.slice(0, 120).map(ev => projectForViewer(ev, highlightUids))
+      const gifts = events.slice(120).filter(ev => ev.kind === 'gift' && ev.occurredAt >= since)
+      for (const gift of gifts.slice(0, 512)) recentGifts.push(projectForViewer(gift, highlightUids))
     }
     return {
       latestSeq: nextSeq,
       recentHighValue,
       recentByRoom,
+      ...(recentGifts.length ? { recentGifts } : {}),
       ...getRoomSnapshot(rooms),
     }
   }
@@ -885,6 +814,7 @@ export function createDDEventEngine() {
     listMarkers,
     addMarker,
     removeMarker,
+    getRevisionSnapshot,
     getRoomSnapshot,
     getInitialSnapshot,
     getReplaySince,

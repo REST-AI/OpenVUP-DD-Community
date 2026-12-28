@@ -79,7 +79,7 @@ export function App() {
   const danmakuFeed = useDanmakuFeed(accountSession, liveRooms, wallFocus)
   const paneSlots = usePaneSlots({
     wallState, mediaSettings, mediaSession, accountSession, roomPlayback, liveRooms, wallFocus,
-    navigation, roomActions, showSuperChats: panels.showSuperChats,
+    navigation, roomActions, showSuperChats: panels.showSuperChats, showGifts: panels.showGifts,
   })
   const wallStatus = useWallStatus({
     wallState, accountSession, liveRooms, wallFocus,
@@ -118,6 +118,17 @@ export function App() {
   const { handleDanmakuStates, handleDanmakuAudience, handleDanmakuSent } = danmakuFeed
   const { swapRooms, restoreNotice } = roomActions
   const { showFocusBar, slots } = paneSlots
+  const giftFocusRoomIds = createMemo(() => {
+    const studio = studioRoom()
+    const group = overlayGroup()
+    const pins = activePinned()
+    return new Set(visible().flatMap(room => {
+      if (!room.bili) return []
+      const focus = studio ? studio.id === room.id
+        : wallFocus.singlePane() || pins.includes(room.id) || group?.room.id === room.id
+      return focus ? [room.bili.id] : []
+    }))
+  })
   // The island can wrap in portrait and changes height with batch selection.
   let focusBar: HTMLDivElement | undefined
   createEffect(showFocusBar, visible => {
@@ -378,7 +389,10 @@ export function App() {
 
             <div
               class="video-wall-stage"
-              style={{ '--live-sc-opacity': String(panels.superChatOverlay().opacity / 100) }}
+              style={{
+                '--live-sc-opacity': String(panels.superChatOverlay().opacity / 100),
+                '--live-gift-opacity': String(panels.giftOverlay().opacity / 100),
+              }}
               data-studio-live-pip={studioClipActive()
                 ? (clipper.selection()?.showLivePip ? 'expanded' : 'collapsed')
                 : undefined}
@@ -474,6 +488,16 @@ export function App() {
                     onHideSuperChats={() => panels.updateSuperChatOverlay({ visible: false })}
                     onOpenSuperChat={() => openSuperChat()}
                     onCloseSuperChat={() => setSuperChatOpen(false)}
+                    giftEvents={liveRooms.giftEvents()}
+                    giftEventsByRoom={liveRooms.giftEventsByRoom()}
+                    giftFocusRoomIds={giftFocusRoomIds()}
+                    hasRoomPulse={paneSlots.hasRoomPulse}
+                    liveGiftRoomIds={liveRooms.liveGiftRoomIds()}
+                    giftOverlayThreshold={panels.giftOverlay().threshold}
+                    giftOverlayVisible={panels.showGifts() && !studioClipActive() && !studioAnchor()}
+                    currentAccountUid={desktopAccount.status()?.account?.uid}
+                    onHideGifts={() => panels.updateGiftOverlay({ threshold: 'off' })}
+                    onInspectGift={ev => enterStudioForBiliId(ev.roomId, { at: ev.occurredAt, seq: ev.seq })}
                     onFocusRoom={biliId => {
                       const target = rooms().find(room => room.bili?.id === biliId)
                       if (target) selectManualFocus(target.id)
@@ -534,7 +558,9 @@ export function App() {
                       room={activeStudio()}
                       roomMap={liveLabels()}
                       setup={setup()}
+                      accountUid={desktopAccount.status()?.account?.uid}
                       onIdentityChange={patch => accountSession.updateSetup(previous => presentationPatch(previous, studioBiliId(), patch))}
+                      giftEvents={studioBiliId() ? liveRooms.giftEventsByRoom()[studioBiliId()!] : undefined}
                       liveEvents={studioBiliId() ? (ddEngine.snapshot().eventsByRoom[studioBiliId()!] ?? []) : []}
                       buckets={studioBiliId() ? (ddEngine.snapshot().energyByRoom[studioBiliId()!] ?? []) : []}
                       roomStats={studioBiliId() ? ddEngine.snapshot().roomStatsByRoom[studioBiliId()!] : undefined}

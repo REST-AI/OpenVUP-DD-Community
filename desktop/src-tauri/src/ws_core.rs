@@ -86,6 +86,7 @@ impl Scan<'_> {
                     | "LOG_IN_NOTICE"
                     | "ONLINE_RANK_COUNT"
                     | "PREPARING"
+                    | "LIVE"
             ),
         };
         if keep {
@@ -242,17 +243,32 @@ mod tests {
     }
 
     #[test]
-    fn forwards_audience_counts_and_end_events_in_viewer_mode() {
+    fn forwards_audience_counts_and_session_boundaries_in_viewer_mode() {
         let count = br#"{"cmd":"ONLINE_RANK_COUNT","data":{"online_count":0}}"#;
         let watched = br#"{"cmd":"WATCHED_CHANGE","data":{"num":42}}"#;
         let end = br#"{"cmd":"PREPARING"}"#;
-        let bytes = [count.as_slice(), watched.as_slice(), end.as_slice()]
-            .into_iter()
-            .flat_map(|json| frame(0, 5, json))
-            .collect::<Vec<_>>();
+        let start = br#"{"cmd":"LIVE"}"#;
+        let bytes = [
+            count.as_slice(),
+            watched.as_slice(),
+            end.as_slice(),
+            start.as_slice(),
+        ]
+        .into_iter()
+        .flat_map(|json| frame(0, 5, json))
+        .collect::<Vec<_>>();
         assert_eq!(
             decode(&wrap(&bytes), Projection::Viewer).unwrap(),
-            [b"[[5,".as_slice(), count, b"],[5,", end, b"]]"].concat()
+            [
+                b"[[5,".as_slice(),
+                count,
+                b"],[5,",
+                end,
+                b"],[5,",
+                start,
+                b"]]"
+            ]
+            .concat()
         );
     }
 

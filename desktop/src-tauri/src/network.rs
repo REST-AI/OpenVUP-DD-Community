@@ -23,6 +23,13 @@ fn configured() -> Routes {
     Routes::default()
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct AccountRoute(Option<Routes>);
+
+pub(crate) fn account_route() -> AccountRoute {
+    AccountRoute((!direct()).then(configured))
+}
+
 pub fn account_client() -> reqwest::blocking::ClientBuilder {
     let client = reqwest::blocking::Client::builder();
     if direct() {

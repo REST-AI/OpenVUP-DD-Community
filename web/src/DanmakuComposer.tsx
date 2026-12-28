@@ -52,30 +52,32 @@ export function DanmakuComposer(props: ComposerProps) {
     resolveCommerceAccount(props.desktopMode, props.desktopAccountStatus),
   )
 
-  // Keep locked commerce target strictly decoupled from watch-focus switches.
-  // If the locked room leaves the wall, flag it removed and require explicit re-selection.
+  // Gift ↔ SC is one continuous visit. A new visit always starts from the
+  // visible composer target, never from a previous recipient or a fallback room.
+  const inCommerce = createMemo(() => tab() === 'gift' || tab() === 'superchat')
+
+  function lockRecipient(biliId: string | undefined) {
+    setCommerceTargetId(biliId)
+    setCommerceTargetRemoved(!biliId)
+  }
+
   createEffect(
-    () => ({ locked: commerceTargetId(), rooms: props.rooms }),
-    ({ locked, rooms }) => {
-      if (!locked) return
-      const exists = rooms.some(room => room.biliId === locked)
-      if (!exists) setCommerceTargetRemoved(true)
+    () => ({ open: props.open, active: inCommerce(), locked: commerceTargetId(), rooms: props.rooms }),
+    ({ open, active, locked, rooms }) => {
+      if (!open && active) setTab('none')
+      if (!open || !active) {
+        setCommerceTargetId(undefined)
+        setCommerceTargetRemoved(false)
+      } else if (!rooms.some(room => room.biliId === locked && room.live !== false)) {
+        // Rejoining the wall or starting a new stream must not revive a quote.
+        setCommerceTargetRemoved(true)
+      }
     },
   )
 
   function openCommerceTab(next: 'gift' | 'superchat') {
-    if (tab() === next) {
-      setTab('none')
-      return
-    }
-    if (!commerceTargetId()) {
-      const seed = targetBiliId() ?? autoTargetBiliId() ?? props.rooms[0]?.biliId
-      if (seed) {
-        setCommerceTargetId(seed)
-        setCommerceTargetRemoved(false)
-      }
-    }
-    setTab(next)
+    if (!inCommerce()) lockRecipient(targetBiliId())
+    setTab(tab() === next ? 'none' : next)
   }
 
   function rawRoomName(id?: string) {
@@ -550,14 +552,12 @@ export function DanmakuComposer(props: ComposerProps) {
               <Show when={tab() === 'gift'}>
                 <GiftDockPopover
                   account={commerceAccount()}
+                  accountRevision={props.desktopEmoteRevision}
                   rooms={props.rooms}
                   targetRoomId={commerceTargetId()}
-                  watchFocusRoomId={autoTargetBiliId()}
+                  composerRoomId={targetBiliId()}
                   targetRemoved={commerceTargetRemoved()}
-                  onSelectTarget={biliId => {
-                    setCommerceTargetId(biliId)
-                    setCommerceTargetRemoved(false)
-                  }}
+                  onSelectTarget={lockRecipient}
                   onClose={() => {
                     setTab('none')
                     giftToggleRef?.focus()
@@ -568,14 +568,12 @@ export function DanmakuComposer(props: ComposerProps) {
               <Show when={tab() === 'superchat'}>
                 <SuperChatComposerPopover
                   account={commerceAccount()}
+                  accountRevision={props.desktopEmoteRevision}
                   rooms={props.rooms}
                   targetRoomId={commerceTargetId()}
-                  watchFocusRoomId={autoTargetBiliId()}
+                  composerRoomId={targetBiliId()}
                   targetRemoved={commerceTargetRemoved()}
-                  onSelectTarget={biliId => {
-                    setCommerceTargetId(biliId)
-                    setCommerceTargetRemoved(false)
-                  }}
+                  onSelectTarget={lockRecipient}
                   onClose={() => {
                     setTab('none')
                     scToggleRef?.focus()

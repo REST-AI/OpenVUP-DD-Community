@@ -3,6 +3,9 @@ import { createMemo, For, onSettled, Show } from 'solid-js'
 import { setupForRoom } from '../danmaku-setup.ts'
 import { DanmakuIdentityControls } from '../DanmakuOptions.tsx'
 import { DanmakuEventBody } from '../DanmakuEventBody.tsx'
+import { GiftIcon } from '../GiftIcon.tsx'
+import { ReadingNotice, useReadingWindow } from '../ReadingWindow.tsx'
+import { displayEvent, formatGiftGroupAmount } from '../gift-display.ts'
 import { copyText } from '../clipboard.ts'
 import {
   ddEventKindLabels,
@@ -11,7 +14,7 @@ import {
   type DDEventKind,
   type DDTimelineMarker,
 } from '../dd-events.ts'
-import { ArrowLeft, Bookmark, Check, Copy, Pause, Play, Radio, Search, Trash2, User, Zap } from '../icons.tsx'
+import { ArrowLeft, Bookmark, Check, Copy, Pause, Play, Radio, Search, Shield, Star, Trash2, User, Zap } from '../icons.tsx'
 import { eventAmountLabel } from '../studio-inspector-model.ts'
 import { UidFootprintPanel } from '../UidFootprintPanel.tsx'
 import { timelineClock, WALL_RENDERER } from './types.ts'
@@ -43,8 +46,12 @@ export function DDEventMachineView(props: DDEventMachineProps) {
     query, setQuery, minAmount, setMinAmount, category, setCategory, foldFreeGifts,
     setFoldFreeGifts, rightTab, setRightTab, inspectedUid, setInspectedUid, contextAnchor,
     setContextAnchor, contextData, contextLoading, remoteTotal, searching, copiedKey, setCopiedKey,
-    keys, pausedNewCount, hasRemoteQuery, visibleEvents, highValueSwimlane,
+    keys, pausedNewCount, hasRemoteQuery, foldedEvents, highValueSwimlane,
   } = useEventStream(props)
+
+  const reading = useReadingWindow(foldedEvents, item => item.key, () => JSON.stringify([
+    props.filter, props.paused, contextAnchor(), category(), query(), minAmount(), foldFreeGifts(),
+  ]))
 
   // A UID or marker can open another room's history without changing the live filter.
   const liveSettings = createMemo(() => setupForRoom(props.setup, props.singleRoomId))
@@ -339,8 +346,19 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                       }}
                     >
                       <strong class="dd-room-label" style={{ '--dd-room-color': room()?.color }}>{room()?.name ?? ev().roomId}</strong>
+                      <Show when={ev().kind === 'gift'}>
+                        <GiftIcon
+                          roomId={ev().roomId}
+                          giftId={ev().giftId}
+                          giftName={ev().giftName ?? ev().text}
+                          iconUrl={ev().iconUrl}
+                          size={15}
+                        />
+                      </Show>
+                      <Show when={ev().kind === 'guard'}><Shield size={14} aria-hidden="true" /></Show>
+                      <Show when={ev().isWatchedUid}><Star size={12} filled aria-hidden="true" /></Show>
                       <span class="dd-radar-price">
-                        {eventAmountLabel(ev()) ?? (ev().isWatchedUid ? '★盯防' : '主播')}
+                        {eventAmountLabel(ev()) ?? (ev().isWatchedUid ? '盯防' : '主播')}
                       </span>
                       <span class="dd-radar-text">
                         {ev().sender ? `${ev().sender}：` : ''}
@@ -484,7 +502,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
               />
             </label>
 
-            <div class="dd-amount-pills" role="group" aria-label="金额快速筛选" title="盲盒优先按奖品面值筛选，面值未知时按计入金额筛选">
+            <div class="dd-amount-pills" role="group" aria-label="金额快速筛选" title="连击按累计金额筛选，盲盒取奖品面值和计入金额中较高的一项">
               <For each={amountFilters}>
                 {item => (
                   <button
@@ -602,10 +620,11 @@ export function DDEventMachineView(props: DDEventMachineProps) {
           </div>
         </Show>
 
-        <ol class="dd-machine-timeline" aria-label="DD 结构化事件流" data-testid="dd-machine-timeline">
+        <ol class="dd-machine-timeline" aria-label="DD 结构化事件流" data-testid="dd-machine-timeline" onScroll={reading.onScroll}>
+          <ReadingNotice count={reading.pending()} resume={reading.resume} testId="dd-machine-scroll-freeze-pill" />
           <For
-            each={visibleEvents()}
-            keyed={ev => ev.id}
+            each={reading.rows()}
+            keyed={item => item.key}
             fallback={(
               <li class="danmaku-empty">
                 <Radio size={26} aria-hidden="true" />
@@ -617,23 +636,40 @@ export function DDEventMachineView(props: DDEventMachineProps) {
               </li>
             )}
           >
-            {ev => {
+            {item => {
+              const combo = createMemo(() => {
+                const cur = item()
+                return cur.kind === 'gift-combo' ? cur.group : undefined
+              })
+              const ev = createMemo(() => displayEvent(item()))
               const room = createMemo(() => props.roomMap.get(ev().roomId))
-              const copyKey = () => `m-ev:${ev().id}`
-              const uidCopyKey = () => `m-uid:${ev().id}`
-              const amountLabel = createMemo(() => eventAmountLabel(ev()))
+              const copyKey = () => `m-ev:${item().key}`
+              const uidCopyKey = () => `m-uid:${item().key}`
+              const effectiveTier = createMemo(() => combo()?.tier ?? ev().tier)
+              const amountLabel = createMemo(() => {
+                const grp = combo()
+                return grp ? formatGiftGroupAmount(grp) : eventAmountLabel(ev())
+              })
+              const copyTextValue = createMemo(() => {
+                const grp = combo()
+                if (grp) {
+                  return `送出 ${grp.giftName} ×${grp.totalQuantity}${grp.blindBoxName ? `（来自${grp.blindBoxName}）` : ''}`
+                }
+                return ev().text
+              })
               const isAnchor = createMemo(() => Boolean(contextAnchor()?.seq && contextAnchor()!.seq === ev().seq))
 
               return (
                 <li
                   class={[
                     'dd-event-card',
-                    `is-tier-${ev().tier}`,
+                    `is-tier-${effectiveTier()}`,
                     { 'is-anchor-highlight': isAnchor(), 'is-retracted': Boolean(ev().retracted) },
                   ]}
                   data-testid="dd-event-row"
                   data-event-kind={ev().kind}
-                  data-event-tier={ev().tier}
+                  data-event-tier={effectiveTier()}
+                  data-gift-combo={combo() ? String(combo()!.comboCount) : undefined}
                 >
                   <div class="dd-event-head">
                     <time datetime={new Date(ev().occurredAt).toISOString()}>
@@ -653,13 +689,15 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                         {room()?.name ?? `房 ${ev().roomId}`}
                       </button>
                     </Show>
-                    <span class={`dd-tier-pill is-tier-${ev().tier}`}>
+                    <span class={`dd-tier-pill is-tier-${effectiveTier()}`}>
+                      <Show when={ev().kind === 'guard'}><Shield size={12} aria-hidden="true" /></Show>
+                      <Show when={ev().isWatchedUid}><Star size={11} filled aria-hidden="true" /></Show>
                       {amountLabel()
                         ? `${amountLabel()} ${ev().kind === 'superchat' ? 'SC' : ev().kind === 'guard' ? (ev().giftName ?? '舰队') : '礼'}`
                         : ev().isHost
                           ? '主播'
                           : ev().isWatchedUid
-                            ? '★ 盯防'
+                            ? '盯防'
                             : ddEventKindLabels[ev().kind]}
                     </span>
                     <Show when={ev().sender}>
@@ -724,7 +762,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                       <button
                         type="button"
                         class="danmaku-inline-btn"
-                        aria-label={`打点：${ev().text}`}
+                        aria-label={`打点：${copyTextValue()}`}
                         onClick={() => props.onCreateMarker(ev().roomId, ev())}
                       >
                         <Bookmark size={10} aria-hidden="true" />
@@ -733,8 +771,8 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                         type="button"
                         class={['danmaku-inline-btn', { 'is-copied': copiedKey() === copyKey() }]}
                         title="复制事件正文"
-                        aria-label={`复制内容：${ev().text}`}
-                        onClick={e => void handleCopy(copyKey(), ev().text, e)}
+                        aria-label={`复制内容：${copyTextValue()}`}
+                        onClick={e => void handleCopy(copyKey(), copyTextValue(), e)}
                       >
                         <Show when={copiedKey() === copyKey()} fallback={<Copy size={10} aria-hidden="true" />}>
                           <Check size={10} aria-hidden="true" />
@@ -743,10 +781,31 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                     </div>
                   </div>
                   <p class="dd-event-body">
-                    <Show when={ev().kind === 'gift' ? ev().iconUrl : undefined}>
-                      {src => <img class="dd-gift-inline-icon" src={src()} alt="" referrerpolicy="no-referrer" />}
+                    <Show when={ev().kind === 'gift'}>
+                      <GiftIcon
+                        roomId={ev().roomId}
+                        giftId={ev().giftId}
+                        giftName={combo()?.giftName ?? ev().giftName ?? ev().text}
+                        iconUrl={combo()?.iconUrl ?? ev().iconUrl}
+                        size={20}
+                        class="dd-gift-inline-icon"
+                      />
                     </Show>
-                    <DanmakuEventBody event={ev()} settings={readingSettings()} />
+                    <Show
+                      when={combo()}
+                      fallback={<DanmakuEventBody event={ev()} settings={readingSettings()} />}
+                    >
+                      {grp => (
+                        <span>
+                          送出 {grp().giftName}{' '}
+                          <strong class="dd-combo-qty">×{grp().totalQuantity}</strong>
+                          {grp().blindBoxName ? `（来自${grp().blindBoxName}）` : ''}
+                          <span class="dd-combo-span">
+                            {timelineClock.format(grp().startedAt)}–{timelineClock.format(grp().endedAt)} · {grp().comboCount} 连击
+                          </span>
+                        </span>
+                      )}
+                    </Show>
                     <Show when={ev().retracted}>
                       <em class="dd-retracted-tag">已撤回</em>
                     </Show>

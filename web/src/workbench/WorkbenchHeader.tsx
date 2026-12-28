@@ -7,6 +7,7 @@ import {
   CircleHelp,
   ExternalLink,
   FeedbackIcon,
+  Gift,
   Grid2X2,
   Layers,
   MessageSquare,
@@ -32,6 +33,8 @@ import { navigateMenu } from './header-menu.ts'
 import { DesktopAccountMenu } from '../DesktopAccountMenu.tsx'
 import { WindowControls } from '../WindowControls.tsx'
 import { StudioInlineRoomStrip } from '../StudioWorkspace.tsx'
+import { GiftIcon } from '../GiftIcon.tsx'
+import { DEFAULT_GIFT_OVERLAY, formatGiftGroupCompactAmount } from '../gift-display.ts'
 import { fixtureBase, roomLimit } from './room-sources.ts'
 import type { WallState } from './use-wall-state.ts'
 import type { MediaSettings } from './use-media-settings.ts'
@@ -76,21 +79,29 @@ export function WorkbenchHeader(props: {
   const {
     addDialogController, applePlatform, platformKeys, dialogRefs, composerOpen,
     wheelRunning, ingestMenuOpen, setIngestMenuOpen, moreMenuOpen,
-    setMoreMenuOpen, menuRefs,
+    setMoreMenuOpen, showGifts, giftOverlay, updateGiftOverlay, giftPeekOpen,
+    setGiftPeekOpen, menuRefs,
   } = props.panels
   const { showControls, controlsRefs, setControlsOpen } = props.controlsMotion
   const {
     setup, updateSetup, liveAccess, desktopAccount, openAccountPicker, authorizeDesktopAccount, followings,
   } = props.accountSession
-  const { liveLoading, liveLabels, ddEngine, composerRooms, autoJoinCount } = props.liveRooms
+  const { liveLoading, liveLabels, hiddenGiftGroups, liveGiftRoomIds, ddEngine, composerRooms, autoJoinCount } = props.liveRooms
   const { visible, activePinned, focused, studioRoom, toggleAudio } = props.wallFocus
   const {
     recordAddOpener, openTutorial, openFeedback, openAutoJoin, openSources, openSpotlight,
     studioRooms, toggleComposer, enterStudioForRoom, exitStudio, triggerQuickMarker, changeLayout, equalize,
   } = props.navigation
   const { loadSamples, followedLiveCount, loadLive } = props.roomActions
-  const { danmakuWallHref } = props.danmakuFeed
+  const { danmakuWallHref, danmakuEventsHref } = props.danmakuFeed
   const { samplesAgentAllowed, localAgentAllowed } = props.wallStatus
+
+  const hiddenGiftHasHigh = createMemo(() =>
+    hiddenGiftGroups().some(g => g.tier === 'S' || g.tier === 'A'),
+  )
+  const hiddenGiftHasRuby = createMemo(() =>
+    hiddenGiftGroups().some(g => g.tier === 'S'),
+  )
 
   const multiFocus = createMemo(() => !studioRoom() && !props.wallFocus.singlePane() && activePinned().length >= 2)
   const singleFocusRoom = createMemo(() =>
@@ -324,6 +335,98 @@ export function WorkbenchHeader(props: {
               <MessageSquare size={13} aria-hidden="true" />
               <kbd>{platformKeys.danmakuToggle}</kbd>
             </button>
+          </Show>
+
+          <Show when={liveAccess() && !showGifts() && hiddenGiftGroups().length > 0}>
+            <div ref={el => { menuRefs.giftPeekRootEl = el }} class="topbar-hidden-gifts-anchor">
+              <button
+                type="button"
+                class="topbar-hidden-gifts-btn"
+                data-testid="topbar-hidden-gifts-btn"
+                aria-expanded={giftPeekOpen() ? 'true' : 'false'}
+                aria-haspopup="dialog"
+                title="画面礼物已隐藏，点击查看隐藏期间收到的礼物并一键恢复"
+                onClick={() => {
+                  setIngestMenuOpen(false)
+                  setMoreMenuOpen(false)
+                  setGiftPeekOpen(open => !open)
+                }}
+              >
+                <Gift size={12} aria-hidden="true" />
+                <span>礼 · {hiddenGiftGroups().length > 99 ? '99+' : hiddenGiftGroups().length}</span>
+                <Show when={hiddenGiftHasHigh()}>
+                  <i class={['topbar-hidden-gifts-dot', { 'is-ruby': hiddenGiftHasRuby() }]} aria-hidden="true" />
+                </Show>
+              </button>
+
+              <Show when={giftPeekOpen()}>
+                <div
+                  class="topbar-hidden-gifts-popover"
+                  role="dialog"
+                  aria-label="隐藏期间收到的礼物"
+                  data-testid="topbar-hidden-gifts-popover"
+                >
+                  <div class="topbar-hidden-gifts-head">
+                    <span>隐藏期间收礼 ({hiddenGiftGroups().length})</span>
+                    <small>画面零遮挡 · 列表照常记录</small>
+                  </div>
+                  <ul class="topbar-hidden-gifts-list">
+                    <For each={hiddenGiftGroups().slice(0, 6)} keyed={g => g.key}>
+                      {group => {
+                        const roomName = createMemo(() => liveLabels().get(group().roomId)?.name ?? `房 ${group().roomId}`)
+                        const amt = createMemo(() => formatGiftGroupCompactAmount(group()))
+                        return (
+                          <li class="topbar-hidden-gift-item">
+                            <GiftIcon
+                              roomId={group().roomId}
+                              giftId={group().giftId}
+                              giftName={group().giftName}
+                              iconUrl={group().iconUrl}
+                              catalogLive={liveGiftRoomIds().has(group().roomId)}
+                              blind={group().fromBox}
+                              size={20}
+                            />
+                            <div class="topbar-hidden-gift-meta">
+                              <strong>{group().giftName} ×{group().totalQuantity}</strong>
+                              <span>{roomName()} · {group().sender ?? '观众'}</span>
+                            </div>
+                            <Show when={amt()}>
+                              {a => <span class="topbar-hidden-gift-amt">{a()}</span>}
+                            </Show>
+                          </li>
+                        )
+                      }}
+                    </For>
+                  </ul>
+                  <div class="topbar-hidden-gifts-foot">
+                    <button
+                      type="button"
+                      class="quiet-button compact-btn"
+                      data-testid="topbar-restore-gifts-btn"
+                      onClick={() => {
+                        updateGiftOverlay({
+                          threshold: giftOverlay().threshold === 'off' ? DEFAULT_GIFT_OVERLAY.threshold : giftOverlay().threshold,
+                          opacity: giftOverlay().opacity <= 0 ? DEFAULT_GIFT_OVERLAY.opacity : giftOverlay().opacity,
+                        })
+                        setGiftPeekOpen(false)
+                      }}
+                    >
+                      恢复画面礼物
+                    </button>
+                    <a
+                      class="quiet-button compact-btn"
+                      href={danmakuEventsHref()}
+                      target="_blank"
+                      rel="noopener"
+                      onClick={() => setGiftPeekOpen(false)}
+                    >
+                      <ExternalLink size={11} aria-hidden="true" />
+                      <span>打开事件机</span>
+                    </a>
+                  </div>
+                </div>
+              </Show>
+            </div>
           </Show>
 
           <Show when={liveAccess() && composerRooms().length > 0}>

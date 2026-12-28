@@ -235,7 +235,7 @@ fn cookie_value(value: &str) -> bool {
         .all(|byte| matches!(byte, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
 }
 
-fn credentials(cookies: &[(String, String)], uid: &str) -> Option<(String, String)> {
+pub(super) fn credentials(cookies: &[(String, String)], uid: &str) -> Option<(String, String)> {
     let cookie = |name: &str| {
         let mut matches = cookies.iter().filter(|entry| entry.0 == name);
         let (_, value) = matches.next()?;

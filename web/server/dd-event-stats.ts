@@ -169,13 +169,7 @@ export function createEventStats(
     if (!event.senderUid) return event
     const watched = (viewerWatchedUids ?? knownWatchedUids).has(event.senderUid)
     if (watched === Boolean(event.isWatchedUid)) return event
-    const tier = classifyValueTier({
-      amountRmb: event.amountRmb,
-      kind: event.kind,
-      giftFaceValueRmb: event.giftFaceValueRmb,
-      isHost: event.isHost,
-      isWatchedUid: watched,
-    })
+    const tier = classifyValueTier({ ...event, isWatchedUid: watched })
     return { ...event, isWatchedUid: watched ? true : undefined, tier }
   }
 

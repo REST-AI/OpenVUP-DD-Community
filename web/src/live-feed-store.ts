@@ -1,3 +1,6 @@
+import { classifyValueTier, isBlindGift } from './dd-events.ts'
+import { mergeValuation, projectGiftAmounts } from './gift-valuation.ts'
+import { createGiftIndex } from './gift-identity.ts'
 import { mergeSuperChatTiming, normalizeSuperChatTiming } from './superchat-stack.ts'
 import { liveApi, parseLiveGift, sanitizeBodyColorFields, type LiveGift, type LiveMessage, type LiveUpdate, type SuperChat } from './live-danmaku.ts'
 
@@ -65,6 +68,46 @@ class Ring<T> {
   }
 }
 
+// SSE reconnects restart the upstream index. Combine the two public
+// projections without ever using a prize price as the cost of its box.
+function reconcilePayment(previous: LiveGift, incoming: LiveGift, next: LiveGift) {
+  if (previous.giftValuation && incoming.giftValuation) {
+    const giftValuation = mergeValuation(previous.giftValuation, incoming.giftValuation)
+    const fields = projectGiftAmounts(giftValuation)
+    Object.assign(next, fields, { giftValuation })
+    if (fields.giftPaymentUnknown) next.amountRmb = undefined
+    next.isPaid = fields.amountRmb > 0
+    next.tier = classifyValueTier({ ...next, kind: 'gift', amountRmb: fields.amountRmb })
+    return
+  }
+  // Older feeds did not include the separate valuation inputs. Prefer
+  // explicit amounts and fail closed for ambiguous blind-box estimates.
+  const blind = isBlindGift(next)
+  const priority = (g: LiveGift) => {
+    if (g.giftAmountSource === 'invalid') return 3
+    if (g.giftPaymentUnknown || g.amountRmb === undefined) return 0
+    if (g.giftAmountSource === 'item') return blind ? 0 : 1
+    if (g.giftAmountSource === 'box') return 2
+    // A legacy envelope cannot identify whether a direct amount is an
+    // estimate. Once a box is known, trust only the box's own disclosure.
+    if (blind && !isBlindGift(g) && !g.giftAmountSource) return 0
+    return 4
+  }
+  if (blind && next.giftFaceValueRmb === undefined) {
+    const item = [previous, incoming].find(g => g.giftAmountSource === 'item')
+    if (item) next.giftFaceValueRmb = item.amountRmb
+  }
+  const preferPrevious = priority(previous) > priority(incoming)
+    || (priority(previous) === priority(incoming) && Boolean(previous.giftAmountSource))
+  const best = preferPrevious ? previous : incoming
+  const amount = priority(best) ? best.amountRmb : undefined
+  next.amountRmb = amount
+  next.giftAmountSource = priority(best) ? best.giftAmountSource : undefined
+  next.isPaid = amount !== undefined && amount > 0
+  next.giftPaymentUnknown = amount === undefined ? true : undefined
+  next.tier = classifyValueTier({ ...next, kind: 'gift', amountRmb: amount ?? 0 })
+}
+
 export class LiveFeedStore {
   private snapshot: LiveFeedSnapshot = {
     feed: emptyFeed,
@@ -130,7 +173,11 @@ export class LiveFeedStore {
     const ids = new Set(key.split(',').filter(Boolean))
     // First-seen Super Chat per id with its merged timing; presence means it is in this connection's history.
     const seenSuperChats = new Map<string, SuperChat>()
-    const seenGifts = new Set<string>()
+    type GiftReceipt = { gift: LiveGift; sourceId: string }
+    const giftIndexes = new Map([...ids].map(id => [id, {
+      seen: new Map<string, GiftReceipt>(),
+      reconcile: createGiftIndex<GiftReceipt>(maxSeenGifts),
+    }]))
     // Keep the retained array (and its reference) when every card still belongs to a subscribed room.
     if (nextSuperChats.some(message => !ids.has(message.roomId))) {
       nextSuperChats = nextSuperChats.filter(message => ids.has(message.roomId))
@@ -266,13 +313,49 @@ export class LiveFeedStore {
       const gift = parseLiveGift(raw, ids)
       if (!gift) return
       lastActivity = Date.now()
-      if (seenGifts.has(gift.id)) return
-      seenGifts.add(gift.id)
-      if (seenGifts.size > maxSeenGifts) seenGifts.delete(seenGifts.values().next().value!)
-      giftCounts[gift.roomId] = (giftCounts[gift.roomId] ?? 0) + 1
-      arrivalOrder.set(gift, giftWall.total)
-      giftWall.push(gift)
-      giftRooms.get(gift.roomId)!.push(gift)
+      const { seen: seenGifts, reconcile: reconcileGift } = giftIndexes.get(gift.roomId)!
+      const known = seenGifts.get(gift.id)
+      if (known && (known.gift.roomId !== gift.roomId || (gift.revision ?? 0) <= (known.gift.revision ?? 0))) return
+
+      const revise = (receipt: GiftReceipt) => {
+        const previous = receipt.gift
+        if (gift.id === receipt.sourceId && (gift.revision ?? 0) <= (previous.revision ?? 0)) return false
+        // A new SSE connection starts a new ID/cursor space. Keep the first
+        // row and don't lose richer facts when an older projection replays.
+        if (previous.giftValuation?.currency && gift.giftValuation?.currency
+          && previous.giftValuation.currency !== gift.giftValuation.currency) return false
+        if ((gift.giftAmountSource === 'silver' && previous.giftAmountSource && previous.giftAmountSource !== 'silver')
+          || (previous.giftAmountSource === 'silver' && gift.giftAmountSource && gift.giftAmountSource !== 'silver')) return false
+        const next: LiveGift = {
+          ...previous, ...gift, id: previous.id, occurredAt: previous.occurredAt,
+          roomSessionId: previous.roomSessionId ?? gift.roomSessionId,
+          revision: gift.revision, sender: previous.sender, senderUid: previous.senderUid,
+          isHost: previous.isHost ?? (previous.senderUid && previous.senderUid === gift.senderUid ? gift.isHost : undefined),
+        }
+        reconcilePayment(previous, gift, next)
+        const order = arrivalOrder.get(previous)
+        if (order !== undefined) arrivalOrder.set(next, order)
+        const matches = (value: LiveGift) => value.id === previous.id
+        giftWall.replace(matches, next)
+        giftRooms.get(gift.roomId)!.replace(matches, next)
+        receipt.gift = next
+        receipt.sourceId = gift.id
+        return true
+      }
+      const current = reconcileGift(gift, () => {
+        if (known) {
+          revise(known)
+          return known
+        }
+        giftCounts[gift.roomId] = (giftCounts[gift.roomId] ?? 0) + 1
+        arrivalOrder.set(gift, giftWall.total)
+        giftWall.push(gift)
+        giftRooms.get(gift.roomId)!.push(gift)
+        return { gift, sourceId: gift.id }
+      }, revise)
+      if (!current) return
+      seenGifts.set(gift.id, current)
+      if (seenGifts.size > maxSeenGifts) seenGifts.delete(seenGifts.keys().next().value!)
       dirtyGiftRooms.add(gift.roomId)
       dirtyGifts = true
     }

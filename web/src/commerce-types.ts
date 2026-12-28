@@ -15,6 +15,10 @@ export type GiftGlyphKind = 'flower' | 'box' | 'spark' | 'mic' | 'heart' | 'badg
 export type CommerceGiftItem = {
   id: string
   name: string
+  platformGiftId?: string
+  categoryLabel?: string
+  priceGold?: number | null
+  allowCustomQuantity?: boolean
   category: GiftCategory
   /** Actual charge per unit in currency unit (0 for bag items). */
   unitPrice: number
@@ -43,6 +47,12 @@ export type CommerceGiftItem = {
 }
 
 export type GiftContextData = {
+  anchorUid?: string
+  anchorName?: string
+  canonicalRoomId?: string
+  sendDisabledReason?: string
+  warning?: string
+  pendingOrder?: GiftOrderReceipt
   mode: CommerceMode
   roomId: string
   accountUid: string
@@ -107,6 +117,12 @@ export type SuperChatTierOption = {
 }
 
 export type SuperChatConfigData = {
+  anchorUid?: string
+  anchorName?: string
+  canonicalRoomId?: string
+  sendDisabledReason?: string
+  warning?: string
+  pendingOrder?: SuperChatOrderReceipt
   mode: CommerceMode
   roomId: string
   accountUid: string
@@ -163,17 +179,23 @@ export type SendSuperChatRequest = {
   quoteVersion: string
 }
 
+// A matching preflight failure guarantees the native client never sent a purchase.
+export type PreflightFailure = Pick<SendGiftRequest, 'clientRequestId' | 'accountUid' | 'roomId'> & {
+  notSubmitted: string
+}
+
 /**
- * Development fixtures only. A query may receive the original clientRequestId
+ * The production bridge is bound to the desktop workbench. A query may receive the original clientRequestId
  * when the first response was lost. Every receipt must echo that request ID.
  */
 export type DesktopCommerceBridge = {
-  getGiftContext: (roomId: string, accountUid: string) => Promise<GiftContextData>
-  sendGift: (req: SendGiftRequest) => Promise<GiftOrderReceipt>
-  queryGiftOrder: (orderId: string, roomId: string, accountUid: string) => Promise<GiftOrderReceipt>
-  getSuperChatConfig: (roomId: string, accountUid: string) => Promise<SuperChatConfigData>
-  sendSuperChat: (req: SendSuperChatRequest) => Promise<SuperChatOrderReceipt>
-  querySuperChatOrder: (orderId: string, roomId: string, accountUid: string) => Promise<SuperChatOrderReceipt>
+  openOfficialOrders?: () => Promise<void>
+  getGiftContext?: (roomId: string, accountUid: string) => Promise<GiftContextData>
+  sendGift?: (req: SendGiftRequest) => Promise<GiftOrderReceipt | PreflightFailure>
+  queryGiftOrder?: (orderId: string, roomId: string, accountUid: string) => Promise<GiftOrderReceipt>
+  getSuperChatConfig?: (roomId: string, accountUid: string) => Promise<SuperChatConfigData>
+  sendSuperChat?: (req: SendSuperChatRequest) => Promise<SuperChatOrderReceipt | PreflightFailure>
+  querySuperChatOrder?: (orderId: string, roomId: string, accountUid: string) => Promise<SuperChatOrderReceipt>
 }
 
 declare global {

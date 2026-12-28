@@ -12,6 +12,8 @@ pub use resources::{danmaku_text_limit, emotes, playback};
 #[path = "account_profiles.rs"]
 mod profiles;
 pub use events::{room_queries, room_ticket};
+#[path = "account_commerce.rs"]
+pub mod commerce;
 #[path = "account_send.rs"]
 mod send;
 #[path = "account_web.rs"]

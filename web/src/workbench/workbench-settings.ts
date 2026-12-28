@@ -1,8 +1,10 @@
 import { QualityDirector } from '../quality-director.ts'
 import { parseComposerFollowMode, type ComposerFollowMode } from '../danmaku-wheel.ts'
+import { DEFAULT_GIFT_OVERLAY, parseGiftOverlayThreshold, type GiftOverlaySettings } from '../gift-display.ts'
 
 export const tutorialSeenKey = 'openvup-dd:tutorial-seen'
 export const superChatOverlayKey = 'openvup-dd:superchat-overlay'
+export const giftOverlayKey = 'openvup-dd:gift-overlay'
 export const themeKey = 'openvup-dd:theme'
 export const mirrorLayoutKey = 'openvup-dd:mirror-layout'
 export const composerFollowModeKey = 'openvup-dd:composer-follow-mode'
@@ -27,6 +29,21 @@ export function readSuperChatOverlay() {
         ? saved.opacity as number : defaults.opacity,
     }
   } catch { return defaults }
+}
+
+export function readGiftOverlay(): GiftOverlaySettings {
+  try {
+    const saved = JSON.parse(localStorage.getItem(giftOverlayKey) ?? 'null')
+    if (!saved || typeof saved !== 'object') return { ...DEFAULT_GIFT_OVERLAY }
+    return {
+      threshold: parseGiftOverlayThreshold(saved.threshold),
+      opacity: Number.isInteger(saved.opacity) && saved.opacity >= 0 && saved.opacity <= 100
+        ? saved.opacity as number
+        : DEFAULT_GIFT_OVERLAY.opacity,
+    }
+  } catch {
+    return { ...DEFAULT_GIFT_OVERLAY }
+  }
 }
 
 export function readInitialAppearance(): Appearance {

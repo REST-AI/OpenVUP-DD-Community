@@ -149,7 +149,7 @@ fn excluded(list: &str, host: &str) -> bool {
     })
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Routes {
     browser: Option<Endpoint>,
     native: Option<Endpoint>,

@@ -15,6 +15,7 @@ fn main() {
         "dd_account_danmaku_text_limit",
         "dd_account_playback",
         "dd_account_send_authorization",
+        "dd_commerce",
         "dd_account_send",
     ];
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);

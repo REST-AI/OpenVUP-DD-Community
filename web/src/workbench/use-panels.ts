@@ -5,7 +5,16 @@ import { isApplePlatform, shortcutLabels, type DDTimelineMarker } from '../dd-ev
 import { loadSidebarTab, saveSidebarTab, type SidebarTabId } from '../shell-controls.ts'
 import type { StudioContextAnchor } from '../StudioWorkspace.tsx'
 import type { RoomHistory } from '../support-library.ts'
-import { type AddOpenSource, readInitialComposerFollowMode, readInitialWelcome, readSuperChatOverlay, superChatOverlayKey } from './workbench-settings.ts'
+import {
+  type AddOpenSource,
+  giftOverlayKey,
+  readGiftOverlay,
+  readInitialComposerFollowMode,
+  readInitialWelcome,
+  readSuperChatOverlay,
+  superChatOverlayKey,
+} from './workbench-settings.ts'
+import type { GiftOverlaySettings } from '../gift-display.ts'
 
 export function usePanels() {
   const [sampleMenu, setSampleMenu] = createSignal(false)
@@ -66,6 +75,15 @@ export function usePanels() {
   }
   const showSuperChats = createMemo(() => superChatOverlay().visible && superChatOverlay().opacity > 0)
   const [activeSuperChatCount, setActiveSuperChatCount] = createSignal(0)
+  const [giftOverlay, setGiftOverlay] = createSignal<GiftOverlaySettings>(readGiftOverlay())
+  function updateGiftOverlay(patch: Partial<GiftOverlaySettings>) {
+    const next: GiftOverlaySettings = { ...giftOverlay(), ...patch }
+    setGiftOverlay(next)
+    try { localStorage.setItem(giftOverlayKey, JSON.stringify(next)) } catch { /* session only */ }
+  }
+  const showGifts = createMemo(() => giftOverlay().threshold !== 'off' && giftOverlay().opacity > 0)
+  const [giftPeekOpen, setGiftPeekOpen] = createSignal(false)
+  const [giftHiddenSinceSeq, setGiftHiddenSinceSeq] = createSignal<number | undefined>(undefined)
   const composerHistory: { current: RoomHistory } = { current: {} }
   const [composerOpen, setComposerOpen] = createSignal(false)
   const [composerFollowMode, setComposerFollowMode] = createSignal(readInitialComposerFollowMode())
@@ -77,9 +95,11 @@ export function usePanels() {
   const menuRefs: {
     ingestMenuRootEl: HTMLDivElement | undefined
     moreMenuRootEl: HTMLDivElement | undefined
+    giftPeekRootEl: HTMLDivElement | undefined
   } = {
     ingestMenuRootEl: undefined,
     moreMenuRootEl: undefined,
+    giftPeekRootEl: undefined,
   }
 
   function selectSidebarTab(next: SidebarTabId) {
@@ -96,6 +116,9 @@ export function usePanels() {
       if (moreMenuOpen() && menuRefs.moreMenuRootEl && target instanceof Node && !menuRefs.moreMenuRootEl.contains(target)) {
         setMoreMenuOpen(false)
       }
+      if (giftPeekOpen() && menuRefs.giftPeekRootEl && target instanceof Node && !menuRefs.giftPeekRootEl.contains(target)) {
+        setGiftPeekOpen(false)
+      }
     }
     const closeMenusOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
@@ -109,6 +132,11 @@ export function usePanels() {
         event.stopPropagation()
         setMoreMenuOpen(false)
         menuRefs.moreMenuRootEl?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus()
+      } else if (giftPeekOpen()) {
+        event.preventDefault()
+        event.stopPropagation()
+        setGiftPeekOpen(false)
+        menuRefs.giftPeekRootEl?.querySelector<HTMLButtonElement>('button')?.focus()
       }
     }
     document.addEventListener('pointerdown', closeMenusOutside)
@@ -129,7 +157,8 @@ export function usePanels() {
     setStudioInspectedUid, showSpotlight, setShowSpotlight, markerToast, setMarkerToast,
     localMarkers, setLocalMarkers, dialogRefs, showWelcome, setShowWelcome, superChatOpen,
     setSuperChatOpen, superChatOverlay, updateSuperChatOverlay, showSuperChats, activeSuperChatCount,
-    setActiveSuperChatCount, composerHistory, composerOpen, setComposerOpen, composerFollowMode,
+    setActiveSuperChatCount, giftOverlay, updateGiftOverlay, showGifts, giftPeekOpen, setGiftPeekOpen,
+    giftHiddenSinceSeq, setGiftHiddenSinceSeq, composerHistory, composerOpen, setComposerOpen, composerFollowMode,
     setComposerFollowMode, composerFollowModeLabel, wheelRunning, setWheelRunning,
     sidebarTab, selectSidebarTab, ingestMenuOpen, setIngestMenuOpen, moreMenuOpen, setMoreMenuOpen,
     menuRefs,

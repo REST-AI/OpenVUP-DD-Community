@@ -8,6 +8,7 @@ import {
   type DDRoomStats,
   type DDTimelineMarker,
 } from './dd-events.ts'
+import { aggregateGiftCombos, giftGroupEvent, GIFT_BACKFILL_CUTOFF_MS, reviseGiftEvent } from './gift-display.ts'
 import type { LiveUpdate } from './live-danmaku.ts'
 
 type DDEngineRoomSnapshot = {
@@ -23,6 +24,7 @@ export type DDEngineInitialPayload = DDEngineRoomSnapshot & {
   latestSeq: number
   recentHighValue: DDEvent[]
   recentByRoom: Record<string, DDEvent[]>
+  recentGifts?: DDEvent[]
 }
 
 export type DDEngineReplayPayload = Partial<DDEngineRoomSnapshot> & {
@@ -36,6 +38,9 @@ export type DDEventClientSnapshot = {
   reconnecting: boolean
   recentHighValue: DDEvent[]
   eventsByRoom: Record<string, DDEvent[]>
+  /** Independent from chat traffic. Used for dock, combo pulses and hidden receipts. */
+  giftEventsByRoom: Record<string, DDEvent[]>
+  initialSeq: number
   mergedEvents: DDEvent[]
   pulsesByRoom: Record<string, DDRoomPulse>
   energyByRoom: Record<string, DDEnergyBucket[]>
@@ -49,6 +54,7 @@ export type DDEventClientSnapshot = {
 
 const MAX_HIGH_VALUE = 150
 const MAX_ROOM_EVENTS = 260
+const MAX_ROOM_GIFTS = 1024
 const MAX_MERGED_EVENTS = 400
 const MAX_BUCKETS = 360
 
@@ -59,6 +65,8 @@ export function emptyDDEventClientSnapshot(): DDEventClientSnapshot {
     reconnecting: false,
     recentHighValue: [],
     eventsByRoom: {},
+    giftEventsByRoom: {},
+    initialSeq: 0,
     mergedEvents: [],
     pulsesByRoom: {},
     energyByRoom: {},
@@ -84,6 +92,18 @@ function upsertEventList(list: DDEvent[], event: DDEvent, limit: number): DDEven
   next.splice(position < 0 ? next.length : position, 0, event)
   if (next.length > limit) next.length = limit
   return next
+}
+
+function markGiftArrival(event: DDEvent, now: number) {
+  return Math.abs(now - event.occurredAt) > GIFT_BACKFILL_CUTOFF_MS
+    ? { ...event, giftBackfill: true as const }
+    : event
+}
+
+function offerPulse(pulses: Record<string, DDRoomPulse>, event: DDEvent, now: number) {
+  const current = pulses[event.roomId]
+  if (current && !current.acknowledged && current.expiresAt > now && ddTierRank[event.tier] < ddTierRank[current.event.tier]) return
+  pulses[event.roomId] = { roomId: event.roomId, event, expiresAt: now + pulseLifetimeMs(event.tier) }
 }
 
 export class DDEventClientStore {
@@ -122,7 +142,7 @@ export class DDEventClientStore {
     })
   }
 
-  applySnapshot(payload: DDEngineInitialPayload) {
+  applySnapshot(payload: DDEngineInitialPayload, now = Date.now()) {
     this.countedEventIds.clear()
     const paidTotalsByRoom: Record<string, number> = {}
     const countsByRoom: Record<string, number> = {}
@@ -133,6 +153,20 @@ export class DDEventClientStore {
     }
     for (const ev of payload.recentHighValue ?? []) {
       allById.set(ev.id, ev)
+    }
+
+    const giftEventsByRoom: Record<string, DDEvent[]> = {}
+    const retained = new Map((payload.recentGifts ?? []).map(ev => [ev.id, ev]))
+    for (const ev of allById.values()) {
+      if (ev.kind === 'gift') retained.set(ev.id, ev)
+    }
+    for (const ev of retained.values()) {
+      if (ev.kind !== 'gift' || ev.occurredAt > now + GIFT_BACKFILL_CUTOFF_MS) continue
+      ;(giftEventsByRoom[ev.roomId] ??= []).push(markGiftArrival(ev, now))
+    }
+    for (const list of Object.values(giftEventsByRoom)) {
+      list.sort((a, b) => b.seq - a.seq)
+      if (list.length > MAX_ROOM_GIFTS) list.length = MAX_ROOM_GIFTS
     }
 
     const mergedEvents = [...allById.values()]
@@ -151,6 +185,8 @@ export class DDEventClientStore {
       latestSeq: Math.max(this.snapshot.latestSeq, payload.latestSeq ?? 0),
       recentHighValue: (payload.recentHighValue ?? []).slice(0, MAX_HIGH_VALUE),
       eventsByRoom: { ...(payload.recentByRoom ?? {}) },
+      giftEventsByRoom,
+      initialSeq: payload.latestSeq ?? 0,
       mergedEvents,
       energyByRoom: { ...(payload.energy ?? {}) },
       paidTotalsByRoom: payload.paidTotalsByRoom ?? paidTotalsByRoom,
@@ -162,7 +198,7 @@ export class DDEventClientStore {
   }
 
   applyReplay(payload: DDEngineReplayPayload, now = Date.now()) {
-    this.applyLiveEvents(payload.events ?? [], now)
+    const accepted = this.applyLiveEvents(payload.events ?? [], now)
     this.emit({
       latestSeq: Math.max(this.snapshot.latestSeq, payload.latestSeq),
       energyByRoom: payload.energy ?? this.snapshot.energyByRoom,
@@ -172,6 +208,7 @@ export class DDEventClientStore {
       countsByRoom: payload.countsByRoom ?? this.snapshot.countsByRoom,
       roomStatsByRoom: payload.roomStats ? { ...this.snapshot.roomStatsByRoom, ...payload.roomStats } : this.snapshot.roomStatsByRoom,
     })
+    return accepted
   }
 
   applyRoomStats(stats: DDRoomStats) {
@@ -180,27 +217,40 @@ export class DDEventClientStore {
     })
   }
 
-  applyLiveEvents(events: readonly DDEvent[], now = Date.now()) {
-    if (!events.length) return
+  /** Let identity consumers observe the same accepted events as the UI, never raw corrections. */
+  applyLiveEvents(events: readonly DDEvent[], now = Date.now()): readonly DDEvent[] {
+    const accepted: DDEvent[] = []
+    if (!events.length) return accepted
     let latestSeq = this.snapshot.latestSeq
     let recentHighValue = this.snapshot.recentHighValue
     const eventsByRoom = { ...this.snapshot.eventsByRoom }
+    let giftEventsByRoom = this.snapshot.giftEventsByRoom
+    const giftUpdates = new Map<string, Map<string, { old?: DDEvent; latest: DDEvent }>>()
     let mergedEvents = this.snapshot.mergedEvents
     const pulsesByRoom = { ...this.snapshot.pulsesByRoom }
+    const alerts: { cursor: number; event: DDEvent }[] = []
     const paidTotalsByRoom = { ...this.snapshot.paidTotalsByRoom }
     const countsByRoom = { ...this.snapshot.countsByRoom }
     let unreadHighCount = this.snapshot.unreadHighCount
 
-    for (const ev of events) {
-      if (!ev || typeof ev !== 'object') continue
-      const cursor = ev.revision ?? ev.seq
+    // A replay batch may place a correction ahead of its original. Use the
+    // stream cursor to establish identity before accepting corrected values.
+    const batch = events.length > 1 && events.some(ev => ev?.kind === 'gift' && ev.revision !== undefined)
+      ? events.slice().sort((a, b) => (a?.revision ?? a?.seq) - (b?.revision ?? b?.seq))
+      : events
+    for (const incoming of batch) {
+      if (!incoming || typeof incoming !== 'object') continue
+      const cursor = incoming.revision ?? incoming.seq
       latestSeq = Math.max(latestSeq, cursor)
 
-      const roomList = eventsByRoom[ev.roomId] ?? []
-      const previous = ev.kind === 'gift'
-        ? roomList.find(item => item.id === ev.id) ?? recentHighValue.find(item => item.id === ev.id)
+      const roomList = eventsByRoom[incoming.roomId] ?? []
+      const previous = incoming.kind === 'gift'
+        ? giftEventsByRoom[incoming.roomId]?.find(item => item.id === incoming.id)
+          ?? roomList.find(item => item.id === incoming.id) ?? recentHighValue.find(item => item.id === incoming.id)
         : undefined
-      if (previous?.revision !== undefined && cursor <= previous.revision) continue
+      if (previous && cursor <= (previous.revision ?? previous.seq)) continue
+      const ev = previous ? reviseGiftEvent(previous, incoming) : incoming
+      accepted.push(ev)
       eventsByRoom[ev.roomId] = upsertEventList(roomList, ev, MAX_ROOM_EVENTS)
       mergedEvents = upsertEventList(mergedEvents, ev, MAX_MERGED_EVENTS)
 
@@ -216,6 +266,13 @@ export class DDEventClientStore {
         if (ev.isPaid && ev.amountRmb > 0) {
           paidTotalsByRoom[ev.roomId] = Math.round(((paidTotalsByRoom[ev.roomId] ?? 0) + ev.amountRmb) * 100) / 100
         }
+      } else if (ev.revision !== undefined && cursor > this.snapshot.latestSeq && previous) {
+        const prevPaid = previous.isPaid && previous.amountRmb > 0 ? previous.amountRmb : 0
+        const nextPaid = ev.isPaid && ev.amountRmb > 0 ? ev.amountRmb : 0
+        const delta = nextPaid - prevPaid
+        if (delta !== 0) {
+          paidTotalsByRoom[ev.roomId] = Math.max(0, Math.round(((paidTotalsByRoom[ev.roomId] ?? 0) + delta) * 100) / 100)
+        }
       }
 
       if (ev.tier !== 'C') {
@@ -224,49 +281,96 @@ export class DDEventClientStore {
         recentHighValue = recentHighValue.filter(item => item.id !== ev.id)
       }
 
-      const notify = shouldTriggerRoomPulse(ev)
-      const revised = ev.revision !== undefined && cursor > this.snapshot.latestSeq
-      const high = ddTierRank[ev.tier] >= ddTierRank.A
-      if (revised && !high && this.unreadGiftIds.delete(ev.id)) unreadHighCount -= 1
-      const promoted = revised && (!previous || ddTierRank[ev.tier] > ddTierRank[previous.tier] || !shouldTriggerRoomPulse(previous))
-      const samePulse = pulsesByRoom[ev.roomId]
-      if (revised && samePulse?.event.id === ev.id) {
-        if (notify) pulsesByRoom[ev.roomId] = { ...samePulse, event: ev }
-        else delete pulsesByRoom[ev.roomId]
+      if (ev.kind === 'gift') {
+        if (giftEventsByRoom === this.snapshot.giftEventsByRoom) giftEventsByRoom = { ...giftEventsByRoom }
+        const arrival = previous && !previous.giftBackfill ? ev : markGiftArrival(ev, now)
+        giftEventsByRoom[ev.roomId] = upsertEventList(giftEventsByRoom[ev.roomId] ?? [], arrival, MAX_ROOM_GIFTS)
+        if (cursor > this.snapshot.latestSeq) {
+          const changes = giftUpdates.get(ev.roomId) ?? new Map<string, { old?: DDEvent; latest: DDEvent }>()
+          const changed = changes.get(ev.id)
+          changes.set(ev.id, { old: changed ? changed.old : previous, latest: arrival })
+          giftUpdates.set(ev.roomId, changes)
+        }
+        continue
       }
-      if (((isNew && ev.seq > this.snapshot.latestSeq) || promoted) && notify) {
-        if (high && (!previous || ddTierRank[previous.tier] < ddTierRank.A)) {
-          if (ev.kind === 'gift') {
-            if (!this.unreadGiftIds.has(ev.id)) unreadHighCount += 1
-            this.unreadGiftIds.add(ev.id)
-            if (this.unreadGiftIds.size > 20_000) this.unreadGiftIds.delete(this.unreadGiftIds.values().next().value!)
-          } else {
-            unreadHighCount += 1
-          }
-        }
-        const existingPulse = pulsesByRoom[ev.roomId]
-        const existingActive = existingPulse && !existingPulse.acknowledged && existingPulse.expiresAt > now
-        const canReplace = !existingActive || ddTierRank[ev.tier] >= ddTierRank[existingPulse.event.tier]
-        if (canReplace) {
-          pulsesByRoom[ev.roomId] = {
-            roomId: ev.roomId,
-            event: ev,
-            expiresAt: now + pulseLifetimeMs(ev.tier),
-          }
-        }
+      if (isNew && ev.seq > this.snapshot.latestSeq && shouldTriggerRoomPulse(ev)) {
+        if (ddTierRank[ev.tier] >= ddTierRank.A) unreadHighCount += 1
+        alerts.push({ cursor, event: ev })
       }
     }
+
+    // Aggregate once per changed room and batch, before applying the badge
+    // threshold. The individual rows above remain the sole input to totals.
+    for (const [roomId, changes] of giftUpdates) {
+      const groups = aggregateGiftCombos(giftEventsByRoom[roomId].filter(ev => !ev.giftBackfill))
+      const oldGroups = new Map<string, DDEvent>()
+      // Enrichment can move a transaction to a different combo (for example,
+      // when we discover it came from a box). Recheck both sides of a split.
+      const affected = new Set(changes.keys())
+      if ([...changes.values()].some(change => change.old)) {
+        for (const old of aggregateGiftCombos((this.snapshot.giftEventsByRoom[roomId] ?? []).filter(ev => !ev.giftBackfill))) {
+          if (old.memberIds.some(id => changes.has(id))) {
+            const event = giftGroupEvent(old)
+            for (const id of old.memberIds) {
+              affected.add(id)
+              oldGroups.set(id, event)
+            }
+          }
+        }
+      }
+      for (const group of groups) {
+        if (!group.memberIds.some(id => affected.has(id))) continue
+        const event = giftGroupEvent(group)
+        const high = ddTierRank[event.tier] >= ddTierRank.A
+        const notify = shouldTriggerRoomPulse(event)
+        const pulse = pulsesByRoom[roomId]
+        const samePulse = pulse?.event.kind === 'gift' && group.memberIds.includes(pulse.event.id)
+        let wasUnread = false
+        for (const id of group.memberIds) {
+          if (this.unreadGiftIds.delete(id)) {
+            wasUnread = true
+            unreadHighCount--
+          }
+        }
+        let liveChange = 0
+        for (const id of group.memberIds) {
+          const change = changes.get(id)
+          if (!change || change.latest.giftBackfill) continue
+          const old = oldGroups.get(id) ?? change.old
+          if (old && ddTierRank[old.tier] >= ddTierRank[event.tier] && shouldTriggerRoomPulse(old)) continue
+          if (Math.abs(now - change.latest.occurredAt) <= GIFT_BACKFILL_CUTOFF_MS) {
+            liveChange = Math.max(liveChange, change.latest.revision ?? change.latest.seq)
+          }
+        }
+        if (high && (wasUnread || liveChange)) {
+          this.unreadGiftIds.add(event.id)
+          if (this.unreadGiftIds.size > 20_000) this.unreadGiftIds.delete(this.unreadGiftIds.values().next().value!)
+          unreadHighCount++
+        }
+        if (samePulse) {
+          if (notify) pulsesByRoom[roomId] = { ...pulse, event }
+          else delete pulsesByRoom[roomId]
+        }
+        if (notify && liveChange) alerts.push({ cursor: liveChange, event })
+      }
+    }
+    // A late correction can promote an older gift after a newer SC/gift.
+    // The winner must be identical for live delivery and batched replay.
+    alerts.sort((a, b) => a.cursor - b.cursor)
+    for (const { event } of alerts) offerPulse(pulsesByRoom, event, now)
 
     this.emit({
       latestSeq,
       recentHighValue,
       eventsByRoom,
+      giftEventsByRoom,
       mergedEvents,
       pulsesByRoom,
       paidTotalsByRoom,
       countsByRoom,
       unreadHighCount,
     })
+    return accepted
   }
 
   applyEnergyBucket(bucket: DDEnergyBucket) {

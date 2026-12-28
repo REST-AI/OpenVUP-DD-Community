@@ -1,3 +1,6 @@
+import type { DDEvent } from './dd-events.ts'
+import type { GiftValuation } from './gift-valuation.ts'
+
 export const maxLiveRooms = 16
 export const liveApi = '/api/dd/live/'
 export const roomIdPattern = /^[1-9]\d{0,11}$/
@@ -84,13 +87,16 @@ export type SuperChat = LiveMessage & {
   avatar?: string
   color?: string
 }
-export type LiveGift = {
+export type LiveGift = Partial<Pick<DDEvent, 'revision' | 'giftAmountSource' | 'tid' | 'batchComboId' | 'fromBox' | 'blindBoxName'
+  | 'giftFaceValueRmb' | 'giftPaymentUnknown' | 'amountRmb' | 'isPaid' | 'tier' | 'isHost'>> & {
   id: string
   roomId: string
   occurredAt: number
   giftName: string
   quantity: number
   giftId?: string
+  giftValuation?: GiftValuation
+  roomSessionId?: string
   iconUrl?: string
   sender?: string
   senderUid?: string
@@ -126,12 +132,50 @@ export function parseLiveGift(input: unknown, allowedRooms?: ReadonlySet<string>
     ? record.sender.trim().slice(0, maxGiftSenderLength)
     : undefined
   const senderUid = normalizeBiliUid(record.senderUid)
+  const identifier = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 128
+    && !/^0+$/.test(value.trim()) ? value.trim() : undefined
+  const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+    && value >= 0 && value <= Number.MAX_SAFE_INTEGER / 100 ? value : undefined
+  const tid = identifier(record.tid)
+  const roomSessionId = identifier(record.roomSessionId)
+  const batchComboId = identifier(record.batchComboId)
+  const blindBoxName = typeof record.blindBoxName === 'string' ? record.blindBoxName.trim().slice(0, 64) : ''
+  const giftFaceValueRmb = amount(record.giftFaceValueRmb)
+  const amountRmb = record.giftPaymentUnknown === true ? undefined : amount(record.amountRmb)
+  const { tier, revision, giftAmountSource } = record
+  // Copy only typed, bounded pricing facts. Never spread upstream metadata.
+  let giftValuation: GiftValuation | undefined
+  const raw = record.giftValuation
+  if (tid && raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const { currency, reported, itemValue, boxCost } = raw as Record<string, unknown>
+    giftValuation = {
+      currency: currency === 'gold' || currency === 'silver' ? currency : undefined,
+      reported: reported === undefined ? undefined : amount(reported) ?? null,
+      itemValue: amount(itemValue),
+      boxCost: amount(boxCost),
+      fromBox: record.fromBox === true ? true : undefined,
+      boxName: blindBoxName || undefined,
+    }
+  }
   return {
     id,
     roomId: record.roomId,
     occurredAt: record.occurredAt,
     giftName,
     quantity: record.quantity,
+    ...(typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}),
+    ...(tid ? { tid } : {}),
+    ...(roomSessionId ? { roomSessionId } : {}),
+    ...(giftValuation ? { giftValuation } : {}),
+    ...(giftAmountSource === 'reported' || giftAmountSource === 'box' || giftAmountSource === 'silver'
+      || giftAmountSource === 'item' || giftAmountSource === 'invalid' ? { giftAmountSource } : {}),
+    ...(batchComboId ? { batchComboId } : {}),
+    ...(record.fromBox === true ? { fromBox: true } : {}),
+    ...(blindBoxName ? { blindBoxName } : {}),
+    ...(giftFaceValueRmb !== undefined ? { giftFaceValueRmb } : {}),
+    ...(amountRmb === undefined ? { giftPaymentUnknown: true } : { amountRmb, isPaid: amountRmb > 0 }),
+    ...(tier === 'A' || tier === 'B' || tier === 'C' || tier === 'S' ? { tier } : {}),
+    ...(senderUid && record.isHost === true ? { isHost: true } : {}),
     ...(giftId ? { giftId } : {}),
     ...(iconUrl ? { iconUrl } : {}),
     ...(sender ? { sender } : {}),

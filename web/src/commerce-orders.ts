@@ -1,11 +1,15 @@
-import type { CommerceMode, GiftOrderReceipt, SuperChatOrderReceipt } from './commerce-types.ts'
+import type { CommerceMode, GiftOrderReceipt, PreflightFailure, SuperChatOrderReceipt } from './commerce-types.ts'
 
 type Receipt = GiftOrderReceipt | SuperChatOrderReceipt
 type Observer<T> = (receipt: T | null, busy: boolean) => void
 
+function sameRequest(request: Receipt, result: Receipt | PreflightFailure) {
+  return request.clientRequestId === result.clientRequestId
+    && request.accountUid === result.accountUid && request.roomId === result.roomId
+}
+
 function matches(request: Receipt, result: Receipt): boolean {
-  if (!result.orderId || request.clientRequestId !== result.clientRequestId
-    || request.accountUid !== result.accountUid || request.roomId !== result.roomId
+  if (!result.orderId || !sameRequest(request, result)
     || (request.orderId !== request.clientRequestId && result.orderId !== request.orderId)) return false
   if ('giftId' in request) {
     return 'giftId' in result && request.giftId === result.giftId && request.quantity === result.quantity
@@ -19,11 +23,20 @@ function matches(request: Receipt, result: Receipt): boolean {
     && ['auditing', 'revise_required', 'displaying', 'recalled', 'display_ended', 'rejected', 'uncertain'].includes(result.status)
 }
 
-// Demo receipts have exactly the lifetime of the in-memory demo engine. Bridge
-// requests are journalled before dispatch, including when the panel is closed.
+// In production only the native service knows when consent was given and a POST
+// became possible. An earlier WebView write would lock a cancelled dialog across
+// restarts. Development bridges emulate the native journal in localStorage.
+function useWebJournal(mode: CommerceMode) {
+  return mode === 'bridge' && !import.meta.env?.PROD
+}
+
 export class CommerceOrders<T extends Receipt> {
   private readonly pending = new Map<string, T>()
+  // A settled response can arrive while another recipient is being viewed.
+  // Deliver it once on return, without reopening a payment or persisting it.
+  private readonly unseen = new Map<string, T>()
   private readonly busy = new Set<string>()
+  private readonly lateSubmissions = new Map<string, T>()
   private readonly observers = new Map<string, Set<Observer<T>>>()
   private readonly kind: 'gift' | 'superchat'
 
@@ -35,17 +48,48 @@ export class CommerceOrders<T extends Receipt> {
     return 'openvup-dd:commerce-pending:v2:' + JSON.stringify([mode, this.kind, uid, room])
   }
 
-  private read(mode: CommerceMode, key: string): T | null {
-    const entry = this.pending.get(key)
-    if (entry || mode === 'demo') return entry ?? null
-    const raw = localStorage.getItem(key)
-    if (!raw) return null
-    const saved = JSON.parse(raw) as T
-    if (!saved.clientRequestId || this.key(mode, saved.accountUid, saved.roomId) !== key
-      || (this.kind === 'gift') !== ('giftId' in saved) || !matches(saved, saved)) {
+  private validatePending(receipt: T) {
+    const required = (s: unknown) => typeof s === 'string' && s.trim().length > 0
+    if (!receipt || !required(receipt.clientRequestId) || !required(receipt.orderId)
+      || !required(receipt.accountUid) || !required(receipt.roomId)
+      || (this.kind === 'gift') !== ('giftId' in receipt)
+      || !['uncertain', 'auditing', 'broadcast_delayed'].includes(receipt.status)
+      || !matches(receipt, receipt)
+      || ('giftId' in receipt
+        ? !required(receipt.giftId) || !Number.isSafeInteger(receipt.quantity) || receipt.quantity <= 0
+          || !Number.isFinite(receipt.actualCost) || receipt.actualCost < 0 || typeof receipt.isBag !== 'boolean'
+        : !required(receipt.text) || !Number.isSafeInteger(receipt.amount) || receipt.amount <= 0)) {
       throw new Error('待核对记录异常，已阻止提交。')
     }
+  }
+
+  private saved(key: string): T | null {
+    const raw = localStorage.getItem(key)
+    if (raw === null) return null
+    const saved = JSON.parse(raw) as T
+    this.validatePending(saved)
+    if (this.key('bridge', saved.accountUid, saved.roomId) !== key) {
+      throw new Error('待核对记录与账号或房间不符。')
+    }
     return saved
+  }
+
+  private read(mode: CommerceMode, key: string): T | null {
+    const entry = this.pending.get(key)
+    if (!useWebJournal(mode) || this.busy.has(key)) return entry ?? null
+    return this.saved(key) ?? entry ?? null
+  }
+
+  // Recover a native journal even after WebView storage eviction. Do not
+  // replace an in-flight submission with a stale context response.
+  restore(mode: CommerceMode, receipt: T) {
+    if (mode !== 'bridge') return
+    this.validatePending(receipt)
+    const key = this.key(mode, receipt.accountUid, receipt.roomId)
+    if (this.busy.has(key) || this.read(mode, key)) return
+    if (useWebJournal(mode)) localStorage.setItem(key, JSON.stringify(receipt))
+    this.pending.set(key, receipt)
+    for (const observer of this.observers.get(key) ?? []) observer(receipt, false)
   }
 
   watch(mode: CommerceMode, uid: string, room: string, observer: Observer<T>) {
@@ -53,7 +97,8 @@ export class CommerceOrders<T extends Receipt> {
     const listeners = this.observers.get(key) ?? new Set<Observer<T>>()
     let current: T | null
     try {
-      current = this.read(mode, key)
+      current = this.read(mode, key) ?? this.unseen.get(key) ?? null
+      this.unseen.delete(key)
     } catch {
       observer(null, true) // Fail closed when the journal is unavailable.
       return
@@ -67,50 +112,95 @@ export class CommerceOrders<T extends Receipt> {
     }
   }
 
-  async run(mode: CommerceMode, action: 'submit' | 'query', original: T, dispatch: () => Promise<T | null>) {
+  private storeResult(mode: CommerceMode, key: string, result: T) {
+    const unresolved = ['uncertain', 'auditing', 'broadcast_delayed'].includes(result.status)
+    if (unresolved) this.pending.set(key, result)
+    else this.pending.delete(key)
+    if (useWebJournal(mode)) {
+      try {
+        // Another window may have submitted a new order while this window
+        // was checking an older display status. Its journal belongs to it.
+        const saved = this.saved(key)
+        if (saved && !matches(saved, result)) {
+          this.pending.set(key, saved)
+          result = saved
+        } else if (unresolved) localStorage.setItem(key, JSON.stringify(result))
+        else if (saved) localStorage.removeItem(key)
+      } catch {
+        // Do not erase an unreadable journal.
+      }
+    }
+    const listeners = this.observers.get(key)
+    if (!listeners?.size && !this.pending.has(key)) this.unseen.set(key, result)
+    for (const observer of listeners ?? []) observer(result, false)
+  }
+
+  async run(mode: CommerceMode, action: 'submit' | 'query', original: T, dispatch: () => Promise<T | PreflightFailure | null>) {
     const key = this.key(mode, original.accountUid, original.roomId)
     if (this.busy.has(key)) return
     const notify = (value: T, busy: boolean) => {
       for (const observer of this.observers.get(key) ?? []) observer(value, busy)
     }
+    const trackingDisplay = action === 'query' && 'stages' in original
+      && ['displaying', 'display_ended', 'recalled'].includes(original.status)
     try {
       const current = this.read(mode, key)
-      if (action === 'query' ? !current || !matches(current, original) : current) {
+      if (action === 'query' ? (current ? !matches(current, original) : !trackingDisplay) : current) {
         if (current) notify(current, false)
         return
       }
-      if (mode === 'bridge') localStorage.setItem(key, JSON.stringify(original))
+      if (useWebJournal(mode) && !trackingDisplay) localStorage.setItem(key, JSON.stringify(original))
     } catch {
       throw new Error('无法保存待核对记录，已阻止提交。')
     }
+    this.unseen.delete(key)
     this.pending.set(key, original)
     this.busy.add(key)
     let timer: ReturnType<typeof setTimeout> | undefined
     let result = original
     try {
       notify(original, true)
+      const request = dispatch().then((response): T => {
+        // Only a native preflight failure can positively rule out a POST.
+        // IPC failures and unrecognized responses always retain the lock.
+        if (response && 'notSubmitted' in response) {
+          if (action !== 'submit' || !sameRequest(original, response) || 'status' in response
+            || typeof response.notSubmitted !== 'string' || !response.notSubmitted.trim()) return original
+          const rejected = { ...original, status: 'rejected', message: response.notSubmitted, updatedAt: Date.now() } as T
+          if ('stages' in rejected) rejected.stages = {
+            submit: { state: 'error', label: '未提交' }, charge: { state: 'pending', label: '未扣费' },
+            audit: { state: 'pending', label: '未审核' }, display: { state: 'pending', label: '未展示' },
+          }
+          return rejected
+        }
+        return response && matches(original, response) ? response : original
+      })
       const response = await Promise.race([
-        dispatch(),
+        request,
         new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 20_000) }),
       ])
-      if (response && matches(original, response)) result = response
+      if (response) result = response
+      else if (action === 'submit') {
+        // The OS confirmation can outlive the panel timeout. A late result may
+        // resolve only this same, still-unresolved request, never a newer one.
+        void request.then(late => {
+          const pending = this.pending.get(key)
+          if (late === original || pending?.status !== 'uncertain' || !matches(pending, late)) return
+          if (this.busy.has(key)) this.lateSubmissions.set(key, late)
+          else this.storeResult(mode, key, late)
+        }).catch(() => {})
+      }
     } catch {
       // Network errors and unverified receipts leave the original request locked.
     } finally {
       clearTimeout(timer)
       this.busy.delete(key)
-      const unresolved = ['uncertain', 'auditing', 'broadcast_delayed'].includes(result.status)
-      if (unresolved) this.pending.set(key, result)
-      else this.pending.delete(key)
-      if (mode === 'bridge') {
-        try {
-          if (unresolved) localStorage.setItem(key, JSON.stringify(result))
-          else localStorage.removeItem(key)
-        } catch {
-          // The original request remains on disk for reconciliation after restart.
-        }
-      }
-      notify(result, false)
+      // The first response may arrive while a read-only query is pending.
+      // A settled query takes precedence over that older response.
+      const late = this.lateSubmissions.get(key)
+      this.lateSubmissions.delete(key)
+      if (late && result.status === 'uncertain' && matches(result, late)) result = late
+      this.storeResult(mode, key, result)
     }
   }
 }

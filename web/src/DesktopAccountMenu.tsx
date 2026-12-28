@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 import { AlertTriangle, ArrowLeftRight, ChevronDown, Loader2, LogIn, LogOut, RefreshCw, Send, UserCheck } from './icons.tsx'
-import { isPendingDesktopPhase, type DesktopAccountStatus } from './desktop-account.ts'
+import { getDesktopAccountBridge, isPendingDesktopPhase, type DesktopAccountStatus } from './desktop-account.ts'
 import type { FollowState } from './use-followed-anchors.ts'
 
 export type DesktopAccountUiProps = {
@@ -19,6 +19,8 @@ export type DesktopAccountUiProps = {
 }
 
 export function DesktopAccountMenu(props: DesktopAccountUiProps) {
+  const commerce = getDesktopAccountBridge()?.commerce
+  const commerceNote = '打开礼物面板时会读取背包和电池余额，打开醒目留言面板时会读取余额。每笔消费都需在系统弹窗中单独确认。'
   const [open, setOpen] = createSignal(false)
   let rootEl: HTMLDivElement | undefined
   let triggerEl: HTMLButtonElement | undefined
@@ -93,9 +95,11 @@ export function DesktopAccountMenu(props: DesktopAccountUiProps) {
             type="button"
             disabled={props.busy}
             aria-label="本机 B站登录"
-            title={props.sendSupported
-              ? '使用本机哔哩哔哩账号同步关注、表情与登录画质，并可按需单独开启发弹幕授权'
-              : '使用本机哔哩哔哩账号只读同步关注、表情与登录画质'}
+            title={commerce
+              ? `默认只读同步关注、表情与登录画质。${props.sendSupported ? '发弹幕需单独授权。' : ''}${commerceNote}`
+              : props.sendSupported
+                ? '使用本机哔哩哔哩账号同步关注、表情与登录画质，并可按需单独开启发弹幕授权'
+                : '使用本机哔哩哔哩账号只读同步关注、表情与登录画质'}
             data-testid="desktop-bili-trigger"
             onClick={() => props.onAuthorize()}
           >
@@ -167,7 +171,7 @@ export function DesktopAccountMenu(props: DesktopAccountUiProps) {
                 >
                   {props.sendSupported && current().sendAuthorized
                     ? (current().phase === 'ready' ? '可发弹幕' : '发弹幕待恢复')
-                    : '仅只读'}
+                    : commerce ? '默认只读' : '仅只读'}
                 </span>
               </div>
 
@@ -261,9 +265,11 @@ export function DesktopAccountMenu(props: DesktopAccountUiProps) {
               </Show>
 
               <p class="desktop-account-note">
-                {props.sendSupported
-                  ? '独立于 OpenVUP 账号；默认仅用于关注搜索、自动加入、房间表情与登录画质，发弹幕与独轮车需上方单独开启授权。'
-                  : '仅用于本机关注搜索、自动加入、房间表情与登录画质；独立于 OpenVUP 账号，不支持发弹幕。'}
+                {commerce
+                  ? `本机 B 站账号独立于 OpenVUP 账号，默认只读。${props.sendSupported ? '发弹幕与独轮车需单独授权。' : '不支持发弹幕。'}${commerceNote}`
+                  : props.sendSupported
+                    ? '独立于 OpenVUP 账号；默认仅用于关注搜索、自动加入、房间表情与登录画质，发弹幕与独轮车需上方单独开启授权。'
+                    : '仅用于本机关注搜索、自动加入、房间表情与登录画质；独立于 OpenVUP 账号，不支持发弹幕。'}
               </p>
 
               <div class="desktop-account-actions">

@@ -6,7 +6,7 @@ import { readActiveSuperChats, readComment, readSuperChat } from './bilibili-eve
 import { parseBiliJson } from './bilibili-json.ts'
 
 import catalog from './room-event-catalog.json' with { type: 'json' }
-import { readGifts, type RoomGift } from './live-gifts.ts'
+import { readGiftEvents, type GiftEvent } from './live-gifts.ts'
 import { createFrameReader, type ArchiveMode, type NativeDecode, type DecodedEvent } from './room-frame-reader.ts'
 
 export type RoomEvent = { cmd: string; kind: string; payload: Record<string, unknown>; wireJSON?: string }
@@ -34,7 +34,8 @@ const wbiOrder = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
 type Packet = { op: number; payload: Buffer }
 type Guest = { mixin: string; buvid3: string; buvid4?: string; expiresAt: number }
 type RoomSink = {
-  gift?: (item: RoomGift) => void
+  gift?: (item: GiftEvent, roomSessionId?: string) => void
+  lifecycle?: (cmd: 'PREPARING' | 'LIVE') => void
   audience?: (count: number | null, cappedDisplay?: string) => void
   event?: (event: RoomEvent) => void
   hasSuperChat?: (id: string) => boolean
@@ -103,16 +104,17 @@ export function decodeRoomFrame(frame: Buffer, archive: ArchiveMode): DecodedEve
     const kind = commandKind(cmd)
     if (archive && (kind !== 'unknown' || archive === 'all')) events.push([5, value, text])
     else if (kind === 'comment' || kind === 'gift' || kind === 'superchat'
-      || cmd === 'LOG_IN_NOTICE' || cmd === 'ONLINE_RANK_COUNT' || cmd === 'PREPARING') events.push([5, value])
+      || cmd === 'LOG_IN_NOTICE' || cmd === 'ONLINE_RANK_COUNT' || cmd === 'PREPARING' || cmd === 'LIVE') events.push([5, value])
   }
   return events
 }
 
-function deliverCommand(value: unknown, roomId: string, sink: RoomSink, wireJSON?: string) {
+export function deliverCommand(value: unknown, roomId: string, sink: RoomSink, wireJSON?: string) {
   const cmd = commandName(value)
   if (!cmd) return
   const kind = commandKind(cmd), payload = value as Record<string, unknown>
   if (sink.event && (sink.wantsEvents?.() ?? true)) sink.event({ cmd, kind, payload, wireJSON })
+  if (cmd === 'PREPARING' || cmd === 'LIVE') sink.lifecycle?.(cmd)
   if (cmd === 'ONLINE_RANK_COUNT') {
     const data = payload.data as { online_count?: unknown; online_count_text?: unknown } | undefined
     const count = data?.online_count
@@ -124,7 +126,7 @@ function deliverCommand(value: unknown, roomId: string, sink: RoomSink, wireJSON
   } else if (cmd === 'PREPARING') {
     sink.audience?.(null)
   } else if (kind === 'gift' && sink.gift) {
-    for (const gift of readGifts(cmd, payload.data as Record<string, unknown>)) sink.gift(gift)
+    for (const item of readGiftEvents(cmd, payload.data as Record<string, unknown>)) sink.gift(item)
   } else if (kind === 'comment') {
     const item = readComment(value, roomId)
     if (item) sink.message(item)

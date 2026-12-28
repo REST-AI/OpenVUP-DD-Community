@@ -1,17 +1,18 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { AlertTriangle, Check, ChevronDown, Lock, User } from './icons.tsx'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Lock, User } from './icons.tsx'
 import type { ComposerRoom } from './composer-types.ts'
 import type { CommerceAccountView, CommerceMode } from './commerce-types.ts'
-import { formatCommerceRoomLabel } from './commerce-client.ts'
+import { BILI_OFFICIAL_ORDER_URL, formatCommerceRoomLabel } from './commerce-client.ts'
 
 export function CommerceTargetRail(props: {
   account: CommerceAccountView
   rooms: readonly ComposerRoom[]
   targetRoomId: string | undefined
-  watchFocusRoomId: string | undefined
+  composerRoomId: string | undefined
   targetRemoved: boolean
   balanceText: string
   mode: CommerceMode
+  anchorName?: string
   onSelectTarget: (biliId: string) => void
 }) {
   const [menuOpen, setMenuOpen] = createSignal(false)
@@ -20,15 +21,20 @@ export function CommerceTargetRail(props: {
 
   const targetRoom = createMemo(() => props.rooms.find(r => r.biliId === props.targetRoomId))
   const targetLabel = createMemo(() => {
-    if (props.targetRemoved) return '目标已移除 · 请重选'
-    return targetRoom()?.name ?? formatCommerceRoomLabel(props.rooms, props.targetRoomId)
+    if (targetRoom()?.live === false) return '已下播 · 请重选'
+    if (props.targetRemoved || !props.targetRoomId) return '请重新选房'
+    return props.anchorName ?? targetRoom()?.name ?? formatCommerceRoomLabel(props.rooms, props.targetRoomId)
   })
-  const decoupledFromFocus = createMemo(() =>
-    !props.targetRemoved
-    && Boolean(props.targetRoomId)
-    && Boolean(props.watchFocusRoomId)
-    && props.targetRoomId !== props.watchFocusRoomId,
+  const differentRecipient = createMemo(() =>
+    !props.targetRemoved && props.targetRoomId !== props.composerRoomId,
   )
+  const canChoose = () => props.rooms.length > 1 || props.targetRemoved || !props.targetRoomId
+  const recipient = () => props.targetRemoved ? targetLabel() : [targetLabel(), props.targetRoomId].join(' ')
+
+  // A room may disappear without a pointer event (keyboard, source refresh).
+  createEffect(canChoose, available => {
+    if (!available) setMenuOpen(false)
+  })
 
   const handleOutside = (event: PointerEvent) => {
     if (!menuOpen()) return
@@ -74,8 +80,10 @@ export function CommerceTargetRail(props: {
           <button
             ref={el => { triggerRef = el }}
             type="button"
-            class={['commerce-target-trigger', { 'is-warn': props.targetRemoved, 'is-locked': decoupledFromFocus() }]}
-            aria-label="选择消费目标直播间"
+            class={['commerce-target-trigger', { 'is-warn': props.targetRemoved, 'is-locked': differentRecipient() }]}
+            aria-label={`收件主播 ${recipient()}`}
+            title={recipient()}
+            disabled={!canChoose()}
             aria-haspopup="listbox"
             aria-expanded={menuOpen() ? 'true' : 'false'}
             data-testid="commerce-target-trigger"
@@ -91,10 +99,10 @@ export function CommerceTargetRail(props: {
             <Show when={targetRoom() && !props.targetRemoved}>
               <span class="commerce-target-id mono">{targetRoom()!.biliId}</span>
             </Show>
-            <ChevronDown size={11} strokeWidth={1.9} aria-hidden="true" />
+            <Show when={canChoose()}><ChevronDown size={11} strokeWidth={1.9} aria-hidden="true" /></Show>
           </button>
 
-          <Show when={menuOpen()}>
+          <Show when={menuOpen() && canChoose()}>
             <div
               class="commerce-target-menu"
               role="listbox"
@@ -102,16 +110,18 @@ export function CommerceTargetRail(props: {
               data-testid="commerce-target-menu"
             >
               <div class="commerce-target-menu-hint">
-                消费目标独立锁定，切换观看焦点不会改投
+                仅更改本次收件人
               </div>
               <For each={props.rooms}>
                 {room => {
                   const selected = () => room.biliId === props.targetRoomId && !props.targetRemoved
-                  const isFocus = () => room.biliId === props.watchFocusRoomId
+                  const isComposerTarget = () => room.biliId === props.composerRoomId
                   return (
                     <button
                       type="button"
                       role="option"
+                      title={`${room.name} ${room.biliId}`}
+                      disabled={room.live === false}
                       aria-selected={selected() ? 'true' : 'false'}
                       class={['commerce-target-option', { 'is-selected': selected() }]}
                       data-testid={`commerce-target-option-${room.biliId}`}
@@ -125,8 +135,9 @@ export function CommerceTargetRail(props: {
                         <span class="commerce-target-opt-id mono">{room.biliId}</span>
                       </span>
                       <span class="commerce-target-opt-tags">
-                        <Show when={isFocus()}>
-                          <span class="commerce-focus-tag">焦点</span>
+                        <Show when={room.live === false}><span class="commerce-focus-tag">已下播</span></Show>
+                        <Show when={isComposerTarget() && room.live !== false}>
+                          <span class="commerce-focus-tag">发送栏</span>
                         </Show>
                         <Show when={selected()}>
                           <Check size={12} strokeWidth={2.2} aria-hidden="true" />
@@ -140,8 +151,8 @@ export function CommerceTargetRail(props: {
           </Show>
         </div>
 
-        <Show when={decoupledFromFocus()}>
-          <span class="commerce-lock-note" data-testid="commerce-lock-note">切焦不改投</span>
+        <Show when={differentRecipient()}>
+          <span class="commerce-lock-note" data-testid="commerce-lock-note">本次锁定</span>
         </Show>
       </div>
 
@@ -156,5 +167,59 @@ export function CommerceTargetRail(props: {
         </span>
       </div>
     </div>
+  )
+}
+
+export function CommerceConfirmationTarget(props: {
+  account: CommerceAccountView
+  rooms: readonly ComposerRoom[]
+  roomId: string
+  quote: { anchorName?: string; anchorUid?: string; canonicalRoomId?: string } | null
+  balance: string
+  demo: boolean
+}) {
+  const name = () => props.quote?.anchorName ?? props.rooms.find(room => room.biliId === props.roomId)?.name
+  return (
+    <>
+      <span>
+        <strong>{props.account.name}</strong>{props.demo ? '' : ` (UID ${props.account.uid})`} → <strong>{name()} {props.roomId}</strong>
+        <Show when={props.quote?.anchorUid}> (UID {props.quote?.anchorUid})</Show>
+        <Show when={props.quote?.canonicalRoomId && props.quote.canonicalRoomId !== props.roomId}>
+          {' '}· 长房号 {props.quote?.canonicalRoomId}
+        </Show>
+      </span>
+      <span>{props.balance}</span>
+    </>
+  )
+}
+
+export function orderReference(receipt: { orderId: string; clientRequestId: string }) {
+  return receipt.orderId === receipt.clientRequestId
+    ? `本机请求号 ${receipt.clientRequestId}`
+    : `平台单号 ${receipt.orderId}`
+}
+
+export function CommerceOrderLink(props: {
+  openOfficialOrders?: () => Promise<void>
+  onError: (message: string) => void
+}) {
+  const hint = '用同一账号在哔哩哔哩 App 的我的直播 → 消费记录核对'
+  async function open() {
+    try {
+      await props.openOfficialOrders?.()
+    } catch {
+      props.onError('无法打开帮助页，请' + hint + '。')
+    }
+  }
+  return (
+    <Show when={props.openOfficialOrders} fallback={(
+      <a class="quiet-button commerce-ext-link" title={hint} href={BILI_OFFICIAL_ORDER_URL} target="_blank" rel="noopener noreferrer">
+        官方核对入口 <ExternalLink size={11} aria-hidden="true" />
+      </a>
+    )}>
+      <button type="button" class="quiet-button commerce-ext-link" title={hint} onClick={() => void open()}>
+        官方核对入口 <ExternalLink size={11} aria-hidden="true" />
+      </button>
+    </Show>
   )
 }

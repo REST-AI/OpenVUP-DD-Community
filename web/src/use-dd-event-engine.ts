@@ -124,8 +124,7 @@ export function useDDEventEngine(
           try {
             const data = JSON.parse((event as MessageEvent).data) as DDEngineReplayPayload & { engineId?: string }
             engineId = data.engineId
-            store.applyReplay(data)
-            if (Array.isArray(data.events)) uidBank.hydrate(data.events)
+            uidBank.hydrate(store.applyReplay(data))
           } catch { /* Ignore malformed replay */ }
         })
 
@@ -135,8 +134,7 @@ export function useDDEventEngine(
           try {
             const items = JSON.parse((event as MessageEvent).data) as DDEvent[]
             if (Array.isArray(items)) {
-              store.applyLiveEvents(items)
-              uidBank.hydrate(items)
+              uidBank.hydrate(store.applyLiveEvents(items))
             }
           } catch { /* Ignore malformed batch */ }
         })
@@ -220,12 +218,15 @@ export function useDDEventEngine(
     tiers?: readonly DDValueTier[]
     kinds?: readonly DDEventKind[]
     minAmount?: number
+    foldFreeGifts?: boolean
     uid?: string
     beforeSeq?: number
     limit?: number
     signal?: AbortSignal
   }): Promise<DDSearchResponse> {
     const query = new URLSearchParams()
+    query.set('groupGifts', '1')
+    if (params.foldFreeGifts) query.set('foldFreeGifts', '1')
     if (params.q?.trim()) query.set('q', params.q.trim())
     if (params.rooms?.length) query.set('rooms', params.rooms.join(','))
     if (params.tiers?.length) query.set('tiers', params.tiers.join(','))

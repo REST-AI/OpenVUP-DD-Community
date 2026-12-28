@@ -62,3 +62,22 @@ test('V2 attaches per-item payments to each valid gift in a mixed blind-box enve
   ])
   assert.deepEqual(readGifts('SEND_GIFT_V2', { pb }), parsed.map(event => event.gift))
 })
+
+test('reads batch IDs per V2 item and preserves exact numeric IDs without truncating or inventing missing IDs', () => {
+  const makeItem = (id: number, batch: string) => {
+    const item = Buffer.from([8, id, 18, 1, 88, 24, 1, 98, batch.length, ...Buffer.from(batch), 112, 123])
+    return Buffer.concat([Buffer.from([82, item.length]), item])
+  }
+  const pb = Buffer.concat([makeItem(2, 'alpha'), makeItem(3, 'beta')]).toString('base64')
+  const parsed = readGiftEvents('SEND_GIFT_V2', { pb })
+  assert.deepEqual(parsed.map(item => item.gift.batchComboId), ['alpha', 'beta'])
+  assert.deepEqual(parsed.map(item => item.payment.amountRmb), [undefined, undefined])
+  const [{ payment, gift }] = readGiftEvents('SEND_GIFT', { ...castle, tid: 1234, batch_combo_id: 5678 })
+  assert.equal(payment.transactionId, '1234')
+  assert.equal(gift.batchComboId, '5678')
+  for (const invalid of [' ', '0', 0, 'a'.repeat(129), Number.MAX_SAFE_INTEGER + 1]) {
+    const [item] = readGiftEvents('SEND_GIFT', { ...castle, tid: invalid, batch_combo_id: invalid })
+    assert.equal(item.payment.transactionId, undefined)
+    assert.equal(item.gift.batchComboId, undefined)
+  }
+})

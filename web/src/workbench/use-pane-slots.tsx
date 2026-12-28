@@ -1,6 +1,7 @@
 import { createMemo, lazy } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Plus } from '../icons.tsx'
+import { shouldShowMiniTileGiftBadge } from '../gift-display.ts'
 import { toggleSelection } from '../panes.ts'
 import type { Room } from '../RoomTile.tsx'
 import type { WallState } from './use-wall-state.ts'
@@ -26,6 +27,7 @@ export function usePaneSlots(deps: {
   navigation: Navigation
   roomActions: RoomActions
   showSuperChats: () => boolean
+  showGifts: () => boolean
 }) {
   const {
     roomsById, layout, selected, setSelected, hover, setHover, setHoverPreview, keyboardPreview,
@@ -49,6 +51,18 @@ export function usePaneSlots(deps: {
   const focusActive = createMemo(() => !studioRoom() && !singlePane() && activePinned().length > 0)
   // Only an in-progress selection needs actions over the wall.
   const showFocusBar = createMemo(() => !studioRoom() && !singlePane() && selected().length > 0)
+
+  function visiblePulse(biliId: string) {
+    const pulse = ddEngine.snapshot().pulsesByRoom[biliId]
+    if (pulse?.event.kind === 'superchat' && !deps.showSuperChats()) return undefined
+    return pulse
+  }
+
+  function hasRoomPulse(biliId: string) {
+    if (studioRoom()?.bili?.id === biliId) return false
+    const pulse = visiblePulse(biliId)
+    return Boolean(pulse && pulse.event.kind !== 'gift')
+  }
 
   const addSourceSlot: PaneSlot = {
     id: 'add-source',
@@ -80,7 +94,7 @@ export function usePaneSlots(deps: {
       })
       const danmakuRole = createMemo(() => {
         const bili = currentRoom().bili
-        if (!setup().overlay || !bili) return undefined
+        if ((!setup().overlay && !deps.showGifts()) || !bili) return undefined
         if (danmakuLayout() === 'grid') return 'grid' as const
         const group = overlayGroup()
         const activeStudio = studioRoom()
@@ -96,8 +110,18 @@ export function usePaneSlots(deps: {
       })
       const roomPulse = createMemo(() => {
         const bili = currentRoom().bili
-        const pulse = bili ? ddEngine.snapshot().pulsesByRoom[bili.id] : undefined
-        return pulse?.event.kind === 'superchat' && !deps.showSuperChats() ? undefined : pulse
+        const pulse = bili ? visiblePulse(bili.id) : undefined
+        if (!pulse) return undefined
+        if (pulse.event.kind === 'gift') {
+          if (!deps.showGifts()) return undefined
+          const role = danmakuRole()
+          // Focus panes host the Scheme B frosted gift dock; avoid duplicating gift badges there.
+          if (role === 'single' || role === 'primary' || danmakuLayout() === 'shared'
+            || (bili && overlayGroup()?.members.has(bili.id))) return undefined
+          // Non-focus mini tiles only surface >= ¥100 (Tier A/S) or watched/host gift badges.
+          if (!shouldShowMiniTileGiftBadge(pulse.event)) return undefined
+        }
+        return pulse
       })
       const audienceLabel = createMemo(() => {
         const bili = currentRoom().bili
@@ -187,7 +211,7 @@ export function usePaneSlots(deps: {
   })
 
   return {
-    showFocusBar, slots,
+    showFocusBar, slots, hasRoomPulse,
   }
 }
 

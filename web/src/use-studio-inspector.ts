@@ -9,6 +9,7 @@ import {
   type DDTimelineMarker,
   type DDUidFootprint,
 } from './dd-events.ts'
+import { displayEvent, foldEventsWithGiftCombos, projectGiftRows, withGiftRows, type FoldedListItem } from './gift-display.ts'
 import type { Room } from './RoomTile.tsx'
 import {
   buildStudioRoomStatsView,
@@ -39,8 +40,10 @@ export type StudioInspectorProps = {
   room: Room
   roomMap: ReadonlyMap<string, RoomLabel>
   setup: DanmakuSetup
+  accountUid?: string
   onIdentityChange: (patch: Partial<DanmakuIdentitySettings>) => void
   liveEvents: readonly DDEvent[]
+  giftEvents?: readonly DDEvent[]
   buckets?: readonly DDEnergyBucket[]
   roomStats?: DDRoomStats
   markers: readonly DDTimelineMarker[]
@@ -252,28 +255,33 @@ export function useStudioInspector(props: StudioInspectorProps) {
     window.clearTimeout(copyTimer)
   })
 
+  const giftRows = createMemo(() => projectGiftRows(props.giftEvents ?? [], props.accountUid))
   const baseEvents = createMemo<readonly DDEvent[]>(() => {
     if (props.contextAnchor && contextData()) {
       return contextData()!.items
     }
     const changes = props.roomStats?.recentTitleChanges
-    if (!changes?.length) return props.liveEvents
-    const ids = new Set(props.liveEvents.map(event => event.id))
+    const events = withGiftRows(props.liveEvents, giftRows())
+    if (!changes?.length) return events
+    const ids = new Set(events.map(event => event.id))
     const retained = changes.filter(event => !ids.has(event.id))
-    return retained.length ? [...props.liveEvents, ...retained].sort((a, b) => b.seq - a.seq) : props.liveEvents
+    return retained.length ? [...events, ...retained].sort((a, b) => b.seq - a.seq) : events
   })
 
-  const focusCounts = createMemo(() => countFocusCategories(baseEvents(), focusMinAmount()))
+  const rows = createMemo<FoldedListItem[]>(() => props.contextAnchor
+    ? baseEvents().map(event => ({ kind: 'event', key: event.id, event }))
+    : foldEventsWithGiftCombos(baseEvents(), { currentAccountUid: props.accountUid }))
+  const focusCounts = createMemo(() => countFocusCategories(rows().map(displayEvent), focusMinAmount()))
 
-  const visibleEvents = createMemo(() => {
+  const foldedItems = createMemo(() => {
     const currentTab = tab()
     if (currentTab === 'stats') return []
     const needle = filterText()
     const hideFree = foldFreeGifts() && currentTab === 'all' && !props.contextAnchor
     const cat = focusCategory()
     const minAmt = focusMinAmount()
-
-    return baseEvents().filter(ev => {
+    return rows().filter(item => {
+      const ev = displayEvent(item)
       if (hideFree && isFreeGift(ev)) return false
       if (currentTab === 'focus') {
         if (!matchesFocusCategory(ev, cat)) return false
@@ -282,6 +290,7 @@ export function useStudioInspector(props: StudioInspectorProps) {
       return matchesStudioSearch(ev, needle)
     })
   })
+  const visibleEvents = createMemo(() => foldedItems().map(displayEvent))
 
   const statsView = createMemo(() => {
     const roomId = biliId() ?? props.room.id
@@ -362,7 +371,7 @@ export function useStudioInspector(props: StudioInspectorProps) {
     tab, setTab, filterText, setFilterText, foldFreeGifts, setFoldFreeGifts, focusCategory,
     setFocusCategory, focusMinAmount, setFocusMinAmount, rankMode, setRankMode, contextData,
     contextLoading, statsLoading, copiedKey, toastMsg, ambientRgb, nowTick, biliId, tabIndex,
-    amountIndex, isAsyncLoading, focusCounts, visibleEvents, statsView, statsSparkSlots,
+    amountIndex, isAsyncLoading, focusCounts, visibleEvents, foldedItems, statsView, statsSparkSlots,
     headerStatusText, handleCopy,
   }
 }

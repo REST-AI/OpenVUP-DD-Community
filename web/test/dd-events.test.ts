@@ -26,11 +26,11 @@ test('classifyValueTier assigns S/A/B/C tiers faithfully by RMB amount and ident
   assert.equal(classifyValueTier({ amountRmb: 0, kind: 'gift' }), 'C')
 })
 
-test('shouldTriggerRoomPulse filters noisy sub-10 RMB gifts while surfacing S/A, SCs, guards, and watched UIDs', () => {
+test('shouldTriggerRoomPulse filters sub-100 RMB gifts while surfacing S/A, SCs, guards, and watched UIDs', () => {
   assert.equal(shouldTriggerRoomPulse({ tier: 'S', amountRmb: 500, kind: 'superchat' }), true)
   assert.equal(shouldTriggerRoomPulse({ tier: 'A', amountRmb: 198, kind: 'guard' }), true)
   assert.equal(shouldTriggerRoomPulse({ tier: 'B', amountRmb: 30, kind: 'superchat' }), true)
-  assert.equal(shouldTriggerRoomPulse({ tier: 'B', amountRmb: 12, kind: 'gift' }), true)
+  assert.equal(shouldTriggerRoomPulse({ tier: 'B', amountRmb: 12, kind: 'gift' }), false)
   assert.equal(shouldTriggerRoomPulse({ tier: 'B', amountRmb: 1, kind: 'gift' }), false)
   assert.equal(shouldTriggerRoomPulse({ tier: 'B', amountRmb: 0, kind: 'danmaku', isWatchedUid: true }), true)
   assert.equal(shouldTriggerRoomPulse({ tier: 'B', amountRmb: 0, kind: 'danmaku', isHost: true }), true)
@@ -39,10 +39,13 @@ test('shouldTriggerRoomPulse filters noisy sub-10 RMB gifts while surfacing S/A,
   assert.equal(pulseLifetimeMs('A'), 18_000)
 })
 
-test('uses prize face value for alerts, including prizes worth less than the box', () => {
+test('uses the larger of prize face value and paid amount without changing either label', () => {
   const small = { kind: 'gift' as const, amountRmb: 150, giftFaceValueRmb: 2 }
-  assert.equal(classifyValueTier(small), 'B')
-  assert.equal(shouldTriggerRoomPulse({ ...small, tier: 'B' }), false)
+  assert.equal(classifyValueTier(small), 'A')
+  assert.equal(classifyValueTier({ ...small, amountRmb: 15, giftFaceValueRmb: 0 }), 'B')
+  assert.equal(classifyValueTier({ ...small, amountRmb: 0, giftFaceValueRmb: 0, fromBox: true }), 'B')
+  assert.equal(eventValueRmb({ ...small, giftPaymentUnknown: true }), 2)
+  assert.equal(shouldTriggerRoomPulse({ ...small, tier: classifyValueTier(small) }), true)
   assert.equal(formatGiftAmounts(small), '面值 ¥2 · 计入 ¥150')
   assert.equal(formatGiftAmounts({ amountRmb: 0, giftFaceValueRmb: 2233, giftPaymentUnknown: true }), '面值 ¥2,233 · 计入 未知')
   assert.equal(formatGiftAmounts({ amountRmb: 15 }), '¥15')

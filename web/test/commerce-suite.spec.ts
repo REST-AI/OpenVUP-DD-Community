@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { choose } from './choice.ts'
 
 const rooms = [
   { id: '24101', name: '星野澪', title: '歌回场', live: true },
@@ -60,6 +61,159 @@ test('T1 dual-island physical separation keeps emote/wheel inline with input and
   await expect(input).toHaveValue('并行普通弹幕草稿')
 })
 
+test('#110 closing releases the recipient while direct Gift / SC switches keep the current lock', async ({ page }) => {
+  const composer = await openComposerWithRooms(page)
+  const bar = composer.getByRole('combobox', { name: '目标直播间' })
+  const gift = composer.getByTestId('open-gift-dock')
+  const sc = composer.getByTestId('open-sc-composer')
+  const recipient = composer.getByTestId('commerce-target-trigger')
+  await choose(bar, '24103')
+  await gift.click()
+  await expect(recipient).toContainText('24103')
+  await composer.getByTestId('gift-card-flower').click()
+  await composer.getByTestId('gift-qty-10').click()
+  await composer.getByTestId('gift-arm-btn').click()
+
+  // The composer can change without retargeting a confirmation that is already visible.
+  await choose(bar, '24104')
+  await expect(composer.getByTestId('gift-confirm-bar')).toContainText('青禾 24103')
+  await expect(composer.getByTestId('commerce-lock-note')).toBeVisible()
+  await sc.click()
+  await expect(recipient).toContainText('24103')
+  await composer.getByTestId('sc-textarea').fill('只给三号房')
+  await composer.getByTestId('sc-arm-btn').click()
+  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('24103')
+  await composer.getByTestId('sc-textarea').press('Escape')
+  await sc.click()
+  await expect(recipient).toContainText('24104')
+  await expect(composer.getByTestId('sc-textarea')).toHaveValue('')
+  await expect(composer.getByTestId('sc-confirm-bar')).toHaveCount(0)
+  await recipient.click()
+  await composer.getByTestId('commerce-target-option-24103').click()
+  await expect(composer.getByTestId('sc-textarea')).toHaveValue('只给三号房')
+  await expect(bar).toHaveAttribute('data-value', '24104')
+
+  await composer.getByRole('button', { name: '关闭醒目留言面板' }).click()
+  await gift.click()
+  await expect(recipient).toContainText('24104')
+  await expect(composer.getByTestId('gift-confirm-bar')).toHaveCount(0)
+  await expect(composer.getByTestId('gift-qty-value')).toHaveText('1')
+  await recipient.click()
+  await composer.getByTestId('commerce-target-option-24101').click()
+  await composer.getByRole('button', { name: '收起发送弹幕面板' }).click()
+  await page.getByRole('button', { name: '打开发送弹幕面板' }).click()
+  await expect(recipient).toHaveCount(0)
+  await gift.click()
+  await expect(recipient).toContainText('24104')
+})
+
+test('#110 watch focus changes only affect the next visit, explicit retargeting discards the quote', async ({ page }) => {
+  const composer = await openComposerWithRooms(page)
+  const gift = composer.getByTestId('open-gift-dock')
+  const recipient = composer.getByTestId('commerce-target-trigger')
+  await gift.click()
+  await composer.getByTestId('gift-arm-btn').click()
+  await page.getByRole('article', { name: '青禾', exact: true }).last().getByRole('button', { name: '选择 青禾' }).click()
+  await expect(composer.getByRole('combobox', { name: '目标直播间' })).toHaveAttribute('data-value', '24104')
+  await expect(recipient).toContainText('24101')
+  await expect(composer.getByTestId('gift-confirm-bar')).toContainText('星野澪')
+  await recipient.click()
+  await composer.getByTestId('commerce-target-option-24103').click()
+  await expect(recipient).toContainText('24103')
+  await expect(composer.getByTestId('gift-confirm-bar')).toHaveCount(0)
+  await gift.click()
+  await gift.click()
+  await expect(recipient).toContainText('24104')
+})
+
+test('#110 removing an unrelated composer pin leaves the in-progress SC with its original recipient', async ({ page }) => {
+  // Keep the top-left tile's toolbar above the expanded SC confirmation.
+  await page.setViewportSize({ width: 1440, height: 1250 })
+  const composer = await openComposerWithRooms(page)
+  const bar = composer.getByRole('combobox', { name: '目标直播间' })
+  await choose(bar, '24101')
+  await composer.getByRole('textbox', { name: '发送弹幕内容' }).fill('留给一号房')
+  await composer.getByTestId('open-sc-composer').click()
+  const recipient = composer.getByTestId('commerce-target-trigger')
+  await recipient.click()
+  await composer.getByTestId('commerce-target-option-24104').click()
+  await composer.getByTestId('sc-textarea').fill('四号房留言')
+  await composer.getByTestId('sc-arm-btn').click()
+  const original = page.getByRole('article', { name: '星野澪', exact: true })
+  await original.hover()
+  await original.getByRole('button', { name: '移除 星野澪', exact: true }).click()
+  await expect(bar).toContainText('重新选房')
+  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('青禾 24104')
+  await expect(composer.getByTestId('sc-textarea')).toHaveValue('四号房留言')
+  await composer.getByRole('button', { name: '关闭醒目留言面板' }).click()
+  await composer.getByTestId('open-sc-composer').click()
+  await expect(recipient).toContainText('重新选房')
+  await expect(composer.getByTestId('sc-textarea')).toHaveValue('')
+  await expect(composer.getByTestId('sc-arm-btn')).toBeDisabled()
+})
+
+test('#110 the sources panel can remove a recipient even when SC overlays its tile toolbar', async ({ page }) => {
+  const composer = await openComposerWithRooms(page)
+  await composer.getByTestId('open-sc-composer').click()
+  await composer.getByTestId('sc-textarea').fill('留给星野澪')
+  await composer.getByTestId('sc-arm-btn').click()
+  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('星野澪')
+  await page.getByTestId('sidebar-open-sources-btn').click()
+  await page.getByRole('button', { name: '移除来源 星野澪', exact: true }).click()
+  await page.getByRole('button', { name: '关闭直播来源面板' }).click()
+  await expect(composer.getByTestId('commerce-target-trigger')).toContainText('重新选房')
+  await expect(composer.getByTestId('sc-confirm-bar')).toHaveCount(0)
+  await expect(composer.getByTestId('sc-arm-btn')).toBeDisabled()
+  await composer.getByTestId('commerce-target-trigger').click()
+  await composer.getByTestId('commerce-target-option-24104').click()
+  await expect(composer.getByTestId('sc-textarea')).toHaveValue('')
+})
+
+test('#110 a room disappearing by keyboard closes the picker and returns Escape to the gift panel', async ({ page }) => {
+  const composer = await openComposerWithRooms(page, rooms.slice(0, 2))
+  await composer.getByTestId('open-gift-dock').click()
+  const trigger = composer.getByTestId('commerce-target-trigger')
+  await trigger.click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const second = page.getByRole('article', { name: '青禾', exact: true })
+  await second.hover()
+  await second.getByRole('button', { name: '移除 青禾', exact: true }).press('Enter')
+  await expect(trigger).toBeDisabled()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(trigger).toContainText('24101')
+  // Focus was on the removed tile. Escape within the panel dismisses only that panel.
+  await composer.getByRole('button', { name: '关闭礼物托盘' }).press('Escape')
+  await expect(composer.getByTestId('gift-dock-popover')).toBeHidden()
+  await expect(composer).toBeVisible()
+})
+
+test('#110 losing a pinned room blocks the recipient, including after the same room rejoins', async ({ page }) => {
+  const composer = await openComposerWithRooms(page, rooms.slice(0, 1))
+  const bar = composer.getByRole('combobox', { name: '目标直播间' })
+  await choose(bar, '24101')
+  await composer.getByRole('textbox', { name: '发送弹幕内容' }).fill('保留原弹幕')
+  const gift = composer.getByTestId('open-gift-dock')
+  const recipient = composer.getByTestId('commerce-target-trigger')
+  await gift.click()
+  await expect(recipient).toBeDisabled()
+  await composer.getByTestId('gift-arm-btn').click()
+  await page.getByRole('article', { name: '星野澪', exact: true }).hover()
+  await page.getByRole('button', { name: '移除 星野澪', exact: true }).click()
+  await expect(composer).toBeHidden()
+  await page.getByRole('button', { name: '接入 16 路直播' }).click()
+  await expect(bar).toContainText('重新选房')
+  await expect(recipient).toContainText('重新选房')
+  await expect(composer.getByTestId('gift-confirm-bar')).toHaveCount(0)
+  await expect(composer.getByTestId('gift-arm-btn')).toBeDisabled()
+  await gift.click()
+  await gift.click()
+  await expect(recipient).toContainText('重新选房')
+  await recipient.click()
+  await composer.getByTestId('commerce-target-option-24101').click()
+  await expect(composer.getByTestId('gift-arm-btn')).toBeEnabled()
+  await expect(bar).toContainText('重新选房')
+})
+
 test('#110/#111 gift dock locks commerce target independently from watch focus, handles bag stock, blindbox & confirm', async ({ page }) => {
   const composer = await openComposerWithRooms(page)
   await composer.getByTestId('open-gift-dock').click()
@@ -83,20 +237,31 @@ test('#110/#111 gift dock locks commerce target independently from watch focus, 
   await expect(dock.getByTestId('commerce-target-trigger')).toContainText('青禾')
   await expect(dock.getByTestId('commerce-target-trigger')).toContainText('24104')
   await expect(dock.getByTestId('commerce-target-trigger')).not.toContainText('2410424104')
-  await expect(dock.getByTestId('commerce-lock-note')).toContainText('切焦不改投')
+  await expect(dock.getByTestId('commerce-lock-note')).toContainText('本次锁定')
 
   // Bag tab shows expiry & enforces stock cap without auto-purchase
   await dock.getByTestId('gift-tab-bag').click()
   await dock.getByTestId('gift-card-bag-glowstick').click()
-  await expect(dock).toContainText('今日 23:59 到期')
+  await expect(dock.getByTestId('gift-card-bag-glowstick')).toContainText('今日 23:59 到期')
+  await expect(dock.getByTestId('gift-details')).toContainText('全站直播间可用 · 不自动补买')
   await dock.getByTestId('gift-qty-3').click()
   await expect(dock.getByTestId('gift-qty-value')).toHaveText('3')
   await expect(dock.getByRole('button', { name: '增加数量' })).toBeDisabled()
 
+  // The compact card keeps its price and exposes the full restriction on selection.
+  await dock.getByTestId('gift-tab-all').click()
+  const unavailable = dock.getByTestId('gift-card-fan-badge-gift')
+  await expect(unavailable).toContainText('不可用')
+  await unavailable.focus()
+  await unavailable.press('Enter')
+  await expect(dock.getByTestId('gift-block-reason')).toContainText('未点亮')
+  await expect(dock.getByTestId('gift-arm-btn')).toBeDisabled()
+
   // Blindbox discloses actual cost vs prize face value and completes inline two-step confirm
   await dock.getByTestId('gift-tab-blindbox').click()
   await dock.getByTestId('gift-card-blindbox-star').click()
-  await expect(dock).toContainText('奖品面值以平台结果为准')
+  await expect(dock.getByTestId('gift-details')).toContainText('奖品面值以平台结果为准')
+  await expect(dock.getByTestId('gift-arm-btn')).toContainText('150 电池（¥15）')
   await dock.getByTestId('gift-arm-btn').click()
   const confirmBar = dock.getByTestId('gift-confirm-bar')
   await expect(confirmBar).toBeVisible()
@@ -452,4 +617,265 @@ test('a bridge appearing after a demo quote cannot receive the pending confirmat
   await expect(dock.getByRole('alert')).toContainText('消费预览连接已变化')
   await expect(dock.getByTestId('gift-receipt-bar')).toHaveCount(0)
   expect(await page.evaluate(() => sessionStorage.getItem('unexpected-bridge-call'))).toBeNull()
+})
+
+test('#124 a read-only bridge renders platform metadata, drops old room data and distinguishes empty / denied / offline', async ({ page }) => {
+  await page.addInitScript(() => {
+    let reads = 0
+    window.openvupDDDesktopCommerce = {
+      async getGiftContext(roomId, accountUid) {
+        if (roomId === '24101') {
+          await new Promise<void>(resolve => window.addEventListener('old-catalog', () => resolve(), { once: true }))
+        } else {
+          reads++
+          if (reads === 3) throw new Error('当前账号没有读取权限。')
+        }
+        return {
+          mode: 'bridge', accountUid, roomId, balance: null, balanceUnit: '电池', fetchedAt: Date.now(),
+          items: reads === 2 ? [] : [{
+            id: roomId, platformGiftId: '10023', name: '窗边铃兰', category: 'catalog', categoryLabel: '节日',
+            unitPrice: 2.5, priceGold: 250, unitLabel: '电池', glyph: 'box', quoteVersion: 'flower:q1',
+            iconUrl: 'https://i0.hdslb.com/mock/gift.png', maxQuantity: 5, cnyPerUnit: 0.1,
+          }],
+        }
+      },
+    }
+  })
+  const composer = await openComposerWithRooms(page)
+  await composer.getByTestId('open-gift-dock').click()
+  const dock = composer.getByTestId('gift-dock-popover')
+  const shelf = dock.getByTestId('gift-shelf')
+  await expect(shelf).toContainText('正在读取')
+  await dock.getByTestId('commerce-target-trigger').click()
+  await dock.getByTestId('commerce-target-option-24104').click()
+  const card = shelf.getByTestId('gift-card-24104')
+  await expect(card).toContainText('窗边铃兰')
+  await expect(card).toContainText('2.5 电池')
+  await expect(card).not.toContainText(/10023|节日|¥|常规道具/)
+  await expect(card).toHaveAttribute('title', '窗边铃兰 · #10023 · 节日 · ¥0.25/个 · 单次最多 5 个')
+  await expect(card).toHaveAccessibleDescription('#10023 · 节日 · ¥0.25/个 · 单次最多 5 个')
+  await expect(card.locator('img')).toHaveAttribute('src', 'https://i0.hdslb.com/mock/gift.png')
+  await expect(dock.getByTestId('gift-details')).toHaveText('窗边铃兰 · 单次最多 5 个')
+  await expect(dock.getByTestId('gift-arm-btn')).toHaveText('核对赠送 · 2.5 电池（¥0.25）')
+  await expect(dock.getByTestId('gift-arm-btn')).toBeDisabled()
+  await expect(dock.getByTestId('gift-block-reason')).toContainText('仅支持浏览')
+  await expect(dock.getByTestId('commerce-demo-badge')).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('old-catalog')))
+  await dock.getByTestId('gift-search-toggle').click()
+  await dock.getByRole('searchbox').fill('无此礼物')
+  await expect(shelf).toContainText('没有匹配的礼物')
+  await expect(dock.getByTestId('gift-block-reason')).toHaveCount(0)
+  await dock.getByRole('searchbox').fill('节日')
+  await expect(card).toBeVisible()
+  await dock.getByRole('searchbox').fill('10023')
+  await expect(card).toBeVisible()
+  await expect(shelf.getByTestId('gift-card-24101')).toHaveCount(0)
+  const refresh = dock.getByRole('button', { name: '刷新礼物与背包' })
+  await refresh.click()
+  await expect(shelf).toContainText('当前房间暂无礼物')
+  await refresh.click()
+  await expect(dock.getByRole('alert')).toContainText('没有读取权限')
+  await expect(dock.getByTestId('gift-block-reason')).toHaveCount(0)
+  await expect(dock).not.toContainText('礼物目录不可用')
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+  await expect(dock.getByRole('alert')).toContainText('网络已断开')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(card).toBeVisible()
+  await composer.getByTestId('open-sc-composer').click()
+  await expect(composer.getByTestId('sc-arm-btn')).toBeDisabled()
+  await expect(composer.getByTestId('commerce-preview-note')).toHaveCount(0)
+  await expect(composer.getByTestId('sc-tier-30')).toHaveCount(0)
+})
+
+test('#111 #124 bag batches obey allowed counts and account expiry replaces private stock with the public catalog', async ({ page }) => {
+  await page.addInitScript(() => {
+    let expired = false
+    window.addEventListener('expire-account', () => { expired = true })
+    window.openvupDDDesktopAccount = {
+      async status() {
+        return {
+          phase: expired ? 'expired' : 'ready', authorized: !expired, sendAuthorized: false,
+          account: expired ? null : { uid: '9001', name: '测试买家' },
+          updatedAt: 1000, error: null, purgePending: false,
+        }
+      },
+      async authorize() {}, async forget() {}, async refresh() {},
+      async playback() { return null },
+      async followings() { return { status: 'ready', anchors: [] } },
+      async emotes() { return { ok: false, code: 'permission', error: '不可用' } },
+    }
+    window.openvupDDDesktopCommerce = {
+      async getGiftContext(roomId, accountUid) {
+        return {
+          mode: 'bridge', accountUid, roomId, canonicalRoomId: '1224101', anchorUid: '8008', anchorName: '收件主播',
+          balance: accountUid ? 997 : null, balanceUnit: '电池', fetchedAt: Date.now(),
+          items: accountUid ? ['61', '88'].map(batch => ({
+            id: 'bag:' + batch, platformGiftId: '100', name: '灯牌', category: 'bag' as const, categoryLabel: '背包',
+            unitPrice: 0, unitLabel: '背包', glyph: 'box' as const, quoteVersion: 'bag:q' + batch, bagBatchId: batch,
+            bagStock: 8, bagExpiresAt: Date.now() + 3600000, maxQuantity: 4, allowCustomQuantity: false, quickQuantities: [1, 4, 8],
+          })) : [{
+            id: 'public', name: '公开礼物', category: 'catalog', glyph: 'box', unitPrice: 20, unitLabel: '电池', quoteVersion: 'public:q',
+          }],
+        }
+      },
+      async sendGift() { throw new Error('must not dispatch') },
+    }
+  })
+  const composer = await openComposerWithRooms(page)
+  await composer.getByTestId('open-gift-dock').click()
+  const dock = composer.getByTestId('gift-dock-popover')
+  await dock.getByTestId('gift-tab-bag').click()
+  await dock.getByTestId('gift-card-bag:88').click()
+  await expect(dock.getByTestId('gift-details')).toContainText('批次 88')
+  await expect(dock.getByTestId('gift-details')).toContainText('到期')
+  await expect(dock.getByTestId('gift-qty-8')).toHaveCount(0)
+  await dock.getByRole('button', { name: '增加数量' }).click()
+  await expect(dock.getByTestId('gift-qty-value')).toHaveText('4')
+  await expect(dock.getByRole('button', { name: '增加数量' })).toBeDisabled()
+  await dock.getByTestId('gift-arm-btn').click()
+  const confirm = dock.getByTestId('gift-confirm-bar')
+  for (const detail of ['测试买家', '9001', '收件主播', '8008', '1224101', '余额 997 电池', '背包批次 88', '背包 ×4']) {
+    await expect(confirm).toContainText(detail)
+  }
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('expire-account'))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await expect(confirm).toHaveCount(0)
+  await expect(dock.getByTestId('commerce-account-name')).toContainText('过期')
+  await expect(dock.getByTestId('gift-card-bag:88')).toHaveCount(0)
+  await expect(dock.getByTestId('commerce-balance')).not.toContainText('997')
+  await dock.getByTestId('gift-tab-all').click()
+  await expect(dock.getByTestId('gift-card-public')).toBeVisible()
+  await expect(dock.getByTestId('gift-arm-btn')).toBeDisabled()
+})
+
+test('#112 #124 SC reads room rules, rejects stale confirmations and never sends via IME or a closed room', async ({ page }) => {
+  await page.addInitScript(() => {
+    let reads = 0
+    window.openvupDDDesktopCommerce = {
+      async getSuperChatConfig(roomId, accountUid) {
+        const enabled = roomId === '24101'
+        const changed = ++reads === 2
+        return {
+          mode: 'bridge', roomId, accountUid, enabled, disabledReason: enabled ? undefined : '本房已关闭醒目留言。',
+          balanceCny: 500, fetchedAt: Date.now(),
+          tiers: enabled ? [{
+            id: 'custom', amount: 65, currencySymbol: '¥', unitLabel: '元', durationSec: 77, durationLabel: '77秒',
+            maxLength: changed ? 4 : 3, visualTier: 'base', quoteVersion: changed ? 'tier:2' : 'tier:1',
+          }] : [],
+        }
+      },
+      async sendSuperChat() {
+        sessionStorage.setItem('unexpectedSC', '1')
+        throw new Error('must not dispatch')
+      },
+    }
+  })
+  const composer = await openComposerWithRooms(page)
+  await composer.getByTestId('open-sc-composer').click()
+  const sc = composer.getByTestId('sc-composer-popover')
+  await expect(sc.getByTestId('sc-tier-65')).toContainText('77秒')
+  const input = sc.getByTestId('sc-textarea')
+  await input.fill('谢谢🎤')
+  await expect(sc.getByTestId('sc-char-count')).toHaveText('4/3')
+  await expect(sc.getByTestId('sc-arm-btn')).toBeDisabled()
+  await input.fill('谢谢')
+  await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true })
+  await expect(sc.getByTestId('sc-confirm-bar')).toHaveCount(0)
+  await input.press('Control+Enter')
+  await expect(sc.getByTestId('sc-confirm-bar')).toContainText('¥65')
+  const refresh = sc.getByRole('button', { name: '刷新醒目留言档位' })
+  await refresh.click()
+  await expect(sc.getByTestId('sc-confirm-stale')).toContainText('报价或限制已更新')
+  await refresh.click()
+  await expect(sc.getByTestId('sc-char-count')).toHaveText('2/3')
+  await expect(sc.getByTestId('sc-commit-btn')).toBeDisabled()
+  await sc.getByTestId('commerce-target-trigger').click()
+  await sc.getByTestId('commerce-target-option-24104').click()
+  await expect(sc.getByTestId('sc-confirm-bar')).toHaveCount(0)
+  await expect(sc.getByTestId('sc-block-reason')).toContainText('本房已关闭醒目留言')
+  await expect(sc.getByTestId('sc-tier-65')).toHaveCount(0)
+  expect(await page.evaluate(() => sessionStorage.getItem('unexpectedSC'))).toBeNull()
+})
+
+test('#124 a desktop pending order restores the lock without browser storage and supports the official route without query capability', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.openvupDDDesktopCommerce = {
+      async getGiftContext(roomId, accountUid) {
+        return {
+          mode: 'bridge', accountUid, roomId, balance: null, balanceUnit: '电池', items: [], fetchedAt: Date.now(),
+          pendingOrder: {
+            orderId: 'gift-old-request', clientRequestId: 'gift-old-request', roomId, accountUid, roomName: '星野澪',
+            giftId: '1', giftName: '鲜花', quantity: 1, actualCost: 10, unitLabel: '电池', isBag: false,
+            status: 'uncertain', message: '请核验原订单。', updatedAt: Date.now(),
+          },
+        }
+      },
+      async openOfficialOrders() { sessionStorage.setItem('official', 'yes') },
+    }
+  })
+  const composer = await openComposerWithRooms(page)
+  await composer.getByTestId('open-gift-dock').click()
+  const dock = composer.getByTestId('gift-dock-popover')
+  await expect(dock.getByTestId('gift-receipt-bar')).toContainText('本机请求号 gift-old-request')
+  await expect(dock.getByTestId('gift-arm-btn')).toHaveCount(0)
+  await expect(dock.getByTestId('gift-query-order-btn')).toBeDisabled()
+  const official = dock.getByRole('button', { name: '官方核对入口' })
+  await expect(official).toHaveAttribute('title', /同一账号.*我的直播.*消费记录/)
+  await official.click()
+  expect(await page.evaluate(() => sessionStorage.getItem('official'))).toBe('yes')
+})
+
+test('#112 SC with a lost response stays locked, then follows only the original receipt through display and recall', async ({ page }) => {
+  await page.addInitScript(() => {
+    let original = ''
+    window.openvupDDDesktopCommerce = {
+      async getSuperChatConfig(roomId, accountUid) {
+        return {
+          mode: 'bridge', roomId, accountUid, enabled: true, balanceCny: 160, fetchedAt: Date.now(),
+          tiers: [{ id: 'tier', amount: 30, currencySymbol: '¥', unitLabel: '元', durationSec: 60,
+            durationLabel: '60s', maxLength: 40, visualTier: 'base', quoteVersion: 'tier:v1' }],
+        }
+      },
+      async sendSuperChat(req) {
+        original = req.clientRequestId
+        sessionStorage.setItem('sc-posts', String(Number(sessionStorage.getItem('sc-posts')) + 1))
+        throw new Error('response lost')
+      },
+      async querySuperChatOrder(orderId, roomId, accountUid) {
+        if (orderId !== original && orderId !== 'SC-8550') throw new Error('wrong order')
+        const recalled = orderId === 'SC-8550'
+        return {
+          orderId: 'SC-8550', clientRequestId: original, roomId, roomName: '星野澪', accountUid,
+          amount: 30, currencySymbol: '¥', durationLabel: '60s', text: '晚安',
+          status: recalled ? 'recalled' : 'displaying', message: recalled ? '已撤回' : '展示中',
+          stages: {
+            submit: { state: 'done', label: '已受理' }, charge: { state: 'done', label: '已支付' },
+            audit: { state: 'done', label: '已审核' },
+            display: { state: recalled ? 'warn' : 'active', label: recalled ? '已撤回' : '展示中' },
+          },
+          updatedAt: Date.now(),
+        }
+      },
+    }
+  })
+  const composer = await openComposerWithRooms(page)
+  await composer.getByTestId('open-sc-composer').click()
+  const sc = composer.getByTestId('sc-composer-popover')
+  await sc.getByTestId('sc-textarea').fill('晚安')
+  await sc.getByTestId('sc-arm-btn').click()
+  await sc.getByTestId('sc-commit-btn').click()
+  const life = sc.getByTestId('sc-lifecycle-box')
+  await expect(life).toHaveAttribute('data-sc-status', 'uncertain')
+  await expect(life).toContainText('本机请求号')
+  await expect(sc.getByTestId('sc-arm-btn')).toHaveCount(0)
+  const check = life.getByRole('button', { name: '核对回执' })
+  await check.click()
+  await expect(life).toHaveAttribute('data-sc-status', 'displaying')
+  await expect(life).toContainText('平台单号 SC-8550')
+  await check.click()
+  await expect(life).toHaveAttribute('data-sc-status', 'recalled')
+  await expect(life).not.toContainText('已退款')
+  expect(await page.evaluate(() => sessionStorage.getItem('sc-posts'))).toBe('1')
 })

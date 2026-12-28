@@ -558,6 +558,7 @@ export function DanmakuWall() {
                 </Show>
               </section>
               <DanmakuWallGifts
+                highlightUids={setup().highlightUids}
                 store={feedStore}
                 roomMap={roomMap()}
                 filter={filter()}

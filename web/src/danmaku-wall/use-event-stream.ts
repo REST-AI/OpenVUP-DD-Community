@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { shortcutLabels, type DDEvent, type DDEventKind } from '../dd-events.ts'
-import { isFocusGift, isFreeGift } from '../studio-inspector-model.ts'
+import { displayEvent, foldEventsWithGiftCombos, projectGiftRows, withGiftRows, type FoldedListItem } from '../gift-display.ts'
+import { isFreeGift } from '../studio-inspector-model.ts'
 import type { DDContextResponse } from '../use-dd-event-engine.ts'
 import type { DDEventMachineProps } from './event-machine-types.ts'
 
@@ -22,11 +23,16 @@ export function useEventStream(props: DDEventMachineProps) {
 
   const keys = createMemo(() => shortcutLabels(props.apple))
 
+  const giftsByRoom = createMemo(() => props.engineSnapshot.giftEventsByRoom)
+  const giftRows = createMemo(() => projectGiftRows(props.filter
+    ? giftsByRoom()[props.filter] ?? []
+    : Object.values(giftsByRoom()).flat()))
   const liveBaseStream = createMemo<readonly DDEvent[]>(() => {
     const targetRoom = props.filter
-    return targetRoom
+    const events = targetRoom
       ? (props.engineSnapshot.eventsByRoom[targetRoom] ?? [])
       : props.engineSnapshot.mergedEvents
+    return withGiftRows(events, giftRows())
   })
 
   createEffect(
@@ -65,9 +71,13 @@ export function useEventStream(props: DDEventMachineProps) {
       q: query().trim(),
       min: minAmount(),
       cat: category(),
+      fold: foldFreeGifts(),
       roomFilter: props.filter,
+      paused: props.paused,
+      rooms: props.rooms.map(r => r.id).join(','),
+      watched: props.setup.highlightUids.join(','),
     }),
-    ({ active, hasQuery, q, min, cat, roomFilter }) => {
+    ({ active, hasQuery, q, min, cat, fold, roomFilter, paused, rooms }) => {
       if (!active || !hasQuery) {
         setRemoteResults(undefined)
         setRemoteTotal(0)
@@ -75,13 +85,20 @@ export function useEventStream(props: DDEventMachineProps) {
         return
       }
       const controller = new AbortController()
+      setRemoteResults(undefined)
+      setRemoteTotal(0)
       setSearching(true)
-      const timer = window.setTimeout(() => {
+      let previous = giftsByRoom()
+      let busy = false
+      const search = () => {
+        busy = true
+        previous = giftsByRoom()
         void props.searchEngine({
           q,
-          rooms: roomFilter ? [roomFilter] : props.rooms.map(r => r.id),
+          rooms: roomFilter ? [roomFilter] : rooms.split(',').filter(Boolean),
           kinds: cat === 'all' ? undefined : [cat],
           minAmount: min,
+          foldFreeGifts: fold,
           limit: 120,
           signal: controller.signal,
         }).then(
@@ -99,10 +116,19 @@ export function useEventStream(props: DDEventMachineProps) {
               setSearching(false)
             }
           },
-        )
-      }, 80)
+        ).finally(() => { busy = false })
+      }
+      const timer = window.setTimeout(search, 80)
+      // Refresh a gift-dependent search only on changed receipts. Avoid
+      // cancelling a pending search or issuing one request per chat message.
+      const refresh = !paused && (cat === 'gift' || cat === 'all')
+        ? window.setInterval(() => {
+            if (!busy && previous !== giftsByRoom()) search()
+          }, 750)
+        : undefined
 
       return () => {
+        window.clearInterval(refresh)
         window.clearTimeout(timer)
         controller.abort()
       }
@@ -141,24 +167,22 @@ export function useEventStream(props: DDEventMachineProps) {
     },
   )
 
-  const visibleEvents = createMemo<readonly DDEvent[]>(() => {
+  const foldedEvents = createMemo<FoldedListItem[]>(() => {
     const anchor = contextAnchor()
     if (anchor) {
       const data = contextData()
-      return data?.roomId === anchor.roomId ? data.items : []
+      const items = data?.roomId === anchor.roomId ? data.items : []
+      return items.map(event => ({ kind: 'event', key: event.id, event }))
     }
-    if (hasRemoteQuery() && remoteResults() !== undefined) {
-      return remoteResults()!
-    }
-    const source = frozenEvents() ?? liveBaseStream()
-    const hideFree = foldFreeGifts()
-    return hideFree ? source.filter(ev => !isFreeGift(ev)) : source
+    const source = hasRemoteQuery() ? remoteResults() ?? [] : frozenEvents() ?? liveBaseStream()
+    const rows = foldEventsWithGiftCombos(source)
+    return foldFreeGifts() ? rows.filter(row => !isFreeGift(displayEvent(row))) : rows
   })
-
   const highValueSwimlane = createMemo(() => {
     const targetRoom = props.filter
-    return props.engineSnapshot.recentHighValue
-      .filter(ev => (!targetRoom || ev.roomId === targetRoom) && (ev.tier === 'S' || ev.tier === 'A' || ev.isWatchedUid || ev.isPaid || isFocusGift(ev)))
+    return withGiftRows(props.engineSnapshot.recentHighValue, giftRows())
+      .filter(ev => (!targetRoom || ev.roomId === targetRoom)
+        && (ev.tier === 'S' || ev.tier === 'A' || ev.isWatchedUid || (ev.kind === 'gift' ? ev.isHost : ev.isPaid)))
       .slice(0, 10)
   })
 
@@ -166,6 +190,6 @@ export function useEventStream(props: DDEventMachineProps) {
     query, setQuery, minAmount, setMinAmount, category, setCategory, foldFreeGifts,
     setFoldFreeGifts, rightTab, setRightTab, inspectedUid, setInspectedUid, contextAnchor,
     setContextAnchor, contextData, contextLoading, remoteTotal, searching, copiedKey, setCopiedKey,
-    keys, pausedNewCount, hasRemoteQuery, visibleEvents, highValueSwimlane,
+    keys, pausedNewCount, hasRemoteQuery, foldedEvents, highValueSwimlane,
   }
 }

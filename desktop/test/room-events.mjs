@@ -65,7 +65,13 @@ test('viewer and recording projections select their own events and preserve inco
 test('Rust and portable decoders agree in viewer, registered and all-event modes',{skip:!process.env.OPENVUP_DD_CORE_EXE},async t=>{
   const core=createDecoder(process.env.OPENVUP_DD_CORE_EXE)
   t.after(()=>core.close())
-  for(const archive of [true,false,'all']) assert.deepEqual(await core.decode(packFrames([data]),archive),decodeRoomFrame(data,archive))
+  const boundary = Buffer.concat([frame(5, '{"cmd":"PREPARING"}'), frame(5, '{"cmd":"LIVE"}')])
+  assert.deepEqual(decodeRoomFrame(boundary, false).map(e => e[1].cmd), ['PREPARING', 'LIVE'])
+  for (const archive of [true, false, 'all']) {
+    for (const sample of [data, boundary]) {
+      assert.deepEqual(await core.decode(packFrames([sample]), archive), decodeRoomFrame(sample, archive))
+    }
+  }
 })
 test('the room restores its previous decoder mode when an all-event subscriber leaves', () => {
   let connects = 0, upstream, lifetime

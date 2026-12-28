@@ -1,11 +1,14 @@
 import type { OwnReceipt } from './danmaku-entry.ts'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
 import { X } from './icons.tsx'
 import { DanmakuFlow, type RoomLabels } from './DanmakuFlow.tsx'
 import { liveApi, type LiveUpdate } from './live-danmaku.ts'
 import type { DanmakuSetup } from './danmaku-setup.ts'
+import type { DDEvent } from './dd-events.ts'
+import { LiveGiftDock } from './LiveGiftDock.tsx'
+import type { GiftOverlayThreshold } from './gift-display.ts'
 import { emptyFeed, useLiveFeed } from './use-live-feed.ts'
 import { mergeRoomHistories, type Feed, type AudienceByRoom } from './live-feed-store.ts'
 import { SuperChatPanel } from './SuperChatPanel.tsx'
@@ -34,6 +37,16 @@ export function LiveOverlay(props: {
   onHideSuperChats: () => void
   onOpenSuperChat?: () => void
   onCloseSuperChat: () => void
+  liveGiftRoomIds?: ReadonlySet<string>
+  giftFocusRoomIds?: ReadonlySet<string>
+  hasRoomPulse?: (roomId: string) => boolean
+  giftEvents?: readonly DDEvent[]
+  giftEventsByRoom?: Readonly<Record<string, readonly DDEvent[]>>
+  giftOverlayThreshold?: GiftOverlayThreshold
+  giftOverlayVisible?: boolean
+  currentAccountUid?: string
+  onHideGifts?: () => void
+  onInspectGift?: (event: DDEvent) => void
   onFocusRoom?: (biliRoomId: string) => void
   onSuperChatCountChange?: (count: number) => void
   onCountsChange?: (counts: Record<string, number>) => void
@@ -105,15 +118,19 @@ export function LiveOverlay(props: {
     Object.values(snapshot().states).filter(item => item.phase === 'joined').length,
   )
 
-  const focusEntries = createMemo(() =>
-    props.focusSurfaces ? [...props.focusSurfaces.entries()] : null,
-  )
+  const focusEntries = createMemo(() => {
+    const surfaces = props.focusSurfaces
+    if (!surfaces) return null
+    return [...surfaces.entries()].filter(([id]) =>
+      props.settings.overlay || props.giftFocusRoomIds?.has(id))
+  })
 
   function OverlayLayer(layerProps: { roomId?: string }) {
+    let layerEl: HTMLDivElement | undefined
+    const [compactDock, setCompactDock] = createSignal(false)
     const isGroup = () => !!layerProps.roomId && layerProps.roomId === props.collaborationFocusId
     const state = createMemo(() => (layerProps.roomId ? snapshot().states[layerProps.roomId] : undefined))
     const history = createMemo(() => (layerProps.roomId ? snapshot().feed.byRoom[layerProps.roomId] : snapshot().feed))
-    const giftHistory = createMemo(() => (layerProps.roomId ? snapshot().gifts.byRoom[layerProps.roomId] : snapshot().gifts))
     const groupRoomIds = createMemo(() => isGroup() ? props.collaborationRoomIds : undefined)
     const groupFeeds = createMemo(() => {
       const ids = groupRoomIds()
@@ -121,44 +138,75 @@ export function LiveOverlay(props: {
       const byRoom = snapshot().feed.byRoom
       return [...ids].flatMap(id => byRoom[id] ? [byRoom[id]] : [])
     }, { equals: sameItems })
-    const groupGiftFeeds = createMemo(() => {
-      const ids = groupRoomIds()
-      if (!ids) return []
-      const byRoom = snapshot().gifts.byRoom
-      return [...ids].flatMap(id => byRoom[id] ? [byRoom[id]] : [])
-    }, { equals: sameItems })
     const groupFeed = createMemo(() => groupRoomIds() && mergeRoomHistories(
       groupFeeds().map(room => ({ items: room.messages, total: room.total })), 300,
     ))
-    const groupGifts = createMemo(() => groupRoomIds() && mergeRoomHistories(groupGiftFeeds(), 200))
     const statusPhase = createMemo(() => {
       const phase = state()?.phase
       return phase === 'retrying' || phase === 'unavailable' ? phase : undefined
     })
+    const dockEvents = createMemo<readonly DDEvent[]>(() => {
+      if (isGroup()) return props.giftEvents ?? []
+      if (layerProps.roomId && props.giftEventsByRoom) return props.giftEventsByRoom[layerProps.roomId] ?? []
+      return props.giftEvents ?? []
+    })
+
+    onSettled(() => {
+      const el = layerEl
+      if (!el) return
+      const updateSize = () => {
+        const w = el.clientWidth
+        const h = el.clientHeight
+        setCompactDock(w > 0 && h > 0 && (w < 520 || h < 280))
+      }
+      const observer = new ResizeObserver(updateSize)
+      observer.observe(el)
+      updateSize()
+      return () => observer.disconnect()
+    })
 
     return (
       <div
+        ref={el => { layerEl = el }}
         class="video-danmaku-layer"
         data-testid="video-danmaku-layer"
         data-focused-room={layerProps.roomId}
         data-collaboration-rooms={isGroup() ? groupScope() : undefined}
       >
-        <Show when={`${flowInstanceKey()}:${isGroup() ? groupScope() : ''}`} keyed>
-          <DanmakuFlow
-            messages={groupFeed()?.items ?? history()?.messages ?? []}
-            total={groupFeed()?.total ?? history()?.total ?? 0}
-            gifts={groupGifts()?.items ?? giftHistory()?.items ?? []}
-            giftTotal={groupGifts()?.total ?? giftHistory()?.total ?? 0}
-            roomMap={props.labels}
-            filter={isGroup() ? undefined : layerProps.roomId}
-            settings={props.settings}
-            paused={props.paused}
-            skipRequest={props.skipRequest}
-            ownReceipts={props.ownReceipts}
-            overlay
+        <Show when={props.settings.overlay}>
+          <Show when={`${flowInstanceKey()}:${isGroup() ? groupScope() : ''}`} keyed>
+            <DanmakuFlow
+              messages={groupFeed()?.items ?? history()?.messages ?? []}
+              total={groupFeed()?.total ?? history()?.total ?? 0}
+              roomMap={props.labels}
+              filter={isGroup() ? undefined : layerProps.roomId}
+              settings={props.settings}
+              paused={props.paused}
+              skipRequest={props.skipRequest}
+              ownReceipts={props.ownReceipts}
+              overlay
+            />
+          </Show>
+        </Show>
+        <Show when={props.giftOverlayVisible && props.giftOverlayThreshold && props.giftOverlayThreshold !== 'off'
+          && (!layerProps.roomId || props.giftFocusRoomIds?.has(layerProps.roomId))}>
+          <LiveGiftDock
+            events={dockEvents()}
+            liveRoomIds={props.liveGiftRoomIds}
+            labels={props.labels}
+            filterRoomId={isGroup() ? undefined : layerProps.roomId}
+            collaborationRoomIds={groupRoomIds()}
+            threshold={props.giftOverlayThreshold!}
+            visible={Boolean(props.giftOverlayVisible)}
+            compact={compactDock()}
+            hasRoomPulse={layerProps.roomId ? props.hasRoomPulse?.(layerProps.roomId) : undefined}
+            currentAccountUid={props.currentAccountUid}
+            onInspectGift={props.onInspectGift}
+            onFocusRoom={props.onFocusRoom}
+            onHide={props.onHideGifts}
           />
         </Show>
-        <Show when={statusPhase()}>
+        <Show when={props.settings.overlay ? statusPhase() : undefined}>
           {phase => (
             <div class={'danmaku-layer-status is-' + phase()} role="status">
               {phase() === 'retrying' ? '弹幕重连中' : '弹幕暂不可用'}
@@ -172,7 +220,7 @@ export function LiveOverlay(props: {
 
   return (
     <>
-      <Show when={props.settings.overlay}>
+      <Show when={props.settings.overlay || (props.giftOverlayVisible && props.giftEvents?.length)}>
         <Show when={focusEntries()} fallback={<OverlayLayer />}>
           {entries => (
             <For each={entries()} keyed={([roomId]) => roomId}>

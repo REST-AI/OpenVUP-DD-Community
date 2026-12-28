@@ -44,7 +44,8 @@
   align-self: flex-end;
   padding: 9px 10px;
   border-radius: 18px;
-  background: var(--composer-pop-bg);
+  /* A second glass layer keeps prices legible over high-contrast captions. */
+  background: linear-gradient(var(--composer-pop-bg), var(--composer-pop-bg)), var(--surface-0);
   backdrop-filter: blur(36px) saturate(1.45);
   -webkit-backdrop-filter: blur(36px) saturate(1.45);
   box-shadow: var(--composer-pop-ring);
@@ -104,6 +105,8 @@
 
 /* ── Shared Safety Guard Rail (Account → Locked Target → Balance) ───────── */
 .commerce-guard-rail {
+  position: relative;
+  flex-wrap: wrap;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -125,20 +128,21 @@
 
 .commerce-guard-identity {
   display: flex;
+  flex: 1 1 266px;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  flex-wrap: wrap;
 }
 
 .commerce-account-chip {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--text-secondary);
   font-weight: 540;
   white-space: nowrap;
-  max-width: 112px;
+  max-width: min(112px, 25%);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -158,9 +162,15 @@
   font-size: 11px;
 }
 
+.commerce-account-chip > span,
+.sc-direct-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .commerce-target-wrap {
-  position: relative;
   min-width: 0;
+  max-width: min(196px, 100%);
 }
 
 .commerce-target-trigger {
@@ -168,7 +178,7 @@
   align-items: center;
   gap: 4px;
   height: 22px;
-  max-width: 196px;
+  max-width: min(196px, 100%);
   padding: 0 7px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
@@ -180,10 +190,14 @@
   cursor: pointer;
   transition: border-color 120ms var(--apple-ease), background-color 120ms var(--apple-ease), transform 110ms var(--snappy-ease);
 }
-.commerce-target-trigger:hover {
+.commerce-target-trigger:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.commerce-target-trigger:hover:not(:disabled) {
   border-color: var(--accent-border);
 }
-.commerce-target-trigger:active {
+.commerce-target-trigger:active:not(:disabled) {
   transform: scale(0.96);
 }
 .commerce-target-trigger.is-locked {
@@ -204,9 +218,16 @@
   text-overflow: ellipsis;
 }
 
+.commerce-target-trigger > svg,
+.commerce-target-id,
+.commerce-target-opt-id,
+.commerce-target-opt-tags {
+  flex: none;
+}
+
 .commerce-target-id {
   font-size: 10px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .commerce-lock-note {
@@ -223,7 +244,7 @@
   left: 0;
   top: calc(100% + 6px);
   z-index: 40;
-  min-width: 216px;
+  width: min(312px, 100%);
   max-height: 210px;
   overflow-y: auto;
   padding: 5px;
@@ -246,6 +267,7 @@
 }
 
 .commerce-target-option {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -261,7 +283,7 @@
   cursor: pointer;
   transition: background-color 120ms var(--apple-ease);
 }
-.commerce-target-option:hover {
+.commerce-target-option:hover:not(:disabled) {
   background: var(--composer-hover-bg);
 }
 .commerce-target-option.is-selected {
@@ -284,7 +306,7 @@
 }
 .commerce-target-opt-id {
   font-size: 10.5px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .commerce-target-opt-tags {
   display: inline-flex;
@@ -302,6 +324,7 @@
 }
 
 .commerce-guard-right {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -587,8 +610,9 @@
 }
 
 .gift-dock-disclosure {
+  overflow-wrap: anywhere;
   flex: 1;
-  min-width: 160px;
+  min-width: min(128px, 100%);
   font-size: 11px;
   line-height: 1.4;
 }
@@ -649,6 +673,7 @@
 
 .gift-quick-qtys {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
 }
@@ -712,7 +737,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
+  min-width: min(180px, 100%);
+  overflow-wrap: anywhere;
   flex: 1;
 }
 .commerce-receipt-text strong {
@@ -740,6 +766,8 @@
 .commerce-confirm-actions,
 .commerce-receipt-actions {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   flex: none;
@@ -907,6 +935,11 @@
   border: 1px solid var(--border-subtle);
 }
 
+.sc-tier-rail > .gift-shelf-empty {
+  grid-column: 1 / -1;
+  min-height: 34px;
+}
+
 .sc-tier-opt {
   --t-ink: #9fc7ff;
   border: 1px solid transparent;
@@ -1034,6 +1067,7 @@
 }
 
 .sc-lifecycle-msg {
+  overflow-wrap: anywhere;
   padding: 7px 9px;
   border-radius: 9px;
   font-size: 11px;
@@ -1063,6 +1097,12 @@
 }
 @keyframes commerce-spin {
   to { transform: rotate(360deg); }
+}
+
+@media (max-width: 400px) {
+  .commerce-guard-identity {
+    flex-wrap: wrap;
+  }
 }
 
 @media (max-width: 560px) {

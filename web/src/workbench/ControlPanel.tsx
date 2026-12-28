@@ -35,6 +35,7 @@ import { maxLiveRooms, parseRoomIds } from '../live-danmaku.ts'
 import { describeRoomOrigin } from '../SourcesPanel.tsx'
 import { parseComposerFollowMode } from '../danmaku-wheel.ts'
 import { SIDEBAR_TABS } from '../shell-controls.ts'
+import { GIFT_THRESHOLD_OPTIONS, parseGiftOverlayThreshold } from '../gift-display.ts'
 import { fixtureBase, roomLimit } from './room-sources.ts'
 import { composerFollowModeKey } from './workbench-settings.ts'
 import { SwitchRow, MixTrackCheckbox, PanPicker, ControlSlider, Meter } from './ControlFields.tsx'
@@ -82,7 +83,7 @@ export function ControlPanel(props: {
   } = props.mediaSettings
   const {
     sampleMenu, setSampleMenu, platformKeys, dialogRefs, showWelcome, superChatOverlay,
-    updateSuperChatOverlay, activeSuperChatCount, composerOpen,
+    updateSuperChatOverlay, activeSuperChatCount, giftOverlay, updateGiftOverlay, composerOpen,
     composerFollowMode, setComposerFollowMode, composerFollowModeLabel, sidebarTab, selectSidebarTab,
   } = props.panels
   const { showControls, controlsRefs, setControlsOpen } = props.controlsMotion
@@ -458,6 +459,23 @@ export function ControlPanel(props: {
                   value={superChatOverlay().opacity}
                   max={100}
                   onChange={opacity => updateSuperChatOverlay({ opacity })}
+                />
+              </Show>
+              <ChoiceSelect
+                label={props.liveRooms.hiddenGiftGroups().length
+                  ? '画面礼物 · ' + props.liveRooms.hiddenGiftGroups().length
+                  : '画面礼物'}
+                ariaLabel="画面礼物显示门槛"
+                value={giftOverlay().threshold}
+                onChange={value => updateGiftOverlay({ threshold: parseGiftOverlayThreshold(value) })}
+                options={GIFT_THRESHOLD_OPTIONS.map(opt => ({ value: opt.value, label: opt.label, hint: opt.hint }))}
+              />
+              <Show when={giftOverlay().threshold !== 'off'}>
+                <ControlSlider
+                  label="画面礼物不透明度"
+                  value={giftOverlay().opacity}
+                  max={100}
+                  onChange={opacity => updateGiftOverlay({ opacity })}
                 />
               </Show>
               <div class="section-row-actions">

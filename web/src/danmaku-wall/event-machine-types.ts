@@ -30,6 +30,7 @@ export type DDEventMachineProps = {
     rooms?: readonly string[]
     kinds?: readonly DDEventKind[]
     minAmount?: number
+    foldFreeGifts?: boolean
     limit?: number
     signal?: AbortSignal
   }) => Promise<DDSearchResponse>

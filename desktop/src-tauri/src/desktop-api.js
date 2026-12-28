@@ -10,8 +10,26 @@
   }
   Object.defineProperty(window, 'openvupDDClips', {value: (operation, jobId, index) =>
     invoke('dd_clip_library', {operation, jobId, index})});
+  const commerceRequest = async (operation, payload) => {
+    try {
+      return await invoke('dd_commerce', {operation, payload});
+    } catch (error) {
+      throw new Error(typeof error === 'string' ? error : '桌面消费连接中断，请核对原始记录。');
+    }
+  };
+  const commerce = !location.username && !location.password && !location.search && !location.hash
+    ? Object.freeze({
+      getGiftContext: (roomId, accountUid) => commerceRequest('gifts', {roomId, accountUid}),
+      getSuperChatConfig: (roomId, accountUid) => commerceRequest('tiers', {roomId, accountUid}),
+      sendGift: payload => commerceRequest('sendGift', payload),
+      sendSuperChat: payload => commerceRequest('sendSuperChat', payload),
+      queryGiftOrder: (orderId, roomId, accountUid) => commerceRequest('giftReceipt', {orderId, roomId, accountUid}),
+      querySuperChatOrder: (orderId, roomId, accountUid) => commerceRequest('scReceipt', {orderId, roomId, accountUid}),
+      openOfficialOrders: () => commerceRequest('help', {}),
+    }) : undefined;
   const action = operation => invoke('dd_account_action', {operation});
   Object.defineProperty(window, 'openvupDDDesktopAccount', {value: Object.freeze({
+    commerce,
     openDanmaku: ticket => invoke('dd_open_danmaku', {ticket}),
     status: () => invoke('dd_account_status'),
     listAccounts: () => invoke('dd_account_list'),

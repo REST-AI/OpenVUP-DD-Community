@@ -177,6 +177,7 @@ test('parseLiveGift validates fields, clamps bounds, and strips unknown payment 
     sender: '   ',
   }, allowed)
   assert.deepEqual(minimal, {
+    giftPaymentUnknown: true,
     id: 'g-2',
     roomId: '1002',
     occurredAt: 0,
@@ -607,4 +608,134 @@ test('authoritative expired deadline retires a complete card immediately; later 
   assert.equal(back.feed.total, 2)
   assert.deepEqual(back.feed.counts, { '1001': 1 })
   assert.equal(buildActiveSuperChatStack(back.superChats, new Set(), undefined, Date.now()).length, 1)
+})
+
+test('gift revisions keep one row and original position across SSE reconnects and isolate rooms and batch items', t => {
+  const env = installBrowserEnv(t)
+  const store = env.createStore()
+  store.setParams('1001,1002')
+  const source = env.sources[0]!
+  const gift = { roomId: '1001', id: 'first', tid: 'same', giftName: '礼物', quantity: 1, occurredAt: env.now() }
+  source.emit('gift', gift)
+  source.emit('gift', { ...gift, tid: 'another', id: 'second', amountRmb: 1 })
+  const rich = { ...gift, revision: 3, amountRmb: 15, giftFaceValueRmb: 500, fromBox: true, giftId: '5', batchComboId: 'burst' }
+  source.emit('gift', rich)
+  source.emit('gift', { ...gift, revision: 2, amountRmb: 20 })
+  source.emit('gift', { ...gift, id: 'restart' })
+  env.advance(16)
+  const { items, total, byRoom } = store.getSnapshot().gifts
+  assert.equal(total, 2)
+  assert.deepEqual(items.map(g => g.id), ['second', 'first'])
+  assert.deepEqual(items, byRoom['1001'].items)
+  assert.equal(items[1].amountRmb, 15)
+  assert.equal(items[1].giftFaceValueRmb, 500)
+  assert.equal(items[1].batchComboId, 'burst')
+  assert.equal(items[1].fromBox, true)
+  source.emit('gift', { ...rich, id: 'restart', revision: 4, amountRmb: 0 })
+  source.emit('gift', { ...rich, id: 'different-item', giftId: '6' })
+  source.emit('gift', { ...rich, id: 'different-room', roomId: '1002' })
+  source.emit('gift', { ...gift, id: 'ambiguous' })
+  env.advance(16)
+  const snap = store.getSnapshot().gifts
+  assert.deepEqual(snap.counts, { '1001': 3, '1002': 1 })
+  assert.equal(snap.total, 4)
+  assert.equal(snap.items.at(-1)?.id, 'first')
+  assert.equal(snap.items.at(-1)?.amountRmb, 0)
+  assert.equal(snap.items.at(-1)?.isPaid, false)
+  assert.equal(snap.items.at(-1)?.giftPaymentUnknown, undefined)
+})
+
+test('sparse reconnects cannot turn prize face value into spend or overwrite a reported zero', t => {
+  const env = installBrowserEnv(t)
+  const store = env.createStore()
+  store.setParams('1001')
+  const source = env.sources[0]!
+  const base = { roomId: '1001', giftName: '奖品', quantity: 1, occurredAt: env.now() }
+  const rich = { ...base, id: 'rich', amountRmb: 15, giftAmountSource: 'reported', fromBox: true, giftFaceValueRmb: 2233 }
+  const sparse = { ...base, id: 'sparse', amountRmb: 2233, giftAmountSource: 'item' }
+  for (const [tid, first, second] of [
+    ['a', rich, sparse], ['b', sparse, rich],
+    ['c', { ...rich, amountRmb: 0 }, sparse],
+    ['d', sparse, { ...base, id: 'unpriced', fromBox: true, giftPaymentUnknown: true }],
+  ] as const) {
+    source.emit('gift', { ...first, tid, id: first.id + tid })
+    source.emit('gift', { ...second, tid, id: second.id + tid })
+  }
+  env.advance(16)
+  const { items } = store.getSnapshot().gifts
+  assert.deepEqual(items.map(g => [g.tid, g.amountRmb]), [['d', undefined], ['c', 0], ['b', 15], ['a', 15]])
+  assert.equal(items[0].giftPaymentUnknown, true)
+  assert.equal(items[1].tier, 'S')
+  assert.equal(items[2].giftFaceValueRmb, 2233)
+})
+
+test('reconnect enriches an anonymous box without disclosing the sender or accepting conflicting amounts', t => {
+  const env = installBrowserEnv(t)
+  const store = env.createStore()
+  store.setParams('1001')
+  const source = env.sources[0]!
+  const base = { roomId: '1001', giftName: '奖品', quantity: 1, occurredAt: env.now(), tid: 'order' }
+  const reveal = { ...base, senderUid: '123456', sender: '真实姓名', isHost: true }
+  source.emit('gift', { ...base, id: 'box', amountRmb: 15, giftAmountSource: 'box', fromBox: true, sender: '匿名' })
+  source.emit('gift', { ...reveal, id: 'item', amountRmb: 2233, giftAmountSource: 'item' })
+  source.emit('gift', { ...reveal, id: 'collision', amountRmb: 1300, giftAmountSource: 'reported', senderUid: '654321' })
+  source.emit('gift', { ...reveal, id: 'payment', amountRmb: 10, giftAmountSource: 'reported' })
+  source.emit('gift', { ...reveal, id: 'stale', amountRmb: 25, giftAmountSource: 'reported' })
+  env.advance(16)
+  const { items, total } = store.getSnapshot().gifts
+  assert.equal(total, 1)
+  assert.equal(items[0].id, 'box')
+  assert.equal(items[0].amountRmb, 10)
+  assert.equal(items[0].giftFaceValueRmb, 2233)
+  assert.equal(items[0].sender, '匿名')
+  assert.equal(items[0].senderUid, undefined)
+  assert.equal(items[0].isHost, undefined)
+})
+
+test('partial valuation facts converge across a reconnect without trusting unrecognized keys or mixing currencies', t => {
+  const env = installBrowserEnv(t)
+  const store = env.createStore()
+  store.setParams('1001')
+  const source = env.sources[0]!
+  const base = { roomId: '1001', giftName: '奖品', quantity: 1, occurredAt: env.now(), roomSessionId: '1001:s1' }
+  const item = { currency: 'gold', itemValue: 2233 }
+  const box = { currency: 'gold', boxCost: 15 }
+  for (const [tid, a, b] of [
+    ['zero', { reported: 0 }, item],
+    ['prize', { ...item, reported: 15 }, box],
+    ['invalid', { reported: 'invalid' }, item],
+    ['unknown', { itemValue: 2233 }, { boxCost: 15 }],
+    ['conflict', { ...item, reported: 10 }, { currency: 'silver' }],
+  ] as const) {
+    source.emit('gift', { ...base, tid, id: tid + '1', amountRmb: 'reported' in a ? a.reported : undefined,
+      giftValuation: { ...a, ignored: 'drop' } })
+    source.emit('gift', { ...base, tid, id: tid + '2', roomSessionId: '1001:s2', giftValuation: b,
+      fromBox: 'boxCost' in b, amountRmb: 'itemValue' in b ? b.itemValue : undefined })
+  }
+  env.advance(16)
+  const { items, total } = store.getSnapshot().gifts
+  assert.equal(total, 5)
+  assert.ok(items.every(g => g.roomSessionId === '1001:s1' && g.giftValuation && !('ignored' in g.giftValuation)))
+  const byId = new Map(items.map(g => [g.tid, g]))
+  assert.equal(byId.get('zero')!.amountRmb, 0)
+  assert.equal(byId.get('prize')!.amountRmb, 15)
+  assert.equal(byId.get('prize')!.giftFaceValueRmb, 2233)
+  assert.equal(byId.get('invalid')!.giftPaymentUnknown, true)
+  assert.equal(byId.get('unknown')!.giftPaymentUnknown, true)
+  assert.equal(byId.get('conflict')!.amountRmb, 10)
+})
+
+test('gift receipt identities in a quiet room survive a busy neighboring room', t => {
+  const env = installBrowserEnv(t)
+  const store = env.createStore()
+  store.setParams('1001,1002')
+  const source = env.sources[0]!
+  const base = { roomId: '1001', id: 'quiet', tid: 'quiet-tid', giftName: '礼物', quantity: 1, occurredAt: env.now() }
+  source.emit('gift', base)
+  for (let i = 0; i < 550; i++) source.emit('gift', { ...base, id: 'noisy' + i, tid: 't' + i, roomId: '1002' })
+  source.emit('gift', { ...base, revision: 1, amountRmb: 123 })
+  env.advance(16)
+  const quiet = store.getSnapshot().gifts.byRoom['1001']!
+  assert.equal(quiet.total, 1)
+  assert.equal(quiet.items[0]?.amountRmb, 123)
 })

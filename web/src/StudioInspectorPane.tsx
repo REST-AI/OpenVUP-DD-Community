@@ -3,8 +3,12 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { setupForRoom } from './danmaku-setup.ts'
 import { DanmakuIdentityControls } from './DanmakuOptions.tsx'
 import { DanmakuEventBody } from './DanmakuEventBody.tsx'
+import { isBlindGift } from './dd-events.ts'
+import { GiftIcon } from './GiftIcon.tsx'
+import { ReadingNotice, useReadingWindow } from './ReadingWindow.tsx'
+import { displayEvent, formatGiftGroupAmount } from './gift-display.ts'
 import { formatRmb, type DDEvent } from './dd-events.ts'
-import { Check, Copy, Radio, Scissors, Search, X } from './icons.tsx'
+import { Check, Copy, Radio, Scissors, Search, Shield, Star, X } from './icons.tsx'
 import { StudioClipInspectorTab } from './StudioClipInspectorTab.tsx'
 import {
   avatarGradientFor,
@@ -91,11 +95,14 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
     tab, setTab, filterText, setFilterText, foldFreeGifts, setFoldFreeGifts, focusCategory,
     setFocusCategory, focusMinAmount, setFocusMinAmount, rankMode, setRankMode, contextData,
     contextLoading, statsLoading, copiedKey, toastMsg, ambientRgb, nowTick, biliId, tabIndex,
-    amountIndex, isAsyncLoading, focusCounts, visibleEvents, statsView, statsSparkSlots,
+    amountIndex, isAsyncLoading, focusCounts, visibleEvents, foldedItems, statsView, statsSparkSlots,
     headerStatusText, handleCopy,
   } = useStudioInspector(props)
 
   const identitySettings = createMemo(() => setupForRoom(props.setup, biliId()))
+  const reading = useReadingWindow(foldedItems, item => item.key, () => JSON.stringify([
+    props.room.id, props.contextAnchor, tab(), filterText(), foldFreeGifts(), focusCategory(), focusMinAmount(),
+  ]))
 
   return (
     <aside
@@ -206,7 +213,7 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
           </div>
 
           <div class="studio-focus-subrow">
-            <div class="studio-amt-rail" role="radiogroup" aria-label="金额门槛" title="盲盒优先按奖品面值筛选，面值未知时按计入金额筛选">
+            <div class="studio-amt-rail" role="radiogroup" aria-label="金额门槛" title="连击按累计金额筛选，盲盒取奖品面值和计入金额中较高的一项">
               <div
                 class="studio-amt-thumb"
                 style={{ transform: `translateX(${amountIndex() * 100}%)` }}
@@ -538,10 +545,16 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
             </div>
           )}
         >
-          <ol class="studio-events-list" aria-label="工坊直播间结构化事件流" data-testid="studio-events-list">
+          <ol
+            class="studio-events-list"
+            aria-label="工坊直播间结构化事件流"
+            data-testid="studio-events-list"
+            onScroll={reading.onScroll}
+          >
+            <ReadingNotice count={reading.pending()} resume={reading.resume} testId="studio-scroll-freeze-pill" />
             <For
-              each={visibleEvents()}
-              keyed={ev => ev.id}
+              each={reading.rows()}
+              keyed={item => item.key}
               fallback={(
                 <li class="studio-empty-hint">
                   {props.contextAnchor
@@ -552,15 +565,40 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
                 </li>
               )}
             >
-              {ev => {
+              {item => {
+                const combo = createMemo(() => {
+                  const cur = item()
+                  return cur.kind === 'gift-combo' ? cur.group : undefined
+                })
+                const ev = createMemo(() => displayEvent(item()))
                 const isAnchorTarget = createMemo(() =>
                   Boolean(props.contextAnchor?.seq && props.contextAnchor.seq === ev().seq),
                 )
+                const effectiveTier = createMemo(() => combo()?.tier ?? ev().tier)
                 const model = createMemo(() => classifyStudioCardModel(ev()))
-                const badge = createMemo(() => eventBadgeInfo(ev(), ev().kind !== 'danmaku'))
-                const uidCopyKey = () => `st-uid:${ev().id}`
-                const textCopyKey = () => `st-txt:${ev().id}`
+                const badge = createMemo(() => {
+                  const grp = combo()
+                  if (grp) {
+                    const amt = formatGiftGroupAmount(grp)
+                    if (amt) return { cls: grp.tier === 'S' ? 'ruby' as const : 'gold' as const, text: `礼物 ${amt}` }
+                    return undefined
+                  }
+                  return eventBadgeInfo(ev(), ev().kind !== 'danmaku')
+                })
+                const uidCopyKey = () => `st-uid:${item().key}`
+                const textCopyKey = () => `st-txt:${item().key}`
+                const copyTextValue = createMemo(() => {
+                  const grp = combo()
+                  if (grp) {
+                    return `送出 ${grp.giftName} ×${grp.totalQuantity}${grp.blindBoxName ? `（来自${grp.blindBoxName}）` : ''}`
+                  }
+                  return ev().text
+                })
                 const subline = createMemo(() => {
+                  const grp = combo()
+                  if (grp) {
+                    return `${clockFormat.format(grp.startedAt)}–${clockFormat.format(grp.endedAt)} · ${grp.comboCount} 连击合并`
+                  }
                   const current = ev()
                   if (current.kind === 'superchat' && current.scDurationSec) {
                     const mins = Math.max(1, Math.round(current.scDurationSec / 60))
@@ -572,22 +610,23 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
                   return undefined
                 })
                 const displayName = () => ev().sender ?? (ev().senderUid ? `UID ${ev().senderUid}` : '房间动态')
-                const isTiered = () => ev().tier === 'S' || ev().tier === 'A' || ev().tier === 'B'
+                const isTiered = () => effectiveTier() === 'S' || effectiveTier() === 'A' || effectiveTier() === 'B'
 
                 return (
                   <li
                     class={[
                       'studio-glass-card',
                       `model-${model().toLowerCase()}`,
-                      isTiered() ? `is-tier-${ev().tier}` : '',
+                      isTiered() ? `is-tier-${effectiveTier()}` : '',
                       {
                         'is-anchor-highlight': isAnchorTarget(),
                         'is-retracted': Boolean(ev().retracted),
                       },
                     ]}
                     data-testid="studio-event-row"
-                    data-event-tier={ev().tier}
+                    data-event-tier={effectiveTier()}
                     data-card-model={model()}
+                    data-gift-combo={combo() ? String(combo()!.comboCount) : undefined}
                     onPointerMove={handleCardPointerMove}
                   >
                     <Show when={isTiered() && model() !== 'XS'}>
@@ -636,9 +675,9 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
                             class={['studio-xs-action', { 'is-copied': copiedKey() === textCopyKey() }]}
                             data-testid="studio-copy-text-btn"
                             title="点击复制内容"
-                            onClick={e => void handleCopy(textCopyKey(), ev().text, `已复制 · ${ev().text.slice(0, 20)}`, e)}
+                            onClick={e => void handleCopy(textCopyKey(), copyTextValue(), `已复制 · ${copyTextValue().slice(0, 20)}`, e)}
                           >
-                            {ev().text}
+                            {copyTextValue()}
                           </button>
                         </Show>
 
@@ -670,15 +709,37 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
                           class={['studio-text-trigger', { 'is-copied': copiedKey() === textCopyKey() }]}
                           title="点击复制事件正文"
                           onClick={e => {
-                            const txt = ev().text
+                            const txt = copyTextValue()
                             const preview = txt.length > 22 ? `${txt.slice(0, 22)}…` : txt
                             void handleCopy(textCopyKey(), txt, `已复制内容 · ${preview}`, e)
                           }}
                         >
-                          <Show when={ev().kind === 'gift' ? ev().iconUrl : undefined}>
-                            {src => <img class="dd-gift-inline-icon" src={src()} alt="" referrerpolicy="no-referrer" />}
+                          <Show when={ev().kind === 'guard'}><Shield size={16} aria-hidden="true" /></Show>
+                          <Show when={ev().isWatchedUid}><Star size={12} filled aria-hidden="true" /></Show>
+                          <Show when={ev().kind === 'gift'}>
+                            <GiftIcon
+                              roomId={ev().roomId}
+                              giftId={ev().giftId}
+                              giftName={combo()?.giftName ?? ev().giftName ?? ev().text}
+                              iconUrl={combo()?.iconUrl ?? ev().iconUrl}
+                              catalogLive={props.room.bili?.live === true}
+                              blind={isBlindGift(ev())}
+                              size={20}
+                              class="dd-gift-inline-icon"
+                            />
                           </Show>
-                          <DanmakuEventBody event={ev()} settings={identitySettings()} />
+                          <Show
+                            when={combo()}
+                            fallback={<DanmakuEventBody event={ev()} settings={identitySettings()} />}
+                          >
+                            {grp => (
+                              <span>
+                                送出 {grp().giftName}{' '}
+                                <strong class="dd-combo-qty">×{grp().totalQuantity}</strong>
+                                {grp().blindBoxName ? `（来自${grp().blindBoxName}）` : ''}
+                              </span>
+                            )}
+                          </Show>
                           <Show when={subline()}>
                             {sub => <span class="studio-card-subline">{sub()}</span>}
                           </Show>
@@ -697,7 +758,7 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
                                 props.clipper?.enterClipMode({
                                   sourceId: props.room.id,
                                   anchorMs: ev().occurredAt,
-                                  title: `${props.room.name}_${ev().text.slice(0, 14)}`,
+                                  title: `${props.room.name}_${copyTextValue().slice(0, 14)}`,
                                 })
                               }}
                             >
@@ -737,9 +798,9 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
                             class={['studio-copy-btn', { 'is-copied': copiedKey() === textCopyKey() }]}
                             data-testid="studio-copy-text-btn"
                             title="复制事件正文"
-                            aria-label={`复制内容：${ev().text}`}
+                            aria-label={`复制内容：${copyTextValue()}`}
                             onClick={e => {
-                              const txt = ev().text
+                              const txt = copyTextValue()
                               const preview = txt.length > 22 ? `${txt.slice(0, 22)}…` : txt
                               void handleCopy(textCopyKey(), txt, `已复制内容 · ${preview}`, e)
                             }}
