@@ -1,3 +1,4 @@
+import { createPanelContent } from './panel-presence.ts'
 import { ChoiceSelect } from './ChoiceSelect.tsx'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/solid/collapsible'
@@ -262,12 +263,13 @@ export function QualityReductionPrompt(props: { director: QualityDirector }) {
     () => props.director,
     director => director.subscribe(() => setSuggestions(director.getSnapshot().suggestions)),
   )
+  const prompt = createPanelContent(() => suggestions().length ? suggestions() : undefined)
   return (
-    <Show when={suggestions().length > 0}>
-      <section class="quality-reduction" aria-label="播放性能建议">
+    <Show when={prompt.shown()}>
+      <section data-dd-panel={prompt.phase()} inert={prompt.leaving()} class="quality-reduction" aria-label="播放性能建议">
         <h2 role="status">检测到持续播放卡顿</h2>
         <ul>
-          <For each={suggestions()} keyed={item => item.roomId}>
+          <For each={prompt.value() ?? []} keyed={item => item.roomId}>
             {item => <li>{item().roomName} · {PRESSURE_LABEL[item().cause]} · {item().from} → {item().to}</li>}
           </For>
         </ul>

@@ -63,9 +63,9 @@ export function FocusedRoomEntryNotice(props: {
 
   return (
     <div class="focused-room-entry-notices" role="status" aria-label="进房提醒" data-testid="focused-room-entry-notices">
-      <For each={notices()} keyed={notice => notice.uid}>
+      <For each={notices()} keyed={notice => notice}>
         {notice => (
-          <div class="focused-room-entry-notice">
+          <div class="focused-room-entry-notice" style={{ '--notice-life': noticeDuration + 'ms' }}>
             <LogIn size={14} aria-hidden="true" />
             <span>{notice().label}</span>
           </div>

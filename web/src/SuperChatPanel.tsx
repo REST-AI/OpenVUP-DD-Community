@@ -1,3 +1,4 @@
+import { createDialogSession } from './panel-presence.ts'
 import { ChoiceSelect, roomChoice } from './ChoiceSelect.tsx'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
@@ -23,6 +24,7 @@ export function SuperChatPanel(props: {
   onClose: () => void
   finalFocus?: DialogFinalFocus
 }) {
+  const session = createDialogSession(() => props.open)
   return (
     <Modal
       open={props.open}
@@ -32,7 +34,7 @@ export function SuperChatPanel(props: {
       className="superchat-panel"
       finalFocus={props.finalFocus}
     >
-      <Show when={props.open}>
+      <Show when={session()} keyed>
         <SuperChatBody messages={props.messages} labels={props.labels} roomId={props.roomId} roomGroup={props.roomGroup} />
       </Show>
     </Modal>

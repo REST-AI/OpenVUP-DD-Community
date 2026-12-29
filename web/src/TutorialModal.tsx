@@ -12,6 +12,7 @@ import {
   Radio,
   Volume2,
 } from './icons.tsx'
+import { createViewMotion } from './view-motion.ts'
 import { Modal } from './Modal.tsx'
 
 type TopicId =
@@ -318,6 +319,11 @@ export function TutorialModal(props: {
   const topicById = new Map(tutorialTopics.map(topic => [topic.id, topic]))
 
   const currentIndex = createMemo(() => tutorialTopics.findIndex(topic => topic.id === activeId()))
+  let article: HTMLElement | undefined
+  createViewMotion(currentIndex, () => {
+    if (article) article.scrollTop = 0
+    return article
+  }, 'Y')
   const currentTopic = createMemo(() => tutorialTopics[currentIndex()] ?? tutorialTopics[0])
   const prevTopic = createMemo(() => tutorialTopics[currentIndex() - 1])
   const nextTopic = createMemo(() => tutorialTopics[currentIndex() + 1])
@@ -361,7 +367,7 @@ export function TutorialModal(props: {
           </For>
         </nav>
 
-        <article class="tutorial-content" aria-live="polite">
+        <article ref={article} class="tutorial-content" aria-live="polite">
           <div class="tutorial-breadcrumb">{currentTopic().group} / {currentTopic().title}</div>
           <h3 class="tutorial-topic-title">{currentTopic().title}</h3>
           <p class="tutorial-topic-summary">{currentTopic().summary}</p>

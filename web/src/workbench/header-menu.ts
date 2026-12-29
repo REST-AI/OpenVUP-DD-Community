@@ -4,7 +4,7 @@ export function navigateMenu(event: KeyboardEvent, root: HTMLElement | undefined
   if (!root || event.altKey || event.ctrlKey || event.metaKey) return
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  if (!root.querySelector('[role="menu"]')) {
+  if (!root.querySelector('[role="menu"]:not([inert])')) {
     open()
     flush()
   }

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Button } from '@ui-sdk/solid/button'
 import { DialogClose } from '@ui-sdk/solid/dialog'
 import { Plus, X } from './icons.tsx'
@@ -13,6 +13,7 @@ import type { RoomSource } from './AddRoomModal.tsx'
 type Followings = ReturnType<ReturnType<typeof useFollowedAnchors>['followings']>
 
 export function AddRoomForm(props: {
+  active: boolean
   onAdd: (name: string, source: RoomSource, signal: AbortSignal) => Promise<void>
   onAddBatch?: (anchors: readonly Anchor[], signal: AbortSignal) => Promise<void>
   onDismiss: () => void
@@ -20,7 +21,7 @@ export function AddRoomForm(props: {
   syncing?: boolean
   lastSyncedAt?: number
   autoJoinCount?: number
-  onOpenAutoJoin?: () => void
+  onOpenAutoJoin?: (button: HTMLButtonElement) => void
   desktopAccount?: DesktopAccountPickerState
   known: readonly Anchor[]
   onSync: () => void
@@ -49,6 +50,7 @@ export function AddRoomForm(props: {
       && roomIdPattern.test(trimmedAddress)
   })
 
+  createEffect(() => props.active, active => { if (!active) request?.abort() })
   onSettled(() => () => request?.abort())
 
   function toggleAnchorSelection(anchor: Anchor) {
@@ -64,7 +66,7 @@ export function AddRoomForm(props: {
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (request) return
+    if (!props.active || request) return
 
     const batch = selectedAnchors()
     if (batch.length > 0 && props.onAddBatch) {
@@ -113,6 +115,7 @@ export function AddRoomForm(props: {
   return (
     <form onSubmit={submit}>
       <AnchorPicker
+        active={props.active}
         value={address()}
         disabled={adding()}
         autoFocusAddress={autoFocusAddress()}

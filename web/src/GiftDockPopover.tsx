@@ -1,3 +1,4 @@
+import { createViewMotion } from './view-motion.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import {
   AlertTriangle,
@@ -36,7 +37,7 @@ import {
   type GiftConfirmationSnapshot,
 } from './commerce-client.ts'
 import { giftOrders } from './commerce-orders.ts'
-import { CommerceConfirmationTarget, CommerceOrderLink, CommerceTargetRail, orderReference } from './CommerceTargetRail.tsx'
+import { CommerceConfirmationTarget, CommerceOrderLink, CommerceTargetRail, orderReference, restoreCommerceFocus } from './CommerceTargetRail.tsx'
 import { useCommerceContext, useConfirmationGuard, type CommercePanelProps, type ConfirmationIdentity } from './use-commerce-context.ts'
 
 type GiftFilterTab = 'all' | 'bag' | 'blindbox' | 'fav'
@@ -105,6 +106,9 @@ export function GiftDockPopover(props: CommercePanelProps) {
   const canSend = demo || typeof session.bridge?.sendGift === 'function'
 
   const [filterTab, setFilterTab] = createSignal<GiftFilterTab>('all')
+  let shelf: HTMLDivElement | undefined
+  const categories: GiftFilterTab[] = ['all', 'bag', 'blindbox', 'fav']
+  createViewMotion(() => categories.indexOf(filterTab()), () => shelf)
   const [cheapOnly, setCheapOnly] = createSignal(false)
   const [searchOpen, setSearchOpen] = createSignal(false)
   const [searchQuery, setSearchQuery] = createSignal('')
@@ -539,7 +543,7 @@ export function GiftDockPopover(props: CommercePanelProps) {
         {err => <div class="commerce-inline-banner is-error" role="alert">{err()}</div>}
       </Show>
 
-      <div class="gift-shelf" role="listbox" aria-label="可选礼物列表" data-testid="gift-shelf">
+      <div ref={el => { shelf = el }} class="gift-shelf" tabindex={-1} role="listbox" aria-label="可选礼物列表" data-testid="gift-shelf">
         <Show
           when={!loading() || (activeContext()?.items.length ?? 0) > 0}
           fallback={(
@@ -709,6 +713,8 @@ export function GiftDockPopover(props: CommercePanelProps) {
           >
             {snap => (
               <div
+                ref={restoreCommerceFocus}
+                tabindex={-1}
                 class={['commerce-confirm-bar', { 'is-stale': Boolean(staleConfirmReason()) }]}
                 role="region"
                 aria-label="赠送前二次核对"
@@ -749,7 +755,11 @@ export function GiftDockPopover(props: CommercePanelProps) {
                     type="button"
                     class="quiet-button"
                     disabled={submitting()}
-                    onClick={() => { setConfirmSnapshot(null); setPendingRequestId(null) }}
+                    onClick={() => {
+                      setConfirmSnapshot(null)
+                      setPendingRequestId(null)
+                      restoreCommerceFocus(shelf)
+                    }}
                   >
                     取消
                   </button>

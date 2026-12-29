@@ -1,3 +1,5 @@
+import { createViewMotion } from './view-motion.ts'
+import { createDialogSession } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Checkbox, CheckboxGroup } from '@ui-sdk/solid/checkbox'
 import { DialogClose, type DialogFinalFocus } from '@ui-sdk/solid/dialog'
@@ -15,7 +17,9 @@ export function AutoJoinModal(props: {
   onDismiss: () => void
   onSave: (ids: string[]) => void
   finalFocus?: DialogFinalFocus
+  motionOrigin?: () => DOMRect | null | undefined
 }) {
+  const session = createDialogSession(() => props.open)
   return (
     <Modal
       open={props.open}
@@ -23,9 +27,11 @@ export function AutoJoinModal(props: {
       className="autojoin-dialog"
       onDismiss={props.onDismiss}
       finalFocus={props.finalFocus}
+      motionOrigin={props.motionOrigin}
     >
-      <Show when={props.open}>
+      <Show when={session()} keyed>
         <AutoJoinGrid
+          active={props.open}
           anchors={props.anchors}
           initial={props.initial}
           onSave={props.onSave}
@@ -37,6 +43,7 @@ export function AutoJoinModal(props: {
 }
 
 export function AutoJoinGrid(props: {
+  active: boolean
   anchors: Anchor[]
   initial: string[]
   onSave: (ids: string[]) => void
@@ -46,6 +53,11 @@ export function AutoJoinGrid(props: {
   const [selected, setSelected] = createSignal<string[]>([...props.initial])
   const [filter, setFilter] = createSignal('')
   const [tab, setTab] = createSignal<FilterTab>('all')
+  let body: HTMLDivElement | undefined
+  createViewMotion(
+    () => ['all', 'live', 'selected'].indexOf(tab()),
+    () => body?.querySelector<HTMLElement>('.autojoin-grid'),
+  )
   const [limit, setLimit] = createSignal(60)
   const [savedFeedback, setSavedFeedback] = createSignal(false)
 
@@ -83,7 +95,7 @@ export function AutoJoinGrid(props: {
     return selected().filter(id => currentSet.has(id))
   })
 
-  useAnchorAvatars(visible, () => true)
+  useAnchorAvatars(visible, () => props.active)
 
   function selectAllLive() {
     const liveIds = props.anchors.filter(anchor => anchor.live === true).map(anchor => anchor.id)
@@ -102,7 +114,7 @@ export function AutoJoinGrid(props: {
   }
 
   return (
-    <div class="autojoin-body">
+    <div ref={el => { body = el }} class="autojoin-body">
       <p class="autojoin-desc">
         勾选开播时自动加入观看台的主播。初始默认全不勾选，满员仅轮换最早自动加入的房间，手动添加的始终保留。
       </p>

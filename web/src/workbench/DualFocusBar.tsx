@@ -1,3 +1,4 @@
+import { createPanelPresence } from '../panel-presence.ts'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import { Button } from '@ui-sdk/solid/button'
 import { SegmentedControl, SegmentedControlItem } from '@ui-sdk/solid/segmented-control'
@@ -18,6 +19,7 @@ export function DualFocusBar(props: {
   const { roomsById, effectiveDualMode, setDualArrangement, setResetVersion } = props.wallState
   const { swapPinnedPair, equalize, togglePin, changeLayout } = props.navigation
   const [open, setOpen] = createSignal(false)
+  const menu = createPanelPresence(open)
   const pair = () => activePinned().length === 2
   const label = () => pair() ? '双焦点' : '多焦点'
   const name = (id: string) => roomsById().get(id)?.name ?? id
@@ -97,8 +99,8 @@ export function DualFocusBar(props: {
             <Show when={!pair()}>{activePinned().length} 路</Show>
             <ChevronDown size={13} aria-hidden="true" />
           </button>
-          <Show when={open()}>
-            <div class="c1-popover-menu dual-focus-menu" role="menu" aria-label={label() + '更多操作'}>
+          <Show when={menu.shown()}>
+            <div data-dd-panel={menu.phase()} inert={menu.leaving()} class="c1-popover-menu dual-focus-menu" role="menu" aria-label={label() + '更多操作'}>
               <div class="c1-popover-label">{label()}排布 · 余下 {visible().length - activePinned().length} 路</div>
               <For each={['columns', 'rows'] as const}>
                 {mode => (

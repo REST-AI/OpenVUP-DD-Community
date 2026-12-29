@@ -574,7 +574,7 @@ test('counts Super Chats while hidden, supports expand/dismiss/focus and preserv
   await expect(stack).toHaveCSS('opacity', '0.8')
 })
 
-test('SC history keeps sender, room, amount and both copy actions usable in a narrow light window', async ({ page }) => {
+test('SC history keeps sender, room, amount and both copy actions usable in a narrow light window', async ({ page, browserName }) => {
   const uid = '90071992547409931234'
   const sender = '今天也在认真听歌的路人甲乙丙丁'
   const room = '夏天也在努力唱歌的周末电台'
@@ -650,6 +650,10 @@ test('SC history keeps sender, room, amount and both copy actions usable in a na
     const { x, y, width, height } = node.getBoundingClientRect()
     return [x, y, width, height]
   }))
+  // The viewport changed during the entrance. Measure the resting layout
+  // so this comparison isolates any displacement caused by the copy actions.
+  await expect(dialog).toHaveCSS('translate', 'none')
+  await expect(dialog).toHaveCSS('scale', 'none')
   const idle = await geometry()
   await expect(list.getByText('未提供昵称')).toBeVisible()
   await expect(list).not.toContainText('UID ' + uid, { useInnerText: true })
@@ -686,12 +690,17 @@ test('SC history keeps sender, room, amount and both copy actions usable in a na
   expect(writes).toEqual([uid, text])
   await row.locator('time').hover()
   await expect(icon).toBeHidden()
-  await page.keyboard.press('Shift+Tab')
+  // On macOS WebKit a mouse click leaves focus on the dialog. Option+Tab
+  // traverses buttons even when ordinary Tab is limited to text fields.
+  const macWebKit = browserName === 'webkit' && process.platform === 'darwin'
+  if (macWebKit) await copyText.focus()
+  await page.keyboard.press(macWebKit ? 'Alt+Shift+Tab' : 'Shift+Tab')
   await expect(copyUid).toBeFocused()
   await expect(tag).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(status).toHaveText('已复制 UID')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(macWebKit ? 'Alt+Tab' : 'Tab')
+  await expect(copyText).toBeFocused()
   await expect(tag).toBeHidden()
   await expect(icon).toBeVisible()
   await page.keyboard.press('Space')

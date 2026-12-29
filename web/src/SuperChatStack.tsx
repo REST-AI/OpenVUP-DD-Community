@@ -1,3 +1,4 @@
+import { createPanelContent, createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { ChevronDown, ChevronUp, History, X } from './icons.tsx'
 import type { SuperChat } from './live-danmaku.ts'
@@ -48,25 +49,32 @@ export function SuperChatStack(props: {
   createEffect(() => isVisible() && active().length > 0, visible => {
     if (!visible) setExpanded(false)
   })
-  const displayed = createMemo(() => (expanded() ? active() : active().slice(0, 1)))
+  // Feed counts and expiry stay current. Keep only the outgoing presentation.
+  const extraCards = createPanelPresence(expanded)
+  const stack = createPanelContent(() => {
+    if (!isVisible() || !active().length) return
+    return { count: active().length, items: extraCards.shown() ? active() : active().slice(0, 1) }
+  })
 
   return (
-    <Show when={isVisible() && active().length > 0}>
+    <Show when={stack.shown()}>
       <section
         class={expanded() ? 'sc-stack is-expanded' : 'sc-stack'}
         aria-label="实时醒目留言堆叠"
         data-testid="superchat-stack"
+        data-dd-panel={stack.phase()}
+        inert={stack.leaving()}
       >
         <div class="sc-stack-header">
           <span class="sc-stack-title">
-            醒目留言 · {active().length}
+            醒目留言 · {stack.value()?.count}
           </span>
           <div class="sc-stack-actions">
-            <Show when={active().length > 1}>
+            <Show when={(stack.value()?.count ?? 0) > 1}>
               <button
                 type="button"
                 class="sc-stack-btn"
-                aria-label={expanded() ? '收起' : `展开 ${active().length}`}
+                aria-label={expanded() ? '收起' : `展开 ${stack.value()?.count}`}
                 aria-expanded={expanded() ? 'true' : 'false'}
                 onClick={() => setExpanded(v => !v)}
               >
@@ -101,14 +109,17 @@ export function SuperChatStack(props: {
           aria-label={expanded() ? '当前展示的醒目留言' : undefined}
           tabindex={expanded() ? 0 : undefined}
         >
-          <For each={displayed()} keyed={item => item.message.id}>
-            {item => {
+          <For each={stack.value()?.items ?? []} keyed={item => item.message.id}>
+            {(item, index) => {
+              const closing = () => index() > 0 && extraCards.leaving()
               const room = createMemo(() => props.labels.get(item().message.roomId))
               return (
                 <article
                   class={superChatCardClass(item().message.amount) + ' sc-card sc-tier-' + item().tier.id}
                   onPointerMove={handleCardPointerMove}
                   data-testid="superchat-card"
+                  data-collapsing={closing() ? '' : undefined}
+                  inert={closing()}
                   data-sc-id={item().message.id}
                 >
                   <span class="studio-prism-glint" aria-hidden="true" />

@@ -289,6 +289,12 @@ export function useStudioClipper(deps: UseStudioClipperDeps) {
   )
 
   const [libraryOpen, setLibraryOpen] = createSignal(false)
+  function openLibraryFrom(button: HTMLButtonElement) {
+    // WebKit does not focus clicked buttons. Let the dialog capture its
+    // actual trigger for the entrance and keyboard return.
+    button.focus({ preventScroll: true })
+    setLibraryOpen(true)
+  }
   const [jobNotice, setJobNotice] = createSignal('')
   let jobTimer: number | undefined
   onCleanup(() => window.clearTimeout(jobTimer))
@@ -870,7 +876,7 @@ export function useStudioClipper(deps: UseStudioClipperDeps) {
   }
 
   return {
-    libraryOpen, setLibraryOpen, jobNotice, setJobNotice,
+    libraryOpen, setLibraryOpen, openLibraryFrom, jobNotice, setJobNotice,
     settings, configure, admission,
     available,
     capabilities,

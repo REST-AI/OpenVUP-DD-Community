@@ -1,3 +1,4 @@
+import { createDialogSession } from './panel-presence.ts'
 import { createMemo, Show } from 'solid-js'
 import { AlertTriangle } from './icons.tsx'
 import { Modal, resolveModalFinalFocus } from './Modal.tsx'
@@ -40,6 +41,7 @@ export function DesktopUpdateModal(props: { update: DesktopUpdate; fallback: () 
     if (state.total) return amount + ' / ' + size(state.total)
     return state.received ? amount : '正在连接…'
   })
+  const session = createDialogSession(open)
   let opener: HTMLElement | undefined
   const dismiss = () => {
     if (locked()) return
@@ -47,12 +49,13 @@ export function DesktopUpdateModal(props: { update: DesktopUpdate; fallback: () 
   }
 
   return (
-    <Show when={open()}>
+    <Show when={session()} keyed>
       {_visible => {
         opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
         return (
-          <Modal
+          <Modal open={open()}
             className="update-dialog" title="软件更新" initialFocus="close"
+            motionOrigin={() => null}
             finalFocus={() => resolveModalFinalFocus(opener, [props.fallback])}
             closeDisabled={locked()}
             closeLabel={progress() ? '取消更新' : '关闭'}

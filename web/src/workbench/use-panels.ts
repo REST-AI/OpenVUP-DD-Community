@@ -36,6 +36,8 @@ export function usePanels() {
   const [markerToast, setMarkerToast] = createSignal('')
   const [localMarkers, setLocalMarkers] = createSignal<DDTimelineMarker[]>([])
   const dialogRefs: {
+    addOrigin?: DOMRect
+    autoJoinOrigin?: DOMRect
     addOpenerEl: HTMLElement | null
     topbarAddEl: HTMLButtonElement | undefined
     topbarSpotlightEl: HTMLButtonElement | undefined

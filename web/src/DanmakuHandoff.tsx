@@ -1,3 +1,4 @@
+import { createPanelContent } from './panel-presence.ts'
 import { createSignal, Show } from 'solid-js'
 import type { DDEvent } from './dd-events.ts'
 import { BookOpen, X } from './icons.tsx'
@@ -102,10 +103,11 @@ async function openReview(roomId: string, event?: DDEvent) {
 }
 
 export function HandoffNotice() {
+  const panel = createPanelContent(() => notice() || undefined)
   return (
-    <Show when={notice()}>
-      <div class="dd-capture-toast dd-handoff-notice" data-testid="dd-handoff-notice">
-        <span role="status">{notice()}</span>
+    <Show when={panel.shown()}>
+      <div data-dd-panel={panel.phase()} inert={panel.leaving()} class="dd-capture-toast dd-handoff-notice" data-testid="dd-handoff-notice">
+        <span role="status">{panel.value()}</span>
         <button type="button" class="dd-capture-toast-close" aria-label="关闭弹幕机定位提示" onClick={clearNotice}>
           <X size={14} />
         </button>

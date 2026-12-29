@@ -1,3 +1,4 @@
+import { createPanelContent, createPanelPresence } from './panel-presence.ts'
 import { receiptKind, ReceiptIcon } from './ComposerFlight.tsx'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 import { Gift, Repeat, Send, Smile, Square, SuperChatIcon, X } from './icons.tsx'
@@ -133,12 +134,40 @@ export function DanmakuComposer(props: ComposerProps) {
     if (showStrip()) return 'strip'
   }
 
+  // Unmount the live controls immediately, especially payment confirmations.
+  // Only the measured glass surface may outlive a closed panel. It never
+  // contains a draft or participates in the focus-bar layout.
+  const barPresence = createPanelPresence(() => Boolean(activePanel()))
+  const currentTool = () => props.open && tab() !== 'none' ? tab() : undefined
+  const toolPresence = createPanelContent(currentTool)
+  let barSize: { width: string; height: string } | undefined
+  let toolSize: { width: string; height: string } | undefined
+
+  createEffect(currentTool, tool => {
+    const panel = panelRef?.querySelector<HTMLElement>('.composer-popover')
+    if (!tool || !panel) return
+    toolSize = undefined
+    const opener = tool === 'gift' ? giftToggleRef : tool === 'superchat' ? scToggleRef
+      : tool === 'emotes' ? emotesToggleRef : wheelToggleRef
+    const observer = new ResizeObserver(() => {
+      toolSize = { width: panel.offsetWidth + 'px', height: panel.offsetHeight + 'px' }
+      if (!opener) return
+      const button = opener.getBoundingClientRect()
+      const offset = button.left + button.width / 2 - panel.getBoundingClientRect().left
+      panel.style.transformOrigin = Math.min(panel.offsetWidth, Math.max(0, offset)) + 'px bottom'
+    })
+    observer.observe(panel)
+    return () => observer.disconnect()
+  })
+
   createEffect(activePanel, mode => {
     const panel = panelRef
     const wall = panel?.parentElement
     if (!mode || !panel || !wall) return
+    barSize = undefined
     const observer = new ResizeObserver(() => {
-      wall.style.setProperty('--composer-height', panel.offsetHeight + 'px')
+      barSize = { width: panel.offsetWidth + 'px', height: panel.offsetHeight + 'px' }
+      wall.style.setProperty('--composer-height', barSize.height)
     })
     observer.observe(panel)
     return () => {
@@ -353,6 +382,9 @@ export function DanmakuComposer(props: ComposerProps) {
 
   return (
     <Show when={props.rooms.length > 0}>
+      <Show when={barPresence.shown() && barPresence.leaving() && barSize}>
+        <span class="danmaku-composer composer-surface-exit" aria-hidden="true" inert style={barSize} />
+      </Show>
       <Switch>
         <Match when={showStrip()}>
           <div
@@ -471,6 +503,15 @@ export function DanmakuComposer(props: ComposerProps) {
                 )}
               </Show>
 
+              <Show when={toolPresence.leaving() && toolPresence.value() && toolSize}>
+                <span
+                  class="composer-surface-exit"
+                  data-tool={toolPresence.value()}
+                  aria-hidden="true"
+                  inert
+                  style={toolSize}
+                />
+              </Show>
               <Show when={tab() === 'emotes'}>
                 <EmoteMiniPopover
                   roomName={roomName(targetBiliId())}

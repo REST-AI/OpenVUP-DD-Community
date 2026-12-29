@@ -61,13 +61,14 @@ export function useNavigation(deps: {
     try { localStorage.setItem(tutorialSeenKey, '1') } catch { /* This session can still dismiss the tip. */ }
   }
 
-  function recordAddOpener(opener?: HTMLElement | null, event?: MouseEvent) {
+  function recordAddOpener(opener?: HTMLElement | null, event?: MouseEvent, origin?: DOMRect) {
+    dialogRefs.addOrigin = origin
     dialogRefs.addOpenerEl = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
     setAddOpenSource(classifyAddOpenSource(event))
   }
 
-  function openAddFrom(opener?: HTMLElement | null, event?: MouseEvent) {
-    recordAddOpener(opener, event)
+  function openAddFrom(opener?: HTMLElement | null, event?: MouseEvent, origin?: DOMRect) {
+    recordAddOpener(opener, event, origin)
     setShowAdd(true)
   }
 
@@ -87,7 +88,8 @@ export function useNavigation(deps: {
     setShowFeedback(true)
   }
 
-  function openAutoJoin(opener?: HTMLElement | null) {
+  function openAutoJoin(opener?: HTMLElement | null, origin?: DOMRect) {
+    dialogRefs.autoJoinOrigin = origin
     dialogRefs.autoJoinOpenerEl = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
     setShowAutoJoin(true)
   }
@@ -366,7 +368,7 @@ export function useNavigation(deps: {
       if (target instanceof Element && target.closest('.dd-choice[aria-expanded="true"], .dd-choice-menu, .dd-palette')) return
 
       if (!event.metaKey && !event.ctrlKey && !event.altKey &&
-        document.querySelector('.desktop-account-panel, .studio-marker-popover, .dual-focus-menu')) return
+        document.querySelector(':is(.desktop-account-panel, .studio-marker-popover, .dual-focus-menu):not([inert])')) return
 
       // Keep unmodified keys in the open menu. Chords such as Ctrl/Cmd+K
       // still go through the existing menu dismissal and focus handling.

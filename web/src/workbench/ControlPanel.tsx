@@ -34,6 +34,7 @@ import { CollaborationGroups } from '../CollaborationGroups.tsx'
 import { maxLiveRooms, parseRoomIds } from '../live-danmaku.ts'
 import { describeRoomOrigin } from '../SourcesPanel.tsx'
 import { parseComposerFollowMode } from '../danmaku-wheel.ts'
+import { createViewMotion } from '../view-motion.ts'
 import { SIDEBAR_TABS } from '../shell-controls.ts'
 import { GIFT_THRESHOLD_OPTIONS, parseGiftOverlayThreshold } from '../gift-display.ts'
 import { fixtureBase, roomLimit } from './room-sources.ts'
@@ -116,6 +117,11 @@ export function ControlPanel(props: {
     if (overlayGroup()) return '显示联动弹幕'
     return !danmakuRoom() && activePinned().length > 1 ? '各主画面显示本房间弹幕' : '显示当前直播间弹幕'
   })
+
+  createViewMotion(
+    () => SIDEBAR_TABS.findIndex(item => item.id === sidebarTab()),
+    () => showControls() ? controlsRefs.controlsEl?.querySelector<HTMLElement>('.sidebar-tab-panel:not([hidden])') : null,
+  )
 
   function moveTab(event: KeyboardEvent, current: number) {
     if (event.ctrlKey || event.metaKey || event.altKey) return

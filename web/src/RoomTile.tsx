@@ -816,7 +816,7 @@ export function RoomTile(props: Props) {
             </Show>
           </div>
         </Show>
-        <Show when={!props.inStudio && props.pulse && props.onInspectPulse && props.onDismissPulse}>
+        <Show when={!props.inStudio && props.onInspectPulse && props.onDismissPulse}>
           <RoomPulseBadge
             pulse={props.pulse}
             roomName={props.room.name}

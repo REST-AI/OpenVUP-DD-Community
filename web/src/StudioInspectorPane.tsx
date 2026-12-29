@@ -1,3 +1,5 @@
+import { createViewMotion } from './view-motion.ts'
+import { createPanelContent } from './panel-presence.ts'
 import { HandoffButton } from './DanmakuHandoff.tsx'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { setupForRoom } from './danmaku-setup.ts'
@@ -99,6 +101,14 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
     headerStatusText, handleCopy,
   } = useStudioInspector(props)
 
+  let inspector: HTMLElement | undefined
+  const drawer = createPanelContent(() => props.inspectedUid)
+  const contextBanner = createPanelContent(() => props.contextAnchor)
+  createViewMotion(tabIndex, () => inspector?.querySelector<HTMLElement>(
+    ':scope > :is(.studio-clip-tab-host:not([hidden]), .studio-events-list, .studio-nonbili-state, .studio-stats-panel)',
+  ))
+  createViewMotion(() => Number(rankMode() === 'chat'), () => inspector?.querySelector<HTMLElement>('.studio-rank-list'))
+
   const identitySettings = createMemo(() => setupForRoom(props.setup, biliId()))
   const reading = useReadingWindow(foldedItems, item => item.key, () => JSON.stringify([
     props.room.id, props.contextAnchor, tab(), filterText(), foldFreeGifts(), focusCategory(), focusMinAmount(),
@@ -106,6 +116,7 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
 
   return (
     <aside
+      ref={inspector}
       class={['studio-inspector', { 'is-loading': isAsyncLoading() }]}
       style={{ '--studio-amb-rgb': ambientRgb() }}
       aria-label="工坊事件流与人员检视器"
@@ -265,9 +276,10 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
       </Show>
 
       <Show when={tab() !== 'clip'}>
-      <Show when={props.contextAnchor}>
+      <Show when={contextBanner.value()}>
         {anchor => (
-          <div class="studio-context-banner" role="status" data-testid="studio-context-banner">
+          <div class="studio-context-banner" role="status" data-testid="studio-context-banner"
+            data-dd-panel={contextBanner.phase()} inert={contextBanner.leaving()}>
             <div class="studio-context-info">
               <strong>
                 {contextLoading()
@@ -820,9 +832,10 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
       </Show>
       </Show>
 
-      <Show when={props.inspectedUid}>
+      <Show when={drawer.value()}>
         {uid => (
-          <div class="studio-uid-drawer" data-testid="studio-uid-drawer">
+          <div class="studio-uid-drawer" data-testid="studio-uid-drawer"
+            data-dd-panel={drawer.phase()} inert={drawer.leaving()}>
             <UidFootprintPanel
               uid={uid()}
               compact

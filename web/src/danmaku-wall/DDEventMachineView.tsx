@@ -1,3 +1,5 @@
+import { createPanelContent } from '../panel-presence.ts'
+import { createViewMotion } from '../view-motion.ts'
 import { HandoffButton } from '../DanmakuHandoff.tsx'
 import { createMemo, For, onSettled, Show } from 'solid-js'
 import { setupForRoom } from '../danmaku-setup.ts'
@@ -48,6 +50,13 @@ export function DDEventMachineView(props: DDEventMachineProps) {
     setContextAnchor, contextData, contextLoading, remoteTotal, searching, copiedKey, setCopiedKey,
     keys, pausedNewCount, hasRemoteQuery, foldedEvents, highValueSwimlane,
   } = useEventStream(props)
+
+  let inspector: HTMLElement | undefined
+  let timeline: HTMLOListElement | undefined
+  const contextBanner = createPanelContent(contextAnchor)
+  createViewMotion(() => Number(rightTab() === 'markers'), () =>
+    inspector?.querySelector<HTMLElement>(':scope > :is(.dd-markers-box, .uid-footprint-panel)'))
+  createViewMotion(() => categoryFilters.findIndex(item => item.id === category()), () => timeline)
 
   const reading = useReadingWindow(foldedEvents, item => item.key, () => JSON.stringify([
     props.filter, props.paused, contextAnchor(), category(), query(), minAmount(), foldFreeGifts(),
@@ -580,11 +589,12 @@ export function DDEventMachineView(props: DDEventMachineProps) {
           </button>
         </Show>
 
-        <Show when={contextAnchor()}>
+        <Show when={contextBanner.value()}>
           {anchor => {
             const room = createMemo(() => props.roomMap.get(anchor().roomId))
             return (
-              <div class="studio-context-banner" role="status" data-testid="machine-context-banner">
+              <div class="studio-context-banner" role="status" data-testid="machine-context-banner"
+                data-dd-panel={contextBanner.phase()} inert={contextBanner.leaving()}>
                 <div class="studio-context-info">
                   <strong>
                     {contextLoading()
@@ -620,7 +630,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
           </div>
         </Show>
 
-        <ol class="dd-machine-timeline" aria-label="DD 结构化事件流" data-testid="dd-machine-timeline" onScroll={reading.onScroll}>
+        <ol ref={timeline} class="dd-machine-timeline" aria-label="DD 结构化事件流" data-testid="dd-machine-timeline" onScroll={reading.onScroll}>
           <ReadingNotice count={reading.pending()} resume={reading.resume} testId="dd-machine-scroll-freeze-pill" />
           <For
             each={reading.rows()}
@@ -818,7 +828,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
       </section>
 
       {/* Right Column: Persistent UID Cross-Room Footprint & Timeline Markers Box */}
-      <aside class="dd-machine-inspector" aria-label="人员跨房画像与高光打点箱" data-testid="dd-machine-inspector">
+      <aside ref={inspector} class="dd-machine-inspector" aria-label="人员跨房画像与高光打点箱" data-testid="dd-machine-inspector">
         <div class="dd-inspector-tabs" role="tablist">
           <button
             type="button"

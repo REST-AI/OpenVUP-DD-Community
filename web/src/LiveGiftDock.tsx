@@ -1,3 +1,4 @@
+import { createPanelContent } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DDEvent } from './dd-events.ts'
 import type { RoomLabels } from './DanmakuFlow.tsx'
@@ -63,6 +64,7 @@ export function LiveGiftDock(props: {
     },
   )
 
+  const dock = createPanelContent(() => props.visible && slots().length ? slots() : undefined)
   const showRoomOrigin = createMemo(() =>
     (!props.filterRoomId || Boolean(props.collaborationRoomIds)) && props.labels.size > 1,
   )
@@ -83,16 +85,18 @@ export function LiveGiftDock(props: {
   }
 
   return (
-    <Show when={props.visible && slots().length > 0}>
+    <Show when={dock.shown()}>
       <section
         class={['live-gift-dock', { 'is-compact': Boolean(props.compact) }]}
         aria-label="画面礼物提示"
         data-testid="live-gift-dock"
+        data-dock-phase={dock.phase()}
+        inert={dock.leaving()}
         data-compact={props.compact ? 'true' : undefined}
         onPointerDown={event => event.stopPropagation()}
       >
         <div class="live-gift-dock-list" role="list">
-          <For each={slots()} keyed={group => group.key}>
+          <For each={dock.value() ?? []} keyed={group => group.key}>
             {group => {
               const key = untrack(group).key
               const room = createMemo(() => props.labels.get(group().roomId))

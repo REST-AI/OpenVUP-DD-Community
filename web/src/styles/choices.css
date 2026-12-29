@@ -96,7 +96,6 @@
   box-shadow: var(--composer-pop-ring);
   user-select: none;
   -webkit-user-select: none;
-  animation: composer-pop-in 180ms var(--grab-ease) both;
 }
 .dd-choice-item {
   position: relative;

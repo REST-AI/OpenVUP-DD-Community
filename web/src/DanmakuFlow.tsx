@@ -1,3 +1,4 @@
+import { createPanelContent } from './panel-presence.ts'
 import type { OwnReceipt } from './danmaku-entry.ts'
 import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
 import { copyText } from './clipboard.ts'
@@ -89,6 +90,8 @@ function DanmakuTracks(props: FlowProps) {
   const [skipped, setSkipped] = createSignal(0)
   const [hovered, setHovered] = createSignal<FloatingTarget | null>(null)
   const [inspected, setInspected] = createSignal<FloatingTarget | null>(null)
+  const hoverPanel = createPanelContent(() => inspected() ? undefined : hovered() ?? undefined)
+  const details = createPanelContent(() => inspected() ?? undefined)
   const [copiedField, setCopiedField] = createSignal<'' | 'text' | 'uid'>('')
   let previousTotal: number | undefined
   let previousGiftTotal: number | undefined
@@ -440,11 +443,11 @@ function DanmakuTracks(props: FlowProps) {
         onClick={handleFlowClick}
       />
 
-      <Show when={hovered() && !inspected() ? hovered() : undefined}>
+      <Show when={hoverPanel.value()}>
         {target => (
           <div
             ref={el => { hoverBarEl = el }}
-            class="danmaku-hover-bar"
+            class="danmaku-hover-bar" data-dd-panel={hoverPanel.phase()} inert={hoverPanel.leaving()}
             data-testid="danmaku-hover-bar"
             style={{ left: `${target().x}px`, top: `${target().y}px` }}
             onPointerEnter={() => {
@@ -493,14 +496,14 @@ function DanmakuTracks(props: FlowProps) {
         )}
       </Show>
 
-      <Show when={inspected()}>
+      <Show when={details.value()}>
         {target => {
           const msg = () => target().item.message
           const room = () => target().item.room
           return (
             <div
               ref={el => { inspectCardEl = el }}
-              class="danmaku-inspect-card"
+              class="danmaku-inspect-card" data-dd-panel={details.phase()} inert={details.leaving()}
               role="dialog"
               aria-label="弹幕详情"
               data-testid="danmaku-inspect-card"

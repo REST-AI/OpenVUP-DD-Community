@@ -1,0 +1,36 @@
+.studio-tl-hover-card,
+.studio-marker-popover,
+.studio-uid-drawer {
+  --dd-panel-y: 6px;
+}
+
+/* Studio's live picture stays mounted. Only the arriving replay surface,
+   transport controls and PiP handles ease in on a mode change. */
+@media (prefers-reduced-motion: no-preference) {
+  .wall:not([data-studio-motion]) > .studio-timeline-bar,
+  .studio-clip-scrubber,
+  .studio-live-pip-pill,
+  .studio-live-pip-chrome,
+  .clip-replay-pane,
+  .clip-angle-strip {
+    transition: opacity 150ms var(--grab-ease), translate 165ms var(--grab-ease);
+  }
+
+  @starting-style {
+    .studio-clip-scrubber,
+    .studio-live-pip-pill,
+    .clip-angle-strip {
+      opacity: 0;
+      translate: 0 6px;
+    }
+
+    .wall:not([data-studio-motion]) > .studio-timeline-bar,
+    .studio-live-pip-chrome {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+
+    .clip-replay-pane { opacity: .55; }
+    .clip-replay-viewport.is-dual .is-compare { translate: 8px 0; }
+  }
+}

@@ -810,8 +810,9 @@ async function expectWheelAction(button: Locator) {
 // entrance animation, never the dock, focus controls or page scroll.
 async function watchComposer(page: Page) {
   await expect(page.locator('.wall[data-controls-animating="true"]')).toHaveCount(0)
+  await expect(page.locator('.danmaku-composer:not(.composer-surface-exit)')).toBeVisible()
   const monitor = await page.evaluateHandle(async () => {
-    const dock = document.querySelector('.danmaku-composer')!
+    const dock = document.querySelector('.danmaku-composer:not(.composer-surface-exit)')!
     const island = document.querySelector('.focus-stage-bar, .dual-focus')
     await Promise.all([dock, island].flatMap(el => el?.getAnimations().map(a => a.finished) ?? []))
     const input = dock.querySelector('.composer-input-wrap')!

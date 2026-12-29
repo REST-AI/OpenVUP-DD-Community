@@ -352,9 +352,7 @@
   transform-origin: bottom left;
 }
 
-.composer-room-popover.is-open {
-  animation: composer-pop-in 200ms var(--grab-ease) both;
-}
+.composer-room-popover { --dd-panel-y: 6px; }
 
 .composer-room-follow-strip {
   display: flex;
@@ -839,7 +837,7 @@
 }
 
 /* The room menu opens from inside the dock and can coexist with a tool. */
-.danmaku-composer:has(.composer-room-popover) .composer-status {
+.danmaku-composer:has(.composer-room-popover[data-dd-panel="open"]) .composer-status {
   margin-bottom: auto;
 }
 
@@ -1392,4 +1390,45 @@
 @keyframes composer-stamp { from { opacity: 0; transform: scale(.86); } }
 @media (prefers-reduced-motion: reduce) {
   .composer-flight { display: none; }
+}
+
+/* The retiring surface is empty and out of flow. The active composer and
+   the payment controls always keep their original lifetime. */
+.composer-surface-exit {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  background: var(--composer-pop-bg);
+  border-radius: 18px;
+  transform-origin: bottom center;
+}
+.composer-overlays > .composer-surface-exit {
+  bottom: 0;
+  left: 0;
+  max-width: 100%;
+  transform-origin: bottom right;
+  pointer-events: none;
+}
+.composer-surface-exit:is([data-tool="gift"], [data-tool="superchat"]) {
+  left: auto;
+  right: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-surface-exit {
+    display: block;
+    animation: composer-surface-away 130ms ease-out both;
+  }
+  .wheel-bank-pane, .wheel-run-pane, .emote-packs-scroll, .composer-status {
+    transition: translate 155ms var(--snappy-ease), opacity 130ms ease-out;
+  }
+  @starting-style {
+    .wheel-bank-pane { translate: 7px 0; opacity: .4; }
+    .wheel-run-pane { translate: -7px 0; opacity: .4; }
+    .emote-packs-scroll, .danmaku-composer .composer-status { translate: 0 4px; opacity: 0; }
+  }
+}
+@keyframes composer-surface-away {
+  from { opacity: .45; }
+  to { opacity: 0; translate: 0 7px; scale: .975; }
 }

@@ -48,11 +48,12 @@ function DvrVideoSurface(props: {
         instance.attachMedia(el)
         instance.on(Hls.Events.MEDIA_ATTACHED, () => instance.loadSource(url))
         instance.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (hls !== instance || !videoEl?.isConnected) return
           setMediaState('ready')
           if (props.isPlaying) void el.play().catch(() => {})
         })
         instance.on(Hls.Events.ERROR, (_ev, data) => {
-          if (data.fatal) setMediaState('error')
+          if (hls === instance && videoEl && data.fatal) setMediaState('error')
         })
       } else {
         el.src = url
@@ -107,18 +108,23 @@ function DvrVideoSurface(props: {
   )
 
   onCleanup(() => {
+    // A final decoder event can arrive after the replay has returned to
+    // live and the owner has cleared its selection and source.
+    videoEl = undefined
     hls?.destroy()
     hls = undefined
   })
 
   function handleTimeUpdate() {
     const el = videoEl
-    if (!el || !props.isPrimary || !props.onPlayheadAdvance) return
-    const wallMs = props.source.bufferStartMs + el.currentTime * 1000
+    if (!el?.isConnected || !props.isPrimary || !props.onPlayheadAdvance) return
+    const source = props.source
+    if (!source) return
+    const wallMs = source.bufferStartMs + el.currentTime * 1000
     if (!Number.isFinite(wallMs)) return
     if (wallMs >= props.outMs) {
       if (props.loopSelection) {
-        const backSec = Math.max(0, (props.inMs - props.source.bufferStartMs) / 1000)
+        const backSec = Math.max(0, (props.inMs - source.bufferStartMs) / 1000)
         try {
           el.currentTime = backSec
         } catch {
@@ -145,9 +151,9 @@ function DvrVideoSurface(props: {
       preload="auto"
       muted={props.muted}
       onLoadedMetadata={() => {
-        setMediaState('ready')
         const el = videoEl
-        if (!el) return
+        if (!el?.isConnected || !props.source) return
+        setMediaState('ready')
         const targetSec = Math.max(0, (props.playheadMs - props.source.bufferStartMs) / 1000)
         if (Number.isFinite(el.duration) && el.duration > 0) {
           try {
@@ -159,7 +165,7 @@ function DvrVideoSurface(props: {
         if (props.isPlaying) void el.play().catch(() => {})
       }}
       onTimeUpdate={handleTimeUpdate}
-      onError={() => setMediaState('error')}
+      onError={() => { if (videoEl?.isConnected) setMediaState('error') }}
       data-media-state={mediaState()}
     />
   )

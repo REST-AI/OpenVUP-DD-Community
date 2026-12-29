@@ -1,3 +1,4 @@
+import { createPanelContent } from './panel-presence.ts'
 import type { OwnReceipt } from './danmaku-entry.ts'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { Portal } from '@solidjs/web'
@@ -145,6 +146,14 @@ export function LiveOverlay(props: {
       const phase = state()?.phase
       return phase === 'retrying' || phase === 'unavailable' ? phase : undefined
     })
+    const warning = createPanelContent(() => {
+      const phase = props.settings.overlay && statusPhase()
+      return phase ? { phase, reason: state()?.reason } : undefined
+    })
+    const giftDock = createPanelContent(() =>
+      props.giftOverlayVisible && props.giftOverlayThreshold && props.giftOverlayThreshold !== 'off'
+        ? props.giftOverlayThreshold : undefined,
+    )
     const dockEvents = createMemo<readonly DDEvent[]>(() => {
       if (isGroup()) return props.giftEvents ?? []
       if (layerProps.roomId && props.giftEventsByRoom) return props.giftEventsByRoom[layerProps.roomId] ?? []
@@ -188,7 +197,7 @@ export function LiveOverlay(props: {
             />
           </Show>
         </Show>
-        <Show when={props.giftOverlayVisible && props.giftOverlayThreshold && props.giftOverlayThreshold !== 'off'
+        <Show when={giftDock.shown()
           && (!layerProps.roomId || props.giftFocusRoomIds?.has(layerProps.roomId))}>
           <LiveGiftDock
             events={dockEvents()}
@@ -196,8 +205,8 @@ export function LiveOverlay(props: {
             labels={props.labels}
             filterRoomId={isGroup() ? undefined : layerProps.roomId}
             collaborationRoomIds={groupRoomIds()}
-            threshold={props.giftOverlayThreshold!}
-            visible={Boolean(props.giftOverlayVisible)}
+            threshold={giftDock.value()!}
+            visible={!giftDock.leaving()}
             compact={compactDock()}
             hasRoomPulse={layerProps.roomId ? props.hasRoomPulse?.(layerProps.roomId) : undefined}
             currentAccountUid={props.currentAccountUid}
@@ -206,11 +215,12 @@ export function LiveOverlay(props: {
             onHide={props.onHideGifts}
           />
         </Show>
-        <Show when={props.settings.overlay ? statusPhase() : undefined}>
-          {phase => (
-            <div class={'danmaku-layer-status is-' + phase()} role="status">
-              {phase() === 'retrying' ? '弹幕重连中' : '弹幕暂不可用'}
-              {state()?.reason ? ' · ' + state()!.reason : ''}
+        <Show when={warning.value()}>
+          {message => (
+            <div class={'danmaku-layer-status is-' + message().phase} role="status"
+              data-dd-panel={warning.phase()} inert={warning.leaving()}>
+              {message().phase === 'retrying' ? '弹幕重连中' : '弹幕暂不可用'}
+              {message().reason ? ' · ' + message().reason : ''}
             </div>
           )}
         </Show>
@@ -286,6 +296,7 @@ export function liveTransitions(
 
 export function LiveAlerts(props: { watched: DanmakuSetup['watched'] }) {
   const [alerts, setAlerts] = createSignal<Alert[]>([])
+  const panel = createPanelContent(() => alerts().length ? alerts() : undefined)
   const previous = new Map<string, boolean>()
   let sequence = 0
   // Each poll is at least 30s apart, so a burst can share one expiry.
@@ -326,9 +337,9 @@ export function LiveAlerts(props: { watched: DanmakuSetup['watched'] }) {
 
   return (
     <div class="live-alerts" role="status" aria-live="polite">
-      <For each={alerts()} keyed={alert => alert.id}>
+      <For each={panel.value() ?? []} keyed={alert => alert.id}>
         {alert => (
-          <div>
+          <div data-dd-panel={panel.phase()} inert={panel.leaving()}>
             <span>{alert().text}</span>
             <button
               type="button"

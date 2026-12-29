@@ -1,3 +1,4 @@
+import { createDialogSession } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, Match, Show, Switch } from 'solid-js'
 import type { DialogController, DialogFinalFocus, DialogInitialFocus } from '@ui-sdk/solid/dialog'
 import { Modal } from './Modal.tsx'
@@ -45,6 +46,7 @@ export function AddRoomModal(props: {
   onDismiss: () => void
   initialFocus?: DialogInitialFocus | 'close'
   finalFocus?: DialogFinalFocus
+  motionOrigin?: () => DOMRect | null | undefined
   autoFocusAddress?: boolean
   suppressInitialFocus?: boolean
   onFocusInteraction?: () => void
@@ -52,13 +54,14 @@ export function AddRoomModal(props: {
   syncing?: boolean
   lastSyncedAt?: number
   autoJoinCount?: number
-  onOpenAutoJoin?: () => void
+  onOpenAutoJoin?: (button: HTMLButtonElement) => void
   desktopAccount?: DesktopAccountPickerState
   known: readonly Anchor[]
   onSync: () => void
   login?: string
   agentEnabled?: boolean
 }) {
+  const session = createDialogSession(() => props.open)
   const [loadedForm, setLoadedForm] = createSignal<LoadedForm | null>(
     cachedAddRoomForm ? { component: cachedAddRoomForm } : null,
   )
@@ -68,7 +71,7 @@ export function AddRoomModal(props: {
   const agentEnabled = createMemo(() => props.agentEnabled ?? false)
   // Re-reads module cache synchronously when `open` flips true after `preloadAddRoomForm()`.
   const formComponent = createMemo<AddRoomFormComponent | null>(() =>
-    props.open ? (loadedForm()?.component ?? cachedAddRoomForm) : null,
+    session() ? (loadedForm()?.component ?? cachedAddRoomForm) : null,
   )
 
   createEffect(
@@ -111,17 +114,19 @@ export function AddRoomModal(props: {
       onDismiss={props.onDismiss}
       initialFocus={props.initialFocus}
       finalFocus={props.finalFocus}
+      motionOrigin={props.motionOrigin}
       suppressInitialFocus={props.suppressInitialFocus}
       onFocusInteraction={props.onFocusInteraction}
       agentHidden={!agentEnabled()}
       agentCapability="add-source.dialog"
       agentCloseAction="close"
     >
-      <Show when={props.open}>
+      <Show when={session()} keyed>
         <Switch fallback={<p class="add-room-loading" role="status">正在载入直播源表单…</p>}>
           <Match when={formComponent()} keyed>
             {Form => (
               <Form
+                active={props.open}
                 onAdd={props.onAdd}
                 onAddBatch={props.onAddBatch}
                 onDismiss={props.onDismiss}

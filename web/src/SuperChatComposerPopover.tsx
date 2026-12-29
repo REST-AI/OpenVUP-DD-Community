@@ -23,7 +23,7 @@ import {
   type SuperChatDraftEntry,
 } from './commerce-client.ts'
 import { superChatOrders } from './commerce-orders.ts'
-import { CommerceConfirmationTarget, CommerceOrderLink, CommerceTargetRail, orderReference } from './CommerceTargetRail.tsx'
+import { CommerceConfirmationTarget, CommerceOrderLink, CommerceTargetRail, orderReference, restoreCommerceFocus } from './CommerceTargetRail.tsx'
 import { useCommerceContext, useConfirmationGuard, type CommercePanelProps, type ConfirmationIdentity } from './use-commerce-context.ts'
 
 export function SuperChatComposerPopover(props: CommercePanelProps) {
@@ -447,6 +447,8 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
           >
             {snap => (
               <div
+                ref={restoreCommerceFocus}
+                tabindex={-1}
                 class={['commerce-confirm-bar', { 'is-stale': Boolean(staleConfirmReason()) }]}
                 role="region"
                 aria-label="发送醒目留言前核对"
@@ -485,7 +487,11 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
                     type="button"
                     class="quiet-button"
                     disabled={submitting()}
-                    onClick={() => { setConfirmSnapshot(null); setPendingRequestId(null) }}
+                    onClick={() => {
+                      setConfirmSnapshot(null)
+                      setPendingRequestId(null)
+                      restoreCommerceFocus(textareaRef)
+                    }}
                   >
                     返回修改
                   </button>

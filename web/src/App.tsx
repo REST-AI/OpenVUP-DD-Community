@@ -1,3 +1,4 @@
+import { createDialogSession, createPanelContent } from './panel-presence.ts'
 import { HandoffNotice } from './DanmakuHandoff.tsx'
 import { createEffect, createMemo, For, lazy, Loading, Show } from 'solid-js'
 import {
@@ -156,6 +157,11 @@ export function App() {
     const uid = desktopAccount.status()?.account?.uid ?? current?.uid
     return current && current.uid === uid ? current : { owner, uid }
   })
+  const librarySession = createDialogSession(clipper.libraryOpen)
+  const marker = createPanelContent(() => markerToast() || undefined)
+  const capture = createPanelContent(() => clipper.captureToast() || undefined)
+  const exported = createPanelContent(() => !clipper.libraryOpen() && clipper.jobNotice() || undefined)
+  const selection = createPanelContent(() => showFocusBar() ? selectedVisibleRooms() : undefined)
   const studioClipActive = createMemo(() =>
     Boolean(studioRoom())
     && clipper.subMode() === 'clip'
@@ -177,7 +183,7 @@ export function App() {
         light={appearance() === 'light'}
         focused={activePinned().length > 0 || layout() === 1}
       />
-      <Show when={clipper.libraryOpen()}><ClipLibrary clipper={clipper} /></Show>
+      <Show when={librarySession()} keyed><ClipLibrary clipper={clipper} /></Show>
       <WorkbenchHeader
         wallState={wallState}
         mediaSettings={mediaSettings}
@@ -210,25 +216,25 @@ export function App() {
           data-studio-submode={studioRoom() ? clipper.subMode() : undefined}
           aria-label="多画面观看区"
         >
-          <Show when={clipper.jobNotice() && !clipper.libraryOpen()}>
-            <div class="dd-capture-toast" role="status">
-              <span>{clipper.jobNotice()}</span>
-              <button type="button" class="dd-capture-toast-btn" onClick={() => {
+          <Show when={exported.shown()}>
+            <div class="dd-capture-toast" data-dd-panel={exported.phase()} inert={exported.leaving()} role="status">
+              <span>{exported.value()}</span>
+              <button type="button" class="dd-capture-toast-btn" onClick={event => {
+                clipper.openLibraryFrom(event.currentTarget)
                 clipper.setJobNotice('')
-                clipper.setLibraryOpen(true)
               }}>查看导出</button>
             </div>
           </Show>
-          <Show when={markerToast()}>
+          <Show when={marker.value()}>
             {msg => (
-              <div class="dd-marker-toast" role="status" data-testid="dd-marker-toast">
+              <div class="dd-marker-toast" data-dd-panel={marker.phase()} inert={marker.leaving()} role="status" data-testid="dd-marker-toast">
                 {msg()}
               </div>
             )}
           </Show>
-          <Show when={clipper.captureToast()}>
+          <Show when={capture.value()}>
             {toast => (
-              <div class="dd-capture-toast" role="status" data-testid="dd-capture-toast">
+              <div class="dd-capture-toast" data-dd-panel={capture.phase()} inert={capture.leaving()} role="status" data-testid="dd-capture-toast">
                 <span>{toast().message}</span>
                 <button
                   type="button"
@@ -355,10 +361,10 @@ export function App() {
               </div>
             )}
           >
-            <Show when={showFocusBar()}>
-              <div ref={el => { focusBar = el }} class="focus-stage-bar is-floating-island" role="region" aria-label="多选画面操作" data-testid="multi-focus-island">
+            <Show when={selection.shown()}>
+              <div ref={el => { focusBar = el }} class="focus-stage-bar is-floating-island" data-dd-panel={selection.phase()} inert={selection.leaving()} role="region" aria-label="多选画面操作" data-testid="multi-focus-island">
                 <div class="focus-bar-chips" role="list" aria-label="已多选画面">
-                  <For each={selectedVisibleRooms()} keyed={room => room.id}>
+                  <For each={selection.value() ?? []} keyed={room => room.id}>
                     {room => (
                       <span class="focus-chip" role="listitem">
                         <span class="focus-chip-label">{room().name}</span>

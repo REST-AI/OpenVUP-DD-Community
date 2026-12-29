@@ -1,3 +1,4 @@
+import { createViewMotion } from './view-motion.ts'
 import { HandoffNotice } from './DanmakuHandoff.tsx'
 import { createEffect, createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 import { AppMark, ArrowLeft, MessageSquare, Radio, Zap } from './icons.tsx'
@@ -67,6 +68,13 @@ export function DanmakuWall() {
   const [error, setError] = createSignal('')
   const [draft, setDraft] = createSignal(initialQueryRooms ? initialQueryRooms.join('\n') : '')
   const [mode, setMode] = createSignal<WallMode>(readInitialMode())
+  let app: HTMLDivElement | undefined
+  createViewMotion(
+    () => ['flow', 'list', 'events'].indexOf(mode()),
+    (current, previous) => app?.querySelector<HTMLElement>(
+      current === 2 || previous === 2 ? '.danmaku-workspace' : '.danmaku-main > :is(.danmaku-flow-shell, .danmaku-timeline)',
+    ),
+  )
   let classicMode: 'flow' | 'list' = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'list' : 'flow'
   function switchView() {
     const current = mode()
@@ -311,7 +319,7 @@ export function DanmakuWall() {
   )
 
   return (
-    <div class="app" data-agent-session-mode={access().mode}>
+    <div ref={app} class="app" data-agent-session-mode={access().mode}>
       <HandoffNotice />
       <header class="topbar">
         <div class="topbar-left">

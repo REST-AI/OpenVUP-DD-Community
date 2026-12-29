@@ -7,6 +7,8 @@ import { Check, ChevronRight, Focus, Layers, Link2, Minus, Plus } from './icons.
 import { maxLiveRooms } from './live-danmaku.ts'
 import { changeMembers, eligibleMembers, sameGroup, type CollaborationDraft, type MemberChange } from './collaboration.ts'
 import { attachCollaborationDrag, type DragPreview } from './collaboration-drag.ts'
+import { createPanelPresence } from './panel-presence.ts'
+import { createViewMotion } from './view-motion.ts'
 import { transitionAvatars } from './collaboration-motion.ts'
 
 export function CollaborationGroups(props: {
@@ -29,6 +31,9 @@ export function CollaborationGroups(props: {
   const [expanded, setExpanded] = createSignal('')
   const [note, setNote] = createSignal('')
   const [preview, setPreview] = createSignal<DragPreview | undefined>(undefined)
+  // The list, editor and confirmation share one slot. Keep the existing
+  // portrait motion and only animate a view change, not each membership edit.
+  createViewMotion(() => !draft() ? 0 : confirming() ? 2 : 1, () => root)
   const original = () => draft()?.original ?? null
   const groups = createMemo(() => props.identity ? props.groups : [])
   const grouped = createMemo(() => new Set(groups().flat()))
@@ -153,6 +158,7 @@ export function CollaborationGroups(props: {
     const description = () => p.ids.map(fullName).join('、')
     const live = createMemo(() => props.sources.filter(room => room.bili && p.ids.includes(room.bili.id)))
     const open = () => expanded() === key()
+    const membersPanel = createPanelPresence(open)
     return (
       <div role="listitem" class="collab-group">
         <div class="collab-glass collab-line">
@@ -176,8 +182,10 @@ export function CollaborationGroups(props: {
             </button>
           </Show>
         </div>
-        <Show when={open()}>
-          <For each={live()} keyed={room => room.id}>{room => props.renderRoom(room)}</For>
+        <Show when={membersPanel.shown()}>
+          <div class="collab-members" data-dd-panel={membersPanel.phase()} inert={membersPanel.leaving()}>
+            <For each={live()} keyed={room => room.id}>{room => props.renderRoom(room)}</For>
+          </div>
         </Show>
       </div>
     )

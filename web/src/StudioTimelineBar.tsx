@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
+import { createPanelContent, createPanelPresence } from './panel-presence.ts'
 import { copyText } from './clipboard.ts'
 import { shortcutLabels, type DDEnergyBucket, type DDEvent, type DDTimelineMarker } from './dd-events.ts'
 import { Bookmark, Scissors, Trash2 } from './icons.tsx'
@@ -40,6 +41,7 @@ export function StudioTimelineBar(props: {
   const [hoverIdx, setHoverIdx] = createSignal<number | undefined>(undefined)
   const [scrubPct, setScrubPct] = createSignal(0)
   const [popoverOpen, setPopoverOpen] = createSignal(false)
+  const markerList = createPanelPresence(popoverOpen)
   const [pinFlash, setPinFlash] = createSignal(false)
   const [markersCopied, setMarkersCopied] = createSignal(false)
 
@@ -107,7 +109,7 @@ export function StudioTimelineBar(props: {
     latestEnd: model().latestEnd,
   }))
 
-  const hoveredSlot = createMemo(() => {
+  const hoveredSlot = createPanelContent(() => {
     const idx = hoverIdx()
     return idx === undefined ? undefined : model().slots[idx]
   })
@@ -250,13 +252,15 @@ export function StudioTimelineBar(props: {
 
       {/* Center: Wave C (Micro-bars + Smooth Envelope) + Precision Needles + Hybrid Axis */}
       <div class="studio-tl-center">
-        <Show when={hoveredSlot()}>
+        <Show when={hoveredSlot.value()}>
           {slot => {
             const clampedLeft = () => Math.max(18, Math.min(82, scrubPct()))
             const preview = () => slot().preview
             return (
               <div
                 class="studio-tl-hover-card"
+                data-dd-panel={hoveredSlot.phase()}
+                inert={hoveredSlot.leaving()}
                 style={{ left: `${clampedLeft().toFixed(1)}%` }}
                 data-testid="studio-timeline-hover-card"
               >
@@ -462,8 +466,9 @@ export function StudioTimelineBar(props: {
           )}
         </Show>
 
-        <Show when={popoverOpen()}>
-          <div class="studio-marker-popover" data-testid="studio-marker-popover" role="dialog" aria-label="本场已钉锚点">
+        <Show when={markerList.shown()}>
+          <div class="studio-marker-popover" data-testid="studio-marker-popover" role="dialog" aria-label="本场已钉锚点"
+            data-dd-panel={markerList.phase()} inert={markerList.leaving()}>
             <div class="studio-mp-head">
               <span>本场已钉锚点 ({props.markers.length})</span>
               <button

@@ -40,13 +40,14 @@ function formatSyncTime(timestamp?: number) {
 }
 
 export function AnchorPicker(props: {
+  active: boolean
   value: string
   disabled: boolean
   followings: Followings
   syncing?: boolean
   lastSyncedAt?: number
   autoJoinCount?: number
-  onOpenAutoJoin?: () => void
+  onOpenAutoJoin?: (button: HTMLButtonElement) => void
   desktopAccount?: DesktopAccountPickerState
   known: readonly Anchor[]
   selectedIds?: ReadonlySet<string>
@@ -116,7 +117,7 @@ export function AnchorPicker(props: {
   const listOpen = createMemo(() => matches().length > 0 && !dismissed())
   const isBusySyncing = createMemo(() => Boolean(props.syncing) || props.followings?.status === 'loading')
 
-  useAnchorAvatars(matches, listOpen)
+  useAnchorAvatars(matches, () => props.active && listOpen())
 
   // Focus the search input once AddRoomForm finishes mounting (including after first lazy load),
   // without interfering with Dialog's captured opener restoration.
@@ -127,7 +128,7 @@ export function AnchorPicker(props: {
       const input = inputEl
       if (!input) return
       initialFocusAttempted = true
-      if (isDisabled || !autoFocusAddress()) return
+      if (!props.active || isDisabled || !autoFocusAddress()) return
       const dialog = input.closest('[role="dialog"]')
       const active = document.activeElement
       if (!active || active === document.body || active === dialog || dialog?.contains(active)) {
@@ -137,7 +138,7 @@ export function AnchorPicker(props: {
   )
 
   createEffect(
-    () => ({ query: query(), page: page(), attempt: attempt(), deferred: deferred() }),
+    () => ({ query: props.active ? query() : '', page: page(), attempt: attempt(), deferred: deferred() }),
     ({ query: currentQuery, page: currentPage, deferred: isDeferred }) => {
       if (!currentQuery || isDeferred) return
       const lifetime = new AbortController()
@@ -377,7 +378,7 @@ export function AnchorPicker(props: {
                         <button
                           class="quiet-button compact-btn anchor-autojoin-btn"
                           type="button"
-                          onClick={() => props.onOpenAutoJoin?.()}
+                          onClick={event => props.onOpenAutoJoin?.(event.currentTarget)}
                         >
                           <Bell size={12} aria-hidden="true" />
                           <span>开播自动加入</span>
@@ -461,7 +462,7 @@ export function AnchorPicker(props: {
                       <button
                         class="quiet-button compact-btn anchor-autojoin-btn"
                         type="button"
-                        onClick={() => props.onOpenAutoJoin?.()}
+                        onClick={event => props.onOpenAutoJoin?.(event.currentTarget)}
                       >
                         <Bell size={12} aria-hidden="true" />
                         <span>开播自动加入</span>

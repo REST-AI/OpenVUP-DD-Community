@@ -1,3 +1,4 @@
+import { createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 import { AlertTriangle, ArrowLeftRight, ChevronDown, Loader2, LogIn, LogOut, RefreshCw, Send, UserCheck } from './icons.tsx'
 import { getDesktopAccountBridge, isPendingDesktopPhase, type DesktopAccountStatus } from './desktop-account.ts'
@@ -22,6 +23,7 @@ export function DesktopAccountMenu(props: DesktopAccountUiProps) {
   const commerce = getDesktopAccountBridge()?.commerce
   const commerceNote = '打开礼物面板时会读取背包和电池余额，打开醒目留言面板时会读取余额。每笔消费都需在系统弹窗中单独确认。'
   const [open, setOpen] = createSignal(false)
+  const panel = createPanelPresence(open)
   let rootEl: HTMLDivElement | undefined
   let triggerEl: HTMLButtonElement | undefined
 
@@ -152,9 +154,10 @@ export function DesktopAccountMenu(props: DesktopAccountUiProps) {
           </Show>
         </button>
 
-        <Show when={open() && props.status}>
+        <Show when={panel.shown() && props.status}>
           {current => (
             <div
+              data-dd-panel={panel.phase()} inert={panel.leaving()}
               class="desktop-account-panel"
               role="region"
               aria-label="本机 B站账号"

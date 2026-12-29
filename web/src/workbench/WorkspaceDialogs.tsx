@@ -36,7 +36,7 @@ export function WorkspaceDialogs(props: {
   const { rooms } = props.wallState
   const { manualPans, mutes } = props.mediaSettings
   const {
-    addDialogController, showAdd, setShowAdd, addOpenSource, setAddOpenSource, setShowAutoJoin,
+    addDialogController, showAdd, setShowAdd, addOpenSource, setAddOpenSource, showAutoJoin, setShowAutoJoin,
     showSources, setShowSources, sourcesTab, showTutorial, setShowTutorial, showFeedback,
     setShowFeedback, applePlatform, setStudioInspectedUid, showSpotlight, setShowSpotlight,
     dialogRefs,
@@ -64,6 +64,7 @@ export function WorkspaceDialogs(props: {
       <AddRoomModal
         open={showAdd()}
         controller={addDialogController}
+        motionOrigin={() => dialogRefs.addOrigin}
         initialFocus={addOpenSource() === 'close' ? 'close' : undefined}
         autoFocusAddress={addOpenSource() !== 'close'}
         suppressInitialFocus={addOpenSource() === 'pointer'}
@@ -85,9 +86,10 @@ export function WorkspaceDialogs(props: {
         syncing={followingsSyncing()}
         lastSyncedAt={followingsSyncedAt()}
         autoJoinCount={autoJoinCount()}
-        onOpenAutoJoin={() => {
+        onOpenAutoJoin={button => {
+          const origin = button.getBoundingClientRect()
           closeAdd()
-          openAutoJoin(dialogRefs.topbarAddEl)
+          openAutoJoin(dialogRefs.topbarAddEl, origin)
         }}
         desktopAccount={desktopAccount.available ? {
           status: desktopAccount.status(),
@@ -135,9 +137,10 @@ export function WorkspaceDialogs(props: {
           updateSetup({ autoJoin, autoJoinReviewed: true })
         }}
         onSyncFollowings={syncFollowings}
-        onOpenAdd={() => {
+        onOpenAdd={button => {
+          const origin = button.getBoundingClientRect()
           setShowSources(false)
-          openAddFrom(dialogRefs.topbarAddEl)
+          openAddFrom(dialogRefs.topbarAddEl, undefined, origin)
         }}
         onFocusRoom={id => {
           focusRoomFromList(id)
@@ -150,6 +153,7 @@ export function WorkspaceDialogs(props: {
       />
       <AutoJoinModal
         open={reviewAutoJoin()}
+        motionOrigin={() => showAutoJoin() ? dialogRefs.autoJoinOrigin : null}
         anchors={followings()?.anchors ?? []}
         initial={setup().autoJoin}
         finalFocus={() => resolveModalFinalFocus(dialogRefs.autoJoinOpenerEl, [() => controlsRefs.sidebarToggleEl])}

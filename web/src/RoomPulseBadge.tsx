@@ -1,3 +1,4 @@
+import { createPanelContent } from './panel-presence.ts'
 import { createMemo, Show } from 'solid-js'
 import { formatPulseSummary, isBlindGift, type DDEvent, type DDRoomPulse } from './dd-events.ts'
 import { GiftIcon } from './GiftIcon.tsx'
@@ -11,9 +12,13 @@ export function RoomPulseBadge(props: {
   onInspect: (event: DDEvent) => void
   onDismiss: () => void
 }) {
-  const summary = createMemo(() => (props.pulse ? formatPulseSummary(props.pulse.event) : undefined))
+  const badgePanel = createPanelContent(() => props.pulse)
+  const summary = createMemo(() => {
+    const pulse = badgePanel.value()
+    return pulse && formatPulseSummary(pulse.event)
+  })
   const badge = createMemo(() => {
-    const event = props.pulse?.event
+    const event = badgePanel.value()?.event
     if (event?.kind !== 'gift') return summary()?.badge
     return formatGiftGroupCompactAmount({
       totalAmountRmb: event.amountRmb, totalFaceValueRmb: event.giftFaceValueRmb,
@@ -22,11 +27,13 @@ export function RoomPulseBadge(props: {
   })
 
   return (
-    <Show when={props.pulse}>
+    <Show when={badgePanel.value()}>
       {pulse => (
         <div
           class={`room-pulse-badge is-tier-${pulse().event.tier}`}
           data-testid="room-pulse-badge"
+          data-dd-panel={badgePanel.phase()}
+          inert={badgePanel.leaving()}
           data-pulse-tier={pulse().event.tier}
           data-kind={pulse().event.kind}
           onPointerDown={event => event.stopPropagation()}

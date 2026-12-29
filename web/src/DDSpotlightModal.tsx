@@ -1,3 +1,4 @@
+import { createDialogSession } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
 import { copyText } from './clipboard.ts'
@@ -53,6 +54,7 @@ export function DDSpotlightModal(props: {
 }) {
   let inputEl: HTMLInputElement | undefined
 
+  const session = createDialogSession(() => props.open)
   return (
     <Modal
       open={props.open}
@@ -63,8 +65,9 @@ export function DDSpotlightModal(props: {
       finalFocus={props.finalFocus}
       onDismiss={props.onDismiss}
     >
-      <Show when={props.open}>
+      <Show when={session()} keyed>
         <SpotlightBody
+          active={props.open}
           setInputRef={el => { inputEl = el }}
           apple={props.apple}
           rooms={props.rooms}
@@ -85,6 +88,7 @@ export function DDSpotlightModal(props: {
 }
 
 function SpotlightBody(props: {
+  active: boolean
   setInputRef: (el: HTMLInputElement) => void
   apple: boolean
   rooms: readonly Room[]
@@ -121,8 +125,9 @@ function SpotlightBody(props: {
   })
 
   createEffect(
-    () => query().trim(),
+    () => props.active ? query().trim() : undefined,
     q => {
+      if (q === undefined) return
       setActiveIndex(0)
       if (!q) {
         setSearchHits([])

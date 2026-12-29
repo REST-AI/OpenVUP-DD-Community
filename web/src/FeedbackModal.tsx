@@ -1,3 +1,4 @@
+import { createDialogSession, createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/solid/checkbox'
 import { DialogClose, type DialogFinalFocus } from '@ui-sdk/solid/dialog'
@@ -167,6 +168,7 @@ export function FeedbackModal(props: {
   const [copyNotice, setCopyNotice] = createSignal('')
 
   const [linkBarOpen, setLinkBarOpen] = createSignal(false)
+  const linkBar = createPanelPresence(linkBarOpen)
   const [linkUrl, setLinkUrl] = createSignal('')
   const [linkText, setLinkText] = createSignal('')
   const [linkError, setLinkError] = createSignal<string | null>(null)
@@ -568,6 +570,7 @@ export function FeedbackModal(props: {
     }
   }
 
+  const session = createDialogSession(() => props.open)
   return (
     <Modal
       open={props.open}
@@ -578,7 +581,7 @@ export function FeedbackModal(props: {
       initialFocus={() => (receipt() ? undefined : (titleInputEl?.isConnected ? titleInputEl : undefined))}
       finalFocus={props.finalFocus}
     >
-      <Show when={props.open}>
+      <Show when={session()} keyed>
         <span class="sr-only" role="status">{submitting() ? '提交中…' : ''}</span>
         <Show
           when={receipt()}
@@ -745,9 +748,11 @@ export function FeedbackModal(props: {
                     <span class="feedback-toolbar-hint">仅允许 B 站官方链接</span>
                   </div>
 
-                  <Show when={linkBarOpen()}>
+                  <Show when={linkBar.shown()}>
                     <div
                       class="feedback-link-bar"
+                      data-dd-panel={linkBar.phase()}
+                      inert={linkBar.leaving()}
                       role="region"
                       aria-label="插入链接"
                       onKeyDown={event => {

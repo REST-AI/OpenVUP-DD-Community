@@ -1,4 +1,6 @@
+import { createViewMotion } from '../view-motion.ts'
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createPanelContent } from '../panel-presence.ts'
 import { copyText } from '../clipboard.ts'
 import { GiftIcon } from '../GiftIcon.tsx'
 import { formatRmb, isFreeGift } from '../dd-events.ts'
@@ -56,6 +58,7 @@ function GiftListRow(props: {
   showSender: boolean
   compact: boolean
   inspected: boolean
+  retiring: boolean
   onToggleInspect: () => void
   onSelectRoom: (roomId: string) => void
 }) {
@@ -146,8 +149,9 @@ function GiftListRow(props: {
         </div>
       </div>
 
-      <Show when={props.inspected}>
-        <div class="danmaku-row-detail" role="region" aria-label="礼物详情" data-testid="danmaku-gift-detail">
+      <Show when={props.inspected || props.retiring}>
+        <div class="danmaku-row-detail" data-dd-panel={props.retiring ? 'closing' : 'open'}
+          inert={props.retiring} role="region" aria-label="礼物详情" data-testid="danmaku-gift-detail">
           <div class="danmaku-gift-detail-sections">
             <div class="danmaku-gift-detail-group">
               <span class="danmaku-gift-detail-label">事件事实</span>
@@ -226,10 +230,15 @@ function GiftListRow(props: {
 export function DanmakuWallGifts(props: DanmakuWallGiftsProps) {
   const { gifts } = createSolidFeedState(() => props.store)
   const [inspectedId, setInspectedId] = createSignal<string | undefined>(undefined)
+  const detail = createPanelContent(inspectedId)
   const [compactMode, setCompactMode] = createSignal(false)
 
-  const giftHistory = createMemo(() => (props.filter ? gifts().byRoom[props.filter] : gifts()))
   const [showFree, setShowFree] = createSignal(false)
+  let list: HTMLOListElement | undefined
+  createViewMotion(() => Number(compactMode()), () => list)
+  createViewMotion(() => Number(showFree()), () => list, 'Y')
+
+  const giftHistory = createMemo(() => (props.filter ? gifts().byRoom[props.filter] : gifts()))
   const groups = createMemo(() => {
     const watched = new Set(props.highlightUids)
     const history = giftHistory()
@@ -285,7 +294,7 @@ export function DanmakuWallGifts(props: DanmakuWallGiftsProps) {
           {showFree() ? '收起' : '展开'}降噪小礼 · {freeCount()} 组
         </button>
       </Show>
-      <ol class="danmaku-gifts-list" aria-label="实时礼物" data-testid="danmaku-gifts-list" onScroll={reading.onScroll}>
+      <ol ref={list} class="danmaku-gifts-list" aria-label="实时礼物" data-testid="danmaku-gifts-list" onScroll={reading.onScroll}>
         <ReadingNotice count={reading.pending()} resume={reading.resume} testId="danmaku-gift-freeze-pill" />
         <For
           each={reading.rows()}
@@ -307,6 +316,7 @@ export function DanmakuWallGifts(props: DanmakuWallGiftsProps) {
                 showSender={props.showSender}
                 compact={compactMode()}
                 inspected={inspectedId() === id}
+                retiring={detail.leaving() && detail.value() === id}
                 onToggleInspect={() => toggleInspect(id)}
                 onSelectRoom={roomId => props.onSelectRoom(roomId)}
               />

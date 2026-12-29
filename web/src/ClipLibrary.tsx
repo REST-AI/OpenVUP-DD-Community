@@ -24,7 +24,7 @@ export function ClipLibrary(props: { clipper: StudioClipper }) {
   const native = window.openvupDDClips
   let revision = 0
   async function run(operation: Operation, id?: string, index?: number) {
-    if (!native) return
+    if (!native || !props.clipper.libraryOpen()) return
     const change = operation === 'choose' || operation === 'reset'
     if (change) setBusy(true)
     if (operation !== 'list') setNotice('')
@@ -49,7 +49,7 @@ export function ClipLibrary(props: { clipper: StudioClipper }) {
   }
 
   return (
-    <Modal title="导出任务" onDismiss={() => props.clipper.setLibraryOpen(false)} initialFocus="close">
+    <Modal open={props.clipper.libraryOpen()} title="导出任务" onDismiss={() => props.clipper.setLibraryOpen(false)} initialFocus="close">
       <Show when={native}>
         <p style={{ 'overflow-wrap': 'anywhere', 'user-select': 'text' }}>保存到 {library()?.directory}</p>
         <div class="clip-job-actions">

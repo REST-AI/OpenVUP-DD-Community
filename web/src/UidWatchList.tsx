@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createViewMotion } from './view-motion.ts'
 import { AnchorAvatar, readCachedAvatar } from './AnchorAvatar.tsx'
 import { canReplaceHighlightUids, highlightLimitNotice, maxHighlightUids, parseHighlightUidInput, type RoomLabel } from './danmaku-setup.ts'
 import { MessageSquare, Plus, Star } from './icons.tsx'
@@ -22,7 +23,9 @@ export function UidWatchList(props: {
   const shown = createMemo(() => props.uids.slice(0, limit()))
   const hosts = createMemo(() => new Map([...props.labels.values()].filter(room => room.ownerUid)
     .map(room => [room.ownerUid, room])))
+  let root!: HTMLDivElement
   let editor: HTMLTextAreaElement | undefined
+  createViewMotion(() => Number(editing()), () => root, 'Y')
   let initial = ''
 
   function reset() {
@@ -104,7 +107,7 @@ export function UidWatchList(props: {
   }
 
   return (
-    <div class="danmaku-uid-editor">
+    <div ref={root} class="danmaku-uid-editor">
       <div class="danmaku-uid-editor-head">
         <strong><Star size={13} filled aria-hidden="true" />指定 UID 高亮</strong>
         <span class="danmaku-uid-count">全局 · {props.uids.length} 人</span>

@@ -1121,3 +1121,17 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Confirm and receipt replace one another immediately. Fade the new row
+   without shifting a button while it can accept a payment action. */
+.commerce-popover { transform-origin: bottom right; }
+@media (prefers-reduced-motion: no-preference) {
+  .gift-dock-footer, .sc-footer-row, .commerce-confirm-bar,
+  .commerce-receipt-bar, .sc-lifecycle-box, .gift-search-box {
+    transition: opacity 145ms ease-out;
+  }
+  @starting-style {
+    .gift-dock-footer, .sc-footer-row, .commerce-confirm-bar,
+    .commerce-receipt-bar, .sc-lifecycle-box, .gift-search-box { opacity: .52; }
+  }
+}

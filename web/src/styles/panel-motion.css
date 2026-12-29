@@ -1,0 +1,69 @@
+/* Individual translate/scale leave the SDK's position and fixed offsets alone. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog {
+    transition: translate 205ms var(--snappy-ease), scale 205ms var(--snappy-ease),
+                opacity 155ms ease-out;
+  }
+
+  .dialog[data-starting-style], .dialog[data-ending-style] {
+    translate: var(--dd-from-x, 0px) var(--dd-from-y, 10px);
+    scale: .965;
+    opacity: 0;
+  }
+
+  .dialog[data-ending-style] {
+    scale: .982;
+    transition-duration: 130ms;
+    transition-timing-function: ease-in;
+  }
+
+  .dialog-backdrop, .dialog::backdrop { transition: opacity 130ms ease-out; }
+  .dialog-backdrop:is([data-starting-style], [data-ending-style]),
+  .dialog:is([data-starting-style], [data-ending-style])::backdrop { opacity: 0; }
+
+  [data-dd-panel], .dd-choice-menu, .dd-palette {
+    transition: translate 165ms var(--snappy-ease), opacity 140ms ease-out;
+  }
+
+  @starting-style {
+    [data-dd-panel="open"] { opacity: 0; translate: 0 var(--dd-panel-y, -6px); }
+  }
+
+  :is(.dd-choice-menu, .dd-palette)[data-side="top"] { --dd-panel-y: 6px; }
+  :is(.dd-choice-menu, .dd-palette):is([data-starting-style], [data-ending-style]),
+  [data-dd-panel="closing"] {
+    opacity: 0;
+    translate: 0 var(--dd-panel-y, -6px);
+  }
+
+  [data-dd-panel="closing"], :is(.dd-choice-menu, .dd-palette)[data-ending-style] {
+    transition-duration: 130ms;
+  }
+}
+
+[data-dd-panel="closing"], .dialog[data-ending-style],
+.dialog-backdrop[data-ending-style] { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .feedback-receipt, .feedback-inline-error, .feedback-submit-error,
+  .notice-banner, .empty-wall {
+    transition: translate 160ms var(--snappy-ease), opacity 150ms ease-out;
+  }
+  @starting-style {
+    .feedback-receipt, .feedback-inline-error, .feedback-submit-error,
+    .notice-banner, .empty-wall { opacity: 0; translate: 0 5px; }
+  }
+}
+
+/* The SDK keeps the disclosure mounted and measures its content. Avoid a
+   height tween that would resize live tracks or clip a scrolling list. */
+@media (prefers-reduced-motion: no-preference) {
+  .disclosure-panel {
+    transition: opacity 135ms ease-out, translate 160ms var(--snappy-ease);
+  }
+  .disclosure-panel:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    translate: 0 -5px;
+  }
+}
+.disclosure-panel[data-ending-style] { pointer-events: none; }

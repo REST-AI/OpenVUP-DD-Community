@@ -1,3 +1,5 @@
+import { createViewMotion } from './view-motion.ts'
+import { createDialogSession } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
 import { AnchorAvatar, useAnchorAvatars } from './AnchorAvatar.tsx'
@@ -93,7 +95,7 @@ export function SourcesPanel(props: {
   onDropWatch: (roomId: string) => void
   onSaveAutoJoin: (ids: string[]) => void
   onSyncFollowings: () => void
-  onOpenAdd: () => void
+  onOpenAdd: (button: HTMLButtonElement) => void
   onFocusRoom: (roomId: string) => void
   onTogglePin: (roomId: string) => void
   onToggleMute: (roomId: string) => void
@@ -101,6 +103,7 @@ export function SourcesPanel(props: {
   onDismiss: () => void
   finalFocus?: DialogFinalFocus
 }) {
+  const session = createDialogSession(() => props.open)
   return (
     <Modal
       open={props.open}
@@ -110,8 +113,9 @@ export function SourcesPanel(props: {
       onDismiss={props.onDismiss}
       finalFocus={props.finalFocus}
     >
-      <Show when={props.open}>
+      <Show when={session()} keyed>
         <SourcesPanelBody
+          active={props.open}
           initialTab={props.initialTab ?? 'active'}
           rooms={props.rooms}
           roomLimit={props.roomLimit}
@@ -148,6 +152,7 @@ export function SourcesPanel(props: {
 }
 
 function SourcesPanelBody(props: {
+  active: boolean
   initialTab: SourcesPanelTab
   rooms: readonly Room[]
   roomLimit: number
@@ -172,13 +177,18 @@ function SourcesPanelBody(props: {
   onDropWatch: (roomId: string) => void
   onSaveAutoJoin: (ids: string[]) => void
   onSyncFollowings: () => void
-  onOpenAdd: () => void
+  onOpenAdd: (button: HTMLButtonElement) => void
   onFocusRoom: (roomId: string) => void
   onTogglePin: (roomId: string) => void
   onToggleMute: (roomId: string) => void
   onRemoveRoom: (roomId: string) => void
 }) {
   const [tab, setTab] = createSignal<SourcesPanelTab>(props.initialTab)
+  let body: HTMLDivElement | undefined
+  createViewMotion(
+    () => ['active', 'autojoin', 'watch'].indexOf(tab()),
+    () => body?.querySelector<HTMLElement>('.sources-grid, .sources-empty-state, .sources-watch-pane, .autojoin-body'),
+  )
   const [copiedKey, setCopiedKey] = createSignal('')
 
   createEffect(
@@ -207,7 +217,7 @@ function SourcesPanelBody(props: {
     }),
   )
 
-  useAnchorAvatars(biliAnchorsForAvatars, () => tab() === 'active')
+  useAnchorAvatars(biliAnchorsForAvatars, () => props.active && tab() === 'active')
 
   const autoJoinActiveCount = createMemo(() =>
     props.rooms.filter(room => room.autoJoinOrder !== undefined).length,
@@ -229,7 +239,7 @@ function SourcesPanelBody(props: {
   }
 
   return (
-    <div class="sources-panel-body" data-testid="sources-panel-body">
+    <div ref={el => { body = el }} class="sources-panel-body" data-testid="sources-panel-body">
       <div class="sources-panel-header">
         <div class="sources-panel-tabs" role="tablist" aria-label="直播来源分类">
           <button
@@ -296,7 +306,7 @@ function SourcesPanelBody(props: {
             type="button"
             class="add-button compact-btn"
             disabled={props.rooms.length >= props.roomLimit}
-            onClick={() => props.onOpenAdd()}
+            onClick={event => props.onOpenAdd(event.currentTarget)}
           >
             <Plus size={13} aria-hidden="true" />添加直播源
           </button>
@@ -324,7 +334,7 @@ function SourcesPanelBody(props: {
               <div class="sources-empty-state">
                 <Radio size={26} aria-hidden="true" />
                 <p>观看台还没有任何直播来源。</p>
-                <button type="button" class="add-button" onClick={() => props.onOpenAdd()}>
+                <button type="button" class="add-button" onClick={event => props.onOpenAdd(event.currentTarget)}>
                   <Plus size={14} aria-hidden="true" />添加第一个直播源
                 </button>
               </div>
@@ -504,6 +514,7 @@ function SourcesPanelBody(props: {
             )}
           >
             <AutoJoinGrid
+              active={props.active}
               anchors={props.followings?.anchors ?? []}
               initial={props.autoJoinIds}
               onSave={props.onSaveAutoJoin}

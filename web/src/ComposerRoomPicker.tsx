@@ -1,3 +1,4 @@
+import { createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { AnchorAvatar } from './AnchorAvatar.tsx'
 import { Check, ChevronDown } from './icons.tsx'
@@ -22,6 +23,7 @@ export function ComposerRoomPicker(props: {
   onCopyRoomIdFailed?: (room: ComposerRoom) => void
   onRequestFocusInput?: () => void
 }) {
+  const picker = createPanelPresence(() => props.open)
   const listboxId = createUniqueId()
   const switchLabelId = createUniqueId()
   let rootRef: HTMLDivElement | undefined
@@ -62,7 +64,7 @@ export function ComposerRoomPicker(props: {
       const idx = selectedIndex()
       setHighlightedIndex(idx >= 0 ? idx : 0)
       queueMicrotask(() => {
-        if (!listboxRef) return
+        if (!props.open || !listboxRef) return
         const activeOption = listboxRef.querySelector<HTMLElement>(`[data-index="${idx >= 0 ? idx : 0}"]`)
         activeOption?.scrollIntoView({ block: 'nearest' })
         listboxRef.focus({ preventScroll: true })
@@ -216,9 +218,11 @@ export function ComposerRoomPicker(props: {
         <ChevronDown class="composer-room-chevron" size={11} aria-hidden="true" />
       </button>
 
-      <Show when={props.open}>
+      <Show when={picker.shown()}>
         <div
-          class="composer-room-popover is-open"
+          class="composer-room-popover"
+          data-dd-panel={picker.phase()}
+          inert={picker.leaving()}
           data-testid="composer-room-popover"
           data-agent-hidden=""
           onKeyDown={handlePopoverKeyDown}

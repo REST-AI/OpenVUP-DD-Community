@@ -1,3 +1,4 @@
+import { createViewMotion } from './view-motion.ts'
 import { NumberField } from './NumberField.tsx'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { ChoiceSelect, choices } from './ChoiceSelect.tsx'
@@ -31,6 +32,8 @@ export function StudioClipInspectorTab(props: {
 }) {
   const [inboxFilter, setInboxFilter] = createSignal<InboxFilter>('all')
 
+  let inbox: HTMLDivElement | undefined
+  createViewMotion(() => ['all', 'room', 'exported'].indexOf(inboxFilter()), () => inbox)
   const sel = () => props.clipper.selection()
   const activeSrc = () => props.clipper.activeSource()
   const roomSession = createMemo(() => props.clipper.resolveSessionForRoom(props.room))
@@ -350,7 +353,7 @@ export function StudioClipInspectorTab(props: {
           </div>
         </div>
 
-        <div class="clip-inbox-list">
+        <div ref={inbox} class="clip-inbox-list">
           <Show
             when={filteredCues().length > 0}
             fallback={(
@@ -409,7 +412,7 @@ export function StudioClipInspectorTab(props: {
       {/* Zone 3 (~20%): Background Export Queue */}
       <section class="clip-zone-queue" aria-label="后台出片队列" data-testid="studio-export-queue">
         <div class="clip-zone-hd">
-          <button type="button" class="clip-job-act" onClick={() => props.clipper.setLibraryOpen(true)}>后台出片队列 · 查看全部</button>
+          <button type="button" class="clip-job-act" onClick={event => props.clipper.openLibraryFrom(event.currentTarget)}>后台出片队列 · 查看全部</button>
           <span class="clip-zone-meta">{queueSummary()}</span>
         </div>
 
@@ -465,7 +468,7 @@ export function StudioClipInspectorTab(props: {
                           </Show>
                           }>
                             <button type="button" class="clip-job-act" title={output.path}
-                              onClick={() => props.clipper.setLibraryOpen(true)}>
+                              onClick={event => props.clipper.openLibraryFrom(event.currentTarget)}>
                               <FolderOpen size={10} aria-hidden="true" /><span>{output.filename}</span>
                             </button>
                           </Show>

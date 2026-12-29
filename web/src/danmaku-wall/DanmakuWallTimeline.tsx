@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createPanelContent } from '../panel-presence.ts'
 import { copyText } from '../clipboard.ts'
 import { Check, Copy, ExternalLink, MessageSquare, User, X } from '../icons.tsx'
 import { commentParts, isRoomHostDanmaku, isStandaloneEmote } from '../live-danmaku.ts'
@@ -63,6 +64,7 @@ function TimelineRow(props: {
   highlighted: boolean
   allowRoomEmotes: boolean
   inspected: boolean
+  retiring: boolean
   onToggleInspect: () => void
   onSelectRoom: (roomId: string) => void
 }) {
@@ -158,8 +160,9 @@ function TimelineRow(props: {
         </div>
       </div>
 
-      <Show when={props.inspected}>
-        <div class="danmaku-row-detail" role="region" aria-label="弹幕详情" data-testid="danmaku-row-detail">
+      <Show when={props.inspected || props.retiring}>
+        <div class="danmaku-row-detail" data-dd-panel={props.retiring ? 'closing' : 'open'}
+          inert={props.retiring} role="region" aria-label="弹幕详情" data-testid="danmaku-row-detail">
           <div class="danmaku-detail-meta">
             <Show when={props.row.message.sender}>
               {sender => <span class="danmaku-detail-chip"><strong>{sender()}</strong></span>}
@@ -218,6 +221,7 @@ function TimelineRow(props: {
 export function DanmakuWallTimeline(props: DanmakuWallTimelineProps) {
   const { feed } = createSolidFeedState(() => props.store)
   const [inspectedKey, setInspectedKey] = createSignal<string | undefined>(undefined)
+  const detail = createPanelContent(inspectedKey)
   let previousById = new Map<string, MergedTimelineRow>()
 
   const highlightUidSet = createMemo(() => new Set(props.highlightUids))
@@ -269,6 +273,7 @@ export function DanmakuWallTimeline(props: DanmakuWallTimelineProps) {
               highlighted={isHighlightedDanmaku(row().message, highlightUidSet())}
               allowRoomEmotes={allowRoomEmotes()}
               inspected={inspectedKey() === key}
+              retiring={detail.leaving() && detail.value() === key}
               onToggleInspect={() => toggleInspect(key)}
               onSelectRoom={roomId => props.onSelectRoom(roomId)}
             />

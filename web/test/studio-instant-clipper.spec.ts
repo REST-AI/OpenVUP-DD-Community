@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { choose } from './choice.ts'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -25,6 +26,8 @@ async function mockBasicRoutes(page: Page) {
 }
 
 test('Dual-State Studio instant clipper: Wall C blind capture, zero-remount LIVE PiP, multi-source angle sync, MOV export, and hierarchical Esc', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', error => pageErrors.push(error.message))
   await page.setViewportSize({ width: 1440, height: 960 })
   await mockBasicRoutes(page)
 
@@ -221,6 +224,7 @@ test('Dual-State Studio instant clipper: Wall C blind capture, zero-remount LIVE
 
   const card = page.getByTestId('clip-job-card')
   await expect(card).toContainText('0%')
+  const retiring = await replay.first().elementHandle()
   await page.getByTestId('clip-title-input').focus()
   await page.keyboard.press('Alt+KeyS')
   if (await page.evaluate(() => /Mac|iPhone|iPad|iPod/i.test(navigator.platform))) {
@@ -234,6 +238,12 @@ test('Dual-State Studio instant clipper: Wall C blind capture, zero-remount LIVE
   await expect(page.locator('.wall')).toHaveAttribute('data-workspace-mode', 'wall')
   await expect(page.getByTestId('studio-replay-stage')).toHaveCount(0)
   await expect(page.locator('[data-studio-hold], [data-studio-motion]')).toHaveCount(0)
+  // A detached video can still receive the last events queued by its decoder.
+  await retiring.evaluate(el => {
+    if (el.isConnected) throw new Error('Expected the old replay to be detached')
+    for (const type of ['timeupdate', 'loadedmetadata', 'error']) el.dispatchEvent(new Event(type))
+  })
+  await retiring.dispose()
   await page.keyboard.press('Alt+KeyS')
   await expect(page.locator('.wall')).toHaveAttribute('data-workspace-mode', 'studio')
   await page.getByTestId('studio-clip-toggle').click()
@@ -262,6 +272,7 @@ test('Dual-State Studio instant clipper: Wall C blind capture, zero-remount LIVE
   await page.keyboard.press('Escape')
   await expect(page.locator('.wall')).toHaveAttribute('data-workspace-mode', 'wall')
   await expect(liveVideo).toHaveAttribute('data-clip-sentinel', 'live-studio-node')
+  expect(pageErrors).toEqual([])
 })
 
 test('Dual-State Studio degrades cleanly when DVR backend API returns 404', async ({ page }) => {
@@ -281,7 +292,7 @@ test('Dual-State Studio degrades cleanly when DVR backend API returns 404', asyn
   await expect(page.getByTestId('studio-replay-stage')).toHaveCount(0)
 })
 
-test('DVR prioritizes Studio, forwards real HLS bytes, changes limits and distinguishes time markers', async ({ page }) => {
+test('DVR prioritizes Studio, forwards real HLS bytes, changes limits and distinguishes time markers', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 1440, height: 960 })
   await mockBasicRoutes(page)
   const channels = ['9002', '9003'].map((id, i) => ({
@@ -299,9 +310,35 @@ test('DVR prioritizes Studio, forwards real HLS bytes, changes limits and distin
     policy = route.request().postDataJSON()
     return route.fulfill({ json: { selected: ['9003'], cooling: ['9002'], health: {} } })
   })
+  // WebKit exposes no postDataBuffer for Blob uploads. Measure the bytes
+  // received over loopback instead of trusting a declared content length.
+  let receiver: string | undefined
+  if (browserName === 'webkit') {
+    const server = createServer((req, res) => {
+      let bytes = 0
+      req.on('data', chunk => { bytes += chunk.length })
+      req.on('end', () => {
+        if (req.method === 'POST') fragments.push(bytes)
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        }).end()
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    page.once('close', () => server.close())
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('No local fragment receiver')
+    receiver = 'http://127.0.0.1:' + address.port
+  }
   await page.route('**/api/dd/dvr/fragment/**', route => {
     const req = route.request()
     expect(req.url()).toContain('/fragment/9003/')
+    if (receiver) return route.continue({ url: receiver + new URL(req.url()).pathname })
     fragments.push(req.postDataBuffer()?.length ?? 0)
     return route.fulfill({ status: 204 })
   })
@@ -360,4 +397,5 @@ test('wall export library uses native destination, history and bounded open oper
   await expect(dialog).toContainText('E:\\OpenVUP DD\\Clips')
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId('clip-library-open')).toBeFocused()
 })

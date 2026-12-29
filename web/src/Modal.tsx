@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createRenderEffect, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import {
   Dialog,
@@ -72,6 +72,24 @@ export function resolveModalFinalFocus(
   return undefined
 }
 
+// An automatic prompt has no trigger (null). When moving between dialogs the
+// button may already be gone or never focused by WebKit. Keep its bounds
+// separate from the persistent control that will receive focus on dismissal.
+function dialogOrigin(bounds?: DOMRect | null, finalFocus?: DialogFinalFocus) {
+  if (bounds === null) return {}
+  let rect = bounds
+  if (!rect) {
+    const source = (typeof finalFocus === 'function' ? finalFocus() : finalFocus) ?? document.activeElement
+    if (!(source instanceof HTMLElement) || source === document.body || !source.getClientRects().length) return {}
+    rect = source.getBoundingClientRect()
+  }
+  const offset = (delta: number) => Math.round(Math.max(-24, Math.min(24, delta * .06))) + 'px'
+  return {
+    '--dd-from-x': offset(rect.left + rect.width / 2 - window.innerWidth / 2),
+    '--dd-from-y': offset(rect.top + rect.height / 2 - window.innerHeight / 2),
+  }
+}
+
 export function Modal(props: {
   open?: boolean
   controller?: DialogController
@@ -84,6 +102,7 @@ export function Modal(props: {
   className?: string
   initialFocus?: DialogInitialFocus | 'close'
   finalFocus?: DialogFinalFocus
+  motionOrigin?: () => DOMRect | null | undefined
   suppressInitialFocus?: boolean
   onFocusInteraction?: () => void
   agentHidden?: boolean
@@ -93,6 +112,10 @@ export function Modal(props: {
   const open = createMemo(() => props.open ?? true)
   const agentHidden = createMemo(() => props.agentHidden ?? true)
   const suppressInitialFocus = createMemo(() => open() && Boolean(props.suppressInitialFocus))
+  const origin = createMemo<JSX.CSSProperties>(previous => open()
+    ? untrack(() => dialogOrigin(props.motionOrigin?.(), props.finalFocus))
+    : previous ?? {},
+  )
   const [contentEl, setContentEl] = createSignal<HTMLElement | null>(null)
   let closeButtonEl: HTMLButtonElement | undefined
   const resolvedInitialFocus = createMemo<DialogInitialFocus | undefined>(() =>
@@ -104,9 +127,9 @@ export function Modal(props: {
   // Overlap-safe #root inert lifecycle: render-phase cleanup un-inerts #root before
   // child Dialog effects restore focus to the opener.
   createRenderEffect(
-    () => open(),
-    isOpen => {
-      if (!isOpen) return
+    () => open() ? origin() : undefined,
+    bounds => {
+      if (!bounds) return
       return acquireAppBackgroundInert()
     },
   )
@@ -174,13 +197,15 @@ export function Modal(props: {
         props.onOpenChange?.(next)
         if (!next) props.onDismiss()
       }}
-      modal
+      modal={open()}
       closeOnOutsidePress={!props.closeDisabled}
     >
       <DialogBackdrop class="dialog-backdrop" />
       <DialogContent
         ref={el => { setContentEl(el) }}
         class={props.className ? `dialog ${props.className}` : 'dialog'}
+        style={origin()}
+        inert={!open()}
         initialFocus={resolvedInitialFocus()}
         finalFocus={props.finalFocus}
         data-initial-focus-quiet={suppressInitialFocus() ? '' : undefined}

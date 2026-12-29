@@ -44,3 +44,5 @@
 @import './styles/dual-focus.css';
 @import './styles/window-controls.css';
 @import './styles/choices.css';
+@import './styles/panel-motion.css';
+@import './styles/view-motion.css';

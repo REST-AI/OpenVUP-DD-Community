@@ -110,3 +110,37 @@
 .danmaku-tools textarea { color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-0); padding: 7px; width: min(290px, 50vw); }
 .danmaku-tools form .add-button { justify-self: start; }
 .danmaku-main > .form-error { margin-top: 0; color: #fecaca; font-size: 12px; }
+
+.room-pulse-badge, .live-alerts > div { --dd-panel-y: 5px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Keep WebKit's backdrop root intact. Animate individual gift cards only. */
+  .live-gift-dock[data-dock-phase="closing"] :is(.live-gift-card, .live-gift-hide-btn) {
+    opacity: 0;
+    translate: 0 5px;
+    transition: opacity 125ms ease-in, translate 125ms ease-in;
+    pointer-events: none;
+  }
+
+  .sc-stack .sc-card[data-collapsing] {
+    animation: none;
+    opacity: 0;
+    translate: 0 -5px;
+    transition: opacity 125ms ease-out, translate 125ms ease-out;
+  }
+  /* These HUD elements have their own user-selected resting opacity. */
+  @starting-style {
+    .video-wall-stage > .sc-stack[data-dd-panel="open"],
+    .live-alerts > div[data-dd-panel="open"],
+    .room-pulse-badge[data-kind][data-dd-panel="open"] { opacity: 0; }
+  }
+  .video-wall-stage > .sc-stack[data-dd-panel="closing"],
+  .live-alerts > div[data-dd-panel="closing"],
+  .room-pulse-badge[data-kind][data-dd-panel="closing"] { opacity: 0; }
+
+  .focused-room-entry-notice { animation: entry-notice-life var(--notice-life) ease-out both; }
+}
+@keyframes entry-notice-life {
+  0%, 100% { opacity: 0; translate: 0 5px; }
+  3%, 97% { opacity: .65; translate: 0 0; }
+}

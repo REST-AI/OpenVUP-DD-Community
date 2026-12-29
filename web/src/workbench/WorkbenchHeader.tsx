@@ -1,3 +1,4 @@
+import { createPanelContent, createPanelPresence } from '../panel-presence.ts'
 import { createMemo, For, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import {
@@ -96,6 +97,10 @@ export function WorkbenchHeader(props: {
   const { danmakuWallHref, danmakuEventsHref } = props.danmakuFeed
   const { samplesAgentAllowed, localAgentAllowed } = props.wallStatus
 
+  const layoutCount = createPanelContent(() => autoLayoutTooltipOpen() ? autoLayoutTooltipPosition() : undefined)
+  const ingestPanel = createPanelPresence(ingestMenuOpen)
+  const morePanel = createPanelPresence(moreMenuOpen)
+  const peekPanel = createPanelPresence(giftPeekOpen)
   const hiddenGiftHasHigh = createMemo(() =>
     hiddenGiftGroups().some(g => g.tier === 'S' || g.tier === 'A'),
   )
@@ -202,13 +207,15 @@ export function WorkbenchHeader(props: {
                       )}
                     </For>
                   </SegmentedControl>
-                  <Show when={autoLayoutTooltipOpen() && autoLayoutTooltipPosition()}>
+                  <Show when={layoutCount.value()}>
                     {position => (
                       <Portal>
                         <div
                           ref={el => { tooltipRefs.autoLayoutTooltip = el }}
                           id={autoLayoutTooltipId}
                           class="layout-count-tooltip"
+                          data-dd-panel={layoutCount.phase()}
+                          inert={layoutCount.leaving()}
                           role="tooltip"
                           style={{ left: `${position().left}px`, top: `${position().top}px` }}
                           onMouseEnter={() => setAutoLayoutHovered(true)}
@@ -359,9 +366,9 @@ export function WorkbenchHeader(props: {
                 </Show>
               </button>
 
-              <Show when={giftPeekOpen()}>
+              <Show when={peekPanel.shown()}>
                 <div
-                  class="topbar-hidden-gifts-popover"
+                  data-dd-panel={peekPanel.phase()} inert={peekPanel.leaving()} class="topbar-hidden-gifts-popover"
                   role="dialog"
                   aria-label="隐藏期间收到的礼物"
                   data-testid="topbar-hidden-gifts-popover"
@@ -446,7 +453,7 @@ export function WorkbenchHeader(props: {
 
           <Show when={window.openvupDDClips || props.clipper?.available() || props.clipper?.jobs().length}>
             <button type="button" class="c1-rail-btn" title="导出任务与保存位置" data-testid="clip-library-open"
-              onClick={() => props.clipper?.setLibraryOpen(true)}>导出</button>
+              onClick={event => props.clipper?.openLibraryFrom(event.currentTarget)}>导出</button>
           </Show>
           <Show when={rooms().length > 0 && !studioRoom()}>
             <button
@@ -502,8 +509,8 @@ export function WorkbenchHeader(props: {
             <ChevronDown size={12} aria-hidden="true" />
           </button>
 
-          <Show when={ingestMenuOpen()}>
-            <div class="c1-popover-menu" role="menu"
+          <Show when={ingestPanel.shown()}>
+            <div data-dd-panel={ingestPanel.phase()} inert={ingestPanel.leaving()} class="c1-popover-menu" role="menu"
               onKeyDown={event => navigateMenu(event, menuRefs.ingestMenuRootEl, () => setIngestMenuOpen(true))}
               aria-label="直播源快捷操作" data-testid="topbar-ingest-menu">
               <div class="c1-popover-label">快速接入</div>
@@ -605,8 +612,8 @@ export function WorkbenchHeader(props: {
             <MoreHorizontal size={15} aria-hidden="true" />
           </button>
 
-          <Show when={moreMenuOpen()}>
-            <div class="c1-popover-menu" role="menu"
+          <Show when={morePanel.shown()}>
+            <div data-dd-panel={morePanel.phase()} inert={morePanel.leaving()} class="c1-popover-menu" role="menu"
               onKeyDown={event => navigateMenu(event, menuRefs.moreMenuRootEl, () => setMoreMenuOpen(true))}
               aria-label="更多功能" data-testid="topbar-more-menu">
               <a

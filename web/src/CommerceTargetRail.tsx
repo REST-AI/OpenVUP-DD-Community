@@ -1,3 +1,4 @@
+import { createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { AlertTriangle, Check, ChevronDown, ExternalLink, Lock, User } from './icons.tsx'
 import type { ComposerRoom } from './composer-types.ts'
@@ -29,6 +30,7 @@ export function CommerceTargetRail(props: {
     !props.targetRemoved && props.targetRoomId !== props.composerRoomId,
   )
   const canChoose = () => props.rooms.length > 1 || props.targetRemoved || !props.targetRoomId
+  const menu = createPanelPresence(() => menuOpen() && canChoose())
   const recipient = () => props.targetRemoved ? targetLabel() : [targetLabel(), props.targetRoomId].join(' ')
 
   // A room may disappear without a pointer event (keyboard, source refresh).
@@ -43,12 +45,15 @@ export function CommerceTargetRail(props: {
       setMenuOpen(false)
     }
   }
+  function closeRecipientMenu() {
+    setMenuOpen(false)
+    triggerRef?.focus({ preventScroll: true })
+  }
   const handleKeyDown = (event: KeyboardEvent) => {
     if (!menuOpen() || event.key !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
-    setMenuOpen(false)
-    triggerRef?.focus()
+    closeRecipientMenu()
   }
   window.addEventListener('pointerdown', handleOutside, true)
   window.addEventListener('keydown', handleKeyDown, true)
@@ -102,9 +107,11 @@ export function CommerceTargetRail(props: {
             <Show when={canChoose()}><ChevronDown size={11} strokeWidth={1.9} aria-hidden="true" /></Show>
           </button>
 
-          <Show when={menuOpen() && canChoose()}>
+          <Show when={menu.shown()}>
             <div
               class="commerce-target-menu"
+              data-dd-panel={menu.phase()}
+              inert={menu.leaving()}
               role="listbox"
               aria-label="消费目标直播间列表"
               data-testid="commerce-target-menu"
@@ -127,7 +134,7 @@ export function CommerceTargetRail(props: {
                       data-testid={`commerce-target-option-${room.biliId}`}
                       onClick={() => {
                         props.onSelectTarget(room.biliId)
-                        setMenuOpen(false)
+                        closeRecipientMenu()
                       }}
                     >
                       <span class="commerce-target-opt-main">
@@ -168,6 +175,16 @@ export function CommerceTargetRail(props: {
       </div>
     </div>
   )
+}
+
+// Replacing the footer removes the focused button. Keep Escape inside the
+// tool without focusing the submit button or moving an existing typing caret.
+export function restoreCommerceFocus(target: HTMLElement | undefined) {
+  queueMicrotask(() => {
+    if (target?.isConnected && document.activeElement === document.body) {
+      target.focus({ preventScroll: true })
+    }
+  })
 }
 
 export function CommerceConfirmationTarget(props: {

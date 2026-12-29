@@ -490,7 +490,8 @@
   -webkit-backdrop-filter: blur(24px) saturate(1.75);
   border: 1px solid var(--border-strong);
   box-shadow: var(--specular-top), var(--shadow-glass);
-  transition: bottom var(--duration-normal) var(--apple-ease),
+  --dd-panel-y: 7px;
+  transition: translate 145ms var(--snappy-ease), bottom var(--duration-normal) var(--apple-ease),
               opacity var(--duration-fast) var(--apple-ease);
 }
 
@@ -505,7 +506,7 @@
   }
 
   /* Tools stack above the island. Never switch edges on a receipt. */
-  .wall:has(> .focus-stage-bar) .danmaku-composer {
+  .wall:has(> .focus-stage-bar:not([inert])) .danmaku-composer {
     --composer-lift: calc(var(--focus-bar-height, 40px) + 8px);
   }
 }

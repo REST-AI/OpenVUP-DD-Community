@@ -1,3 +1,4 @@
+import { createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ChoiceSelect, choices } from './ChoiceSelect.tsx'
 import { ChevronLeft, ChevronRight, Download, FileText, X } from './icons.tsx'
@@ -75,6 +76,7 @@ export function SupportLibrary(props: {
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal('')
   const [showFormatGuide, setShowFormatGuide] = createSignal(false)
+  const guide = createPanelPresence(showFormatGuide)
   const [loaded, setLoaded] = createSignal<{ key: string; lines: string[] } | undefined>(undefined)
 
   function downloadTemplate(filename: string, content: string, mimeType: string, label: string) {
@@ -268,8 +270,8 @@ export function SupportLibrary(props: {
           载入本房最近弹幕
         </button>
       </div>
-      <Show when={showFormatGuide()}>
-        <div class="library-guide-panel" data-testid="library-format-guide">
+      <Show when={guide.shown()}>
+        <div class="library-guide-panel" data-dd-panel={guide.phase()} inert={guide.leaving()} data-testid="library-format-guide">
           <div class="library-guide-section">
             <strong>1. TXT 模板文件（.txt，≤ 4 MiB）</strong>
             <p>支持 UTF-8 或带 BOM 的 UTF-16，每行一句（自动忽略空行）。导入后替换当前目标模板（日常或唱歌应援），支持变量 <code>{'{主播}'}</code>、<code>{'{关键词}'}</code>、<code>{'{歌名}'}</code>、<code>{'{应援表情}'}</code>。</p>
