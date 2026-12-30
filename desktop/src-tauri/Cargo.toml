@@ -1,10 +1,11 @@
 [package]
 name = "openvup-dd"
-version = "0.5.8"
+version = "0.6.0"
 edition = "2021"
 publish = false
 
 [build-dependencies]
+sha2 = "0.10"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -34,9 +35,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSD
 objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
+sha2 = "0.10"
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
 winreg = "=0.56.0"
 
 [features]

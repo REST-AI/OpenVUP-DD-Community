@@ -494,10 +494,13 @@ export function RoomTile(props: Props) {
         // Ignore level/stats updates which merely retain the playing state.
         if (snapshotCurrent.state !== 'playing') cancelAutomaticRefresh()
       }
+      // A pause or stall can still report the old level after a rapid reversal.
+      const changedLevel = next.activeLevel !== snapshotCurrent.activeLevel
+      const request = pending
       snapshotCurrent = next
       setSnapshot(next)
-      if (pending && (next.activeLevel === pending.index || next.state === 'error')) {
-        pending.complete()
+      if (request && (next.state === 'error' || (changedLevel && next.activeLevel === request.index))) {
+        request.complete()
       }
     }, nearLiveEdge, biliId())
     session = player
@@ -647,12 +650,13 @@ export function RoomTile(props: Props) {
       setTargetLevel(target)
       const timeout = window.setTimeout(complete, initialLoad ? 1_500 : 8_000)
       function complete() {
+        if (pending?.complete !== complete) return
         window.clearTimeout(timeout)
         pending = null
         done()
       }
       pending = { index: target, complete }
-      player.setQuality(target)
+      player.setQuality(target, initialLoad ? undefined : complete)
     }), immediate || requested === null ? 0 : 350)
     return () => {
       window.clearTimeout(timer)

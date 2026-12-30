@@ -631,6 +631,7 @@ export function DanmakuWall() {
             onToggleHighlightUid={toggleHighlightUid}
             searchEngine={ddEngine.searchEngine}
             loadContextWindow={ddEngine.loadContextWindow}
+            uidBank={ddEngine.uidBank}
             loadUidFootprint={ddEngine.loadUidFootprint}
             onCreateMarker={handleCreateMarker}
             onDeleteMarker={id => { void ddEngine.deleteMarker(id) }}

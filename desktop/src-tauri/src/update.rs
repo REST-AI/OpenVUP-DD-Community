@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod assets;
+#[cfg(windows)]
 mod legacy;
 mod progress;
 #[cfg(any(windows, test))]
@@ -91,6 +93,17 @@ impl Schedule {
 }
 
 pub fn check_at_launch(app: AppHandle) {
+    // A failed install or a workbench that cannot start must leave old assets alone.
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            sleep(Duration::from_secs(8)).await;
+            if matches!(workbench_ready(&app, false).await, Ok(true)) {
+                tauri::async_runtime::spawn_blocking(assets::prune_installed);
+            }
+        });
+    }
     let key = option_env!("OPENVUP_DD_UPDATE_PUBKEY")
         .map(str::trim)
         .filter(|value| !value.is_empty())

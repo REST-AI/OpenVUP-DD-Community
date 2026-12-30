@@ -1,0 +1,333 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const long = '98765432101234567890'
+const machine = '/?view=danmaku&mode=events&rooms=8101&follow=0'
+const room = { id: '8101', name: '本地样本房', title: '虚构节目', live: true, ownerUid: '45678' }
+
+function record(uid: string, name: string, amount = 235) {
+  return { found: true, footprint: {
+    uid, names: [name], firstSeenAt: 100, lastSeenAt: 200, totalAmountRmb: amount,
+    totalDanmakuCount: 1, rooms: [{
+      roomId: room.id, firstSeenAt: 100, lastSeenAt: 200, danmakuCount: 1, paidAmountRmb: amount, entryCount: 0,
+    }],
+    recentEvents: [{ id: uid, roomId: room.id, kind: 'danmaku', seq: 1, tier: 'C',
+      senderUid: uid, sender: name, text: name + '的旧发言', occurredAt: 200, amountRmb: 0, isPaid: false }],
+  } }
+}
+
+async function fixtures(page: Page, uids: string[] = []) {
+  await page.addInitScript(ids => {
+    const key = 'openvup-dd:danmaku-setup'
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, JSON.stringify({ highlightUids: ids, rooms: ['8101'], autoJoinReviewed: true }))
+    }
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: async (value: string) => { document.body.dataset.copied = value },
+    })
+  }, uids)
+  await page.route('**/api/dd/live/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/setup')) return route.fulfill({ json: { mode: 'local' } })
+    if (path.endsWith('/channels')) return route.fulfill({ json: { rooms: [room] } })
+    if (/\/(feed|stream|entries|watch)$/.test(path)) {
+      return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' })
+    }
+    if (path.endsWith('/room-stats')) return route.fulfill({ status: 404 })
+    return route.fulfill({ json: { avatars: {}, states: {}, items: [], totalMatched: 0, found: false } })
+  })
+}
+
+function gate() {
+  let release!: () => void
+  const promise = new Promise<void>(resolve => { release = resolve })
+  return { promise, release }
+}
+
+test.afterEach(async ({ page }) => { expect(await page.pageErrors()).toEqual([]) })
+
+test('watch list separates identity from activity, performs only manual public reads and shares exact names', async ({ page, context }) => {
+  await fixtures(page)
+  const other = await context.newPage()
+  await fixtures(other)
+  const reads: string[] = []
+  let localFailures = 0
+  await page.route('**/engine/uid/4444*', route => ++localFailures === 1
+    ? route.fulfill({ status: 503 }) : route.fulfill({ json: { found: false } }))
+  await page.route('**/engine/public-profile', route => {
+    const body = route.request().postDataJSON()
+    expect(Object.keys(body)).toEqual(['uid'])
+    reads.push(body.uid)
+    if (reads.length === 1) return route.fulfill({ status: 429 })
+    if (reads.length === 2) return route.fulfill({ json: { uid: '1111', name: '错配用户' } })
+    return route.fulfill({ json: body.uid === long ? { uid: long, name: '离线样本' } : { uid: body.uid } })
+  })
+  await page.goto('/')
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  const field = page.getByLabel('指定高亮 UID')
+  await field.fill([long, '3333', '4444'].join(','))
+  await field.press('Enter')
+  const list = page.getByRole('list', { name: '全局高亮名单' })
+  const row = (uid: string) => list.getByRole('listitem').filter({ hasText: 'UID ' + uid })
+  const verify = (uid: string) => row(uid).getByRole('button', { name: /向 B 站核对/ })
+  await expect(page.getByText(/已加入盯防 3 人/)).toBeVisible()
+  await expect(row('4444')).toContainText('会话查询失败')
+  await row('4444').getByRole('button', { name: '重查会话' }).click()
+  await expect(row('4444')).toContainText('本次会话暂无轨迹')
+  await expect(row(long)).toContainText('本次会话暂无轨迹')
+  expect(reads).toEqual([])
+  await other.goto(machine)
+  const input = other.getByTestId('uid-lookup-input')
+  await input.fill(long)
+  await input.press('Enter')
+  const panel = other.getByTestId('uid-footprint-panel')
+  await expect(panel).toContainText('已盯防高亮')
+  await expect(panel).toContainText('本次会话暂无')
+  await verify(long).click()
+  await expect(row(long)).toContainText('查询频繁')
+  await verify(long).click()
+  await expect(row(long)).toContainText('公开资料查询失败')
+  await expect(list).not.toContainText('错配用户')
+  await verify(long).click()
+  await expect(row(long)).toContainText('离线样本')
+  await expect(panel).toContainText('离线样本')
+  await expect(panel.getByTestId('uid-kpi-grid')).toHaveCount(0)
+  await verify('3333').click()
+  await expect(row('3333')).toContainText('暂无公开主播资料')
+  await expect(row('3333')).not.toContainText('离线样本')
+  await page.reload()
+  await page.getByTestId('topbar-spotlight-btn').click()
+  await page.getByTestId('dd-spotlight-input').fill(long)
+  const item = page.getByTestId('spotlight-item-uid')
+  await expect(item).toContainText('离线样本')
+  await expect(item).toContainText('已盯防')
+  await expect(item).toContainText('本次会话暂无轨迹')
+  expect(reads).toEqual([long, long, long, '3333'])
+  await other.close()
+})
+
+for (const surface of ['machine', 'studio', 'spotlight']) {
+  test(`${surface} isolates delayed, mismatched and failed UID replies and supports retries`, async ({ page }) => {
+    await fixtures(page)
+    // Simulate an adapter which cannot cancel an already issued read.
+    await page.addInitScript(() => {
+      const read = window.fetch
+      window.fetch = (url, init) => String(url).includes('/engine/uid/')
+        ? read(url, { ...init, signal: undefined }) : read(url, init)
+    })
+    const waiting = gate()
+    const late = gate()
+    const started = gate()
+    const finished = gate()
+    let retries = 0
+    await page.route('**/engine/uid/**', async route => {
+      const uid = new URL(route.request().url()).pathname.split('/').at(-1)!
+      if (uid === '2222') {
+        if (++retries === 1) {
+          await waiting.promise
+          return route.fulfill({ status: 503 })
+        }
+        return route.fulfill({ json: record(uid, '第二位', 42) })
+      }
+      if (uid === '3333') {
+        started.release()
+        await late.promise
+        await route.fulfill({ json: record(uid, '迟到昵称') })
+        finished.release()
+        return
+      }
+      if (uid === '4444') return route.fulfill({ json: { found: false } })
+      if (uid === '5555') return route.fulfill({ json: record('1111', '不属于此人') })
+      return route.fulfill({ json: record(uid, '第一位') })
+    })
+    await page.goto(surface === 'machine' ? machine : '/')
+    if (surface !== 'machine') {
+      await expect(page.getByTestId('room')).toHaveCount(1)
+      await page.getByTestId('topbar-spotlight-btn').click()
+      if (surface === 'studio') {
+        await page.getByTestId('dd-spotlight-input').fill('1111')
+        await expect(page.getByTestId('spotlight-item-uid')).toContainText('¥235')
+        await page.getByTestId('spotlight-item-uid').click()
+      }
+    }
+    const quick = surface === 'spotlight'
+    const panel = page.getByTestId(quick ? 'spotlight-item-uid' : 'uid-footprint-panel')
+    const input = page.getByTestId(quick ? 'dd-spotlight-input' : 'uid-lookup-input')
+    const lookup = async (uid: string) => {
+      await input.fill(uid)
+      if (!quick) await input.press('Enter')
+      await expect(panel).toContainText('UID ' + uid)
+    }
+    if (surface !== 'studio') await lookup('1111')
+    await expect(panel).toContainText('第一位')
+    await expect(panel).toContainText('¥235')
+    await lookup('2222')
+    await expect(panel).not.toContainText(/第一位|¥235/)
+    if (!quick) await expect(panel.getByRole('link', { name: '主页' })).toHaveAttribute('href', 'https://space.bilibili.com/2222')
+    await panel.getByRole('button', { name: /复制 UID/ }).click()
+    await expect(page.locator('body')).toHaveAttribute('data-copied', '2222')
+    waiting.release()
+    await expect(panel).toContainText('失败')
+    await expect(panel).not.toContainText(/第一位|¥235/)
+    await panel.getByRole('button', { name: quick ? /查询失败，重试/ : '刷新该 UID 最新轨迹' }).click()
+    await expect(panel).toContainText('第二位')
+    await expect(panel).toContainText('¥42')
+    if (!quick) {
+      await lookup('2222')
+      await expect.poll(() => retries).toBe(3)
+    }
+    await lookup('3333')
+    await started.promise
+    await lookup('4444')
+    await expect(panel).toContainText('本次会话暂无')
+    late.release()
+    await finished.promise
+    await lookup('5555')
+    await expect(panel).toContainText('失败')
+    await expect(panel).not.toContainText(/第一位|第二位|迟到昵称|不属于此人|本次会话暂无/)
+    await panel.getByRole('button', { name: quick ? '盯防' : '设为盯防', exact: true }).click()
+    await expect(panel).toContainText('已盯防')
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('openvup-dd:danmaku-setup')!).highlightUids)).toEqual(['5555'])
+  })
+}
+
+test('an account switch invalidates in-flight public checks and a same-UID preview', async ({ page }) => {
+  await fixtures(page)
+  let owner = 'alice'
+  const started = gate(), late = gate()
+  await page.route('**/live/setup', route => !owner
+    ? route.fulfill({ status: 401, json: { mode: 'account' } })
+    : route.fulfill({ json: {
+      mode: 'account', user: { id: owner, name: owner },
+      setup: { rooms: [room.id], highlightUids: [long, '7788'], autoJoinReviewed: true },
+    } }))
+  await page.route('**/engine/public-profile', async route => {
+    expect(route.request().headers()['x-dd-account']).toBe('alice')
+    started.release()
+    await late.promise
+    await route.fulfill({ json: { uid: long, name: '旧账号资料' } })
+  })
+  await page.route('**/engine/uid/7788*', route => route.fulfill({ json: route.request().headers()['x-dd-account'] === 'alice'
+    ? record('7788', '旧账号观众') : { found: false } }))
+  await page.goto('/')
+  await page.getByTestId('sidebar-tab-danmaku').click()
+  const list = page.getByRole('list', { name: '全局高亮名单' })
+  await expect(list).toContainText('旧账号观众')
+  await list.getByRole('button', { name: '向 B 站核对 UID ' + long + ' 的公开昵称' }).click()
+  await started.promise
+  await page.getByTestId('topbar-spotlight-btn').click()
+  await page.getByTestId('dd-spotlight-input').fill('7788')
+  const item = page.getByTestId('spotlight-item-uid')
+  await expect(item).toContainText('旧账号观众')
+  await expect(item).toContainText('¥235')
+  owner = ''
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const results = page.getByTestId('dd-spotlight-results')
+  await expect(results).toContainText('会话暂不可用')
+  await expect(results).not.toContainText(/旧账号|¥235|正在检索/)
+  await expect(item).toHaveCount(0)
+  const input = page.getByTestId('dd-spotlight-input')
+  await input.fill('没有匹配房间的关键词')
+  await expect(results).toContainText('会话暂不可用')
+  await expect(page.locator('.dd-spotlight-footer')).not.toContainText('检索中')
+  await input.fill('7788')
+  await expect(results).toContainText('会话暂不可用')
+  owner = 'bob'
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(item).toContainText('本次会话暂无轨迹')
+  await expect(item).not.toContainText(/旧账号|¥235/)
+  late.release()
+  await page.keyboard.press('Escape')
+  await expect(list).toContainText('暂无昵称')
+  await expect(list).not.toContainText('旧账号')
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key =>
+    key.startsWith('openvup-dd:uid-profile:account:bob:')))).toEqual([])
+})
+
+test('full account list reconnects with its cursor and includes the host without losing the last UID', async ({ page }) => {
+  const ids = Array.from({ length: 1024 }, (_, i) => String(10n ** 19n + BigInt(i)))
+  await fixtures(page)
+  const paths: string[] = []
+  const engine: string[] = []
+  const arrivals: string[] = []
+  await page.route('**/live/setup', route => route.fulfill({ json: {
+    mode: 'account', user: { id: 'full-sample', name: '满表测试' },
+    setup: { rooms: [room.id], autoJoinReviewed: true, highlightUids: ids },
+  } }))
+  await page.route(/\/live\/(entries|engine\/(stream|search|uid\/\d+))(\?|$)/, route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    expect(url.href.length).toBeLessThan(512)
+    expect(request.headers()['x-dd-account']).toBe('full-sample')
+    expect(request.method()).toBe('POST')
+    const list = request.postDataJSON().uids.split(',')
+    const isEntry = url.pathname.endsWith('/entries')
+    expect(list).toEqual(isEntry ? [...ids, room.ownerUid].sort() : ids)
+    paths.push(url.pathname)
+    if (isEntry) {
+      arrivals.push(url.href)
+      const data = { roomId: room.id, uid: ids.at(-1), sender: '末位样本' }
+      return route.fulfill({ contentType: 'text/event-stream', body: 'event: room-entry\ndata: ' + JSON.stringify(data) + '\n\n' })
+    }
+    if (url.pathname.endsWith('/stream')) {
+      engine.push(url.href)
+      const snapshot = { engineId: 'abc', latestSeq: 456, recentHighValue: [], recentByRoom: {}, energy: {}, markers: [], states: {} }
+      return route.fulfill({ contentType: 'text/event-stream', body: 'event: snapshot\ndata: ' + JSON.stringify(snapshot) + '\n\n' })
+    }
+    return route.fulfill({ json: { items: [], totalMatched: 0, found: false } })
+  })
+  await page.goto('/')
+  await expect(page.getByRole('status', { name: '进房提醒' })).toContainText('末位样本')
+  await page.getByTestId('topbar-spotlight-btn').click()
+  await page.getByTestId('dd-spotlight-input').fill(ids[0])
+  const item = page.getByTestId('spotlight-item-uid')
+  await expect(item).toContainText('本次会话暂无轨迹')
+  await expect(item).toContainText('暂无昵称')
+  await expect(item.locator('code')).toHaveText('UID ' + ids[0])
+  for (const width of [1440, 640]) {
+    await page.setViewportSize({ width, height: 720 })
+    for (const row of [item, item.locator('.spotlight-uid-stats')]) {
+      await expect.poll(() => row.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1)
+    }
+  }
+  await expect.poll(() => paths.some(path => path.endsWith('/search'))).toBe(true)
+  await expect.poll(() => engine.length, { timeout: 12_000 }).toBeGreaterThan(1)
+  await expect.poll(() => arrivals.length, { timeout: 12_000 }).toBeGreaterThan(1)
+  expect(new URL(engine[1]).searchParams.get('afterSeq')).toBe('456')
+  expect(new URL(engine[1]).searchParams.get('engineId')).toBe('abc')
+})
+
+test('a half-open large entry subscription is replaced after missed pulses', async ({ page }) => {
+  const ids = Array.from({ length: 1024 }, (_, i) => String(10n ** 19n + BigInt(i)))
+  await fixtures(page, ids)
+  await page.clock.install()
+  await page.addInitScript(({ last, roomId }) => {
+    const original = window.fetch
+    let count = 0
+    window.fetch = async (input, init) => {
+      if (!String(input).includes('/live/entries?') || init?.method !== 'POST') return original(input, init)
+      const uids = JSON.parse(String(init.body)).uids.split(',')
+      if (!uids.includes(last)) throw Error('Lost UID')
+      const attempt = ++count
+      const body = new ReadableStream({
+        start(controller) {
+          const entry = { roomId, uid: last, sender: '进房样本' + attempt }
+          const event = new TextEncoder().encode('event: room-entry\ndata: ' + JSON.stringify(entry) + '\n\n')
+          controller.enqueue(event.slice(0, -7))
+          controller.enqueue(event.slice(-7))
+          init.signal?.addEventListener('abort', () => {
+            document.body.dataset.closed = String(attempt)
+            controller.close()
+          })
+        },
+      })
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  }, { last: ids.at(-1)!, roomId: room.id })
+  await page.goto('/')
+  const notice = page.getByRole('status', { name: '进房提醒' })
+  await expect(notice).toContainText('进房样本1')
+  await page.clock.fastForward(46_000)
+  await expect(page.locator('body')).toHaveAttribute('data-closed', '1')
+  await page.clock.fastForward(4100)
+  await expect(notice).toContainText('进房样本2')
+})

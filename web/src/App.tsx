@@ -520,7 +520,7 @@ export function App() {
                   />
                 </Show>
               </Loading>
-              <Show when={liveAccess()}>
+              <Show when={accountSession.eventIdentity()}>
                 {identity => (
                   <FocusedRoomEntryNotice
                     room={entryRoom()}
@@ -576,6 +576,7 @@ export function App() {
                       clipper={clipper}
                       loadContextWindow={ddEngine.loadContextWindow}
                       loadRoomStats={ddEngine.loadRoomStats}
+                      uidBank={ddEngine.uidBank}
                       loadUidFootprint={ddEngine.loadUidFootprint}
                       onAnchorChange={setStudioAnchor}
                       onInspectUidChange={setStudioInspectedUid}

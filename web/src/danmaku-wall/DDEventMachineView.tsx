@@ -932,6 +932,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
             uid={inspectedUid()}
             roomMap={props.roomMap}
             setup={props.setup}
+            bank={props.uidBank}
             loadFootprint={props.loadUidFootprint}
             onSelectUid={setInspectedUid}
             onToggleHighlightUid={props.onToggleHighlightUid}

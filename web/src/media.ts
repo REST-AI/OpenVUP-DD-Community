@@ -36,6 +36,7 @@ export class RoomMedia {
   private surface: DesktopVideoSurface | null = null
   private snapshot: MediaSnapshot = { state: 'loading', levels: [], activeLevel: null, native: false }
   private transfers: Transfer[] = []
+  private pendingSwitch?: { index: number; since: number; release: () => void }
   private started = false
   private hasPlayed = false
   private wantsPlay = false
@@ -78,7 +79,7 @@ export class RoomMedia {
       transfers: this.transfers.splice(0) }
   }
 
-  setQuality(index: number): void {
+  setQuality(index: number, release?: () => void): void {
     const hls = this.hls
     if (!hls || this.snapshot.state === 'error' || !this.snapshot.levels.some((level) => level.index === index)) return
 
@@ -89,7 +90,9 @@ export class RoomMedia {
       hls.startLoad()
       if (this.wantsPlay) void this.play()
     } else if (hls.manualLevel !== index) {
-      // Future fragments can switch while already buffered media continues playing.
+      // The queue limits new downloads. Keep playing existing buffers and
+      // leave the displayed quality tied to LEVEL_SWITCHED.
+      this.pendingSwitch = release ? { index, since: performance.now(), release } : undefined
       hls.loadLevel = index
     }
   }
@@ -157,6 +160,7 @@ export class RoomMedia {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.pendingSwitch = undefined
     this.surface?.dispose()
     this.surface = null
     for (const [name, handler] of this.videoEvents) {
@@ -234,6 +238,15 @@ export class RoomMedia {
         if (this.transfers.length > 64) this.transfers.shift()
       }
     })
+    hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag, part, stats }) => {
+      const request = this.pendingSwitch
+      if (!request || frag.type !== 'main' || frag.level !== request.index || frag.sn === 'initSegment'
+        || frag.gap || part?.gap || stats.aborted || !(stats.loading.start >= request.since)) return
+      const streams = (part ?? frag).elementaryStreams
+      if (!streams.video && !streams.audiovideo) return
+      this.pendingSwitch = undefined
+      request.release()
+    })
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, { levels }) => {
       this.update({ levels: mediaLevels(levels) })
     })
@@ -270,6 +283,7 @@ export class RoomMedia {
 
   private fail(error: string, failure: MediaSnapshot['failure'] = 'media'): void {
     if (this.disposed || this.snapshot.state === 'error') return
+    this.pendingSwitch = undefined
     this.hls?.stopLoad()
     this.update({ state: 'error', error, failure })
   }

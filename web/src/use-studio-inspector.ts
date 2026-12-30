@@ -1,3 +1,4 @@
+import type { UidBank } from './use-uid-bank.ts'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { copyText } from './clipboard.ts'
 import type { DanmakuIdentitySettings, DanmakuSetup, RoomLabel } from './danmaku-setup.ts'
@@ -52,6 +53,7 @@ export type StudioInspectorProps = {
   clipper?: StudioClipper
   loadContextWindow: (params: { roomId: string; at?: number; seq?: number; windowMs?: number; signal?: AbortSignal }) => Promise<DDContextResponse>
   loadRoomStats?: (roomId: string, signal?: AbortSignal) => Promise<DDRoomStats | undefined>
+  uidBank: UidBank
   loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
   onAnchorChange: (anchor: StudioContextAnchor | undefined) => void
   onInspectUidChange: (uid: string | undefined) => void

@@ -15,11 +15,17 @@ export function UidWatchList(props: {
   onChange: (uids: string[]) => void
 }) {
   const [draft, setDraft] = createSignal('')
-  const [notice, setNotice] = createSignal('')
+  const [message, setMessage] = createSignal<{ text: string; list?: string }>({ text: '' })
+  const setNotice = (text: string, list?: string) => setMessage({ text, list })
   const [editing, setEditing] = createSignal(false)
   const [removed, setRemoved] = createSignal<{ uid: string; name: string; index: number }>()
   const [limit, setLimit] = createSignal(pageSize)
   const key = createMemo(() => props.uids.join(','))
+  const notice = () => message().list === undefined || message().list === key() ? message().text : ''
+  const undoable = createMemo(() => {
+    const item = removed()
+    return item && !props.uids.includes(item.uid) ? item : undefined
+  })
   const shown = createMemo(() => props.uids.slice(0, limit()))
   const hosts = createMemo(() => new Map([...props.labels.values()].filter(room => room.ownerUid)
     .map(room => [room.ownerUid, room])))
@@ -40,8 +46,14 @@ export function UidWatchList(props: {
     setLimit(pageSize)
   })
 
-  // Use the event machine's existing account-scoped records, never a public
-  // reverse lookup. Don't request a whole imported list in the background.
+  // Only page through local session records. A public lookup requires a click
+  // on the corresponding UID and is cancelled when the list closes.
+  let active: AbortController | undefined
+  createEffect(() => props.active && !editing() && props.bank.owner(), owner => {
+    if (!owner) return
+    active = new AbortController()
+    return () => { active?.abort(); active = undefined }
+  })
   const visibleKey = createMemo(() => props.active ? shown().join(',') : '')
   createEffect(() => [props.bank.owner(), visibleKey()] as const, ([owner, visible]) => {
     if (!owner || !visible) return
@@ -83,11 +95,12 @@ export function UidWatchList(props: {
     }
     const unchanged = next.join(',') === key()
     const adding = !editing()
+    const added = next.length - props.uids.length
     if (!unchanged) props.onChange(next)
     reset()
-    if (invalid.length) setNotice('已忽略无效 UID：' + invalid.slice(0, 3).join('、'))
-    else if (unchanged && adding) setNotice('UID 已在名单中。')
-    else if (adding && next.length > limit()) setNotice(`已添加到名单，共 ${next.length} 人。`)
+    const status = !adding ? `盯防名单已更新，共 ${next.length} 人。`
+      : unchanged ? 'UID 已在盯防名单中。' : `已加入盯防 ${added} 人，共 ${next.length} 人。`
+    setNotice(status + (invalid.length ? '已忽略无效 UID：' + invalid.slice(0, 3).join('、') : ''), next.join(','))
   }
 
   function undo() {
@@ -163,7 +176,23 @@ export function UidWatchList(props: {
               }, room => {
                 if (room) props.bank.rememberHost(room.uid, room.name, room.avatar)
               })
-              const name = () => host()?.name || profile()?.name || '待识别'
+              const name = () => props.bank.displayName(uid(), props.labels) || '暂无昵称'
+              const local = () => props.bank.checks().get(uid())
+              const external = () => props.bank.publicChecks().get(uid())
+              const status = () => {
+                switch (external()) {
+                  case 'loading': return '正在核对公开资料…'
+                  case 'limited': return '查询频繁，请稍后重试'
+                  case 'failed': return '公开资料查询失败'
+                  case 'empty': return '暂无公开主播资料'
+                }
+                switch (local()) {
+                  case 'loading': return '正在查询会话…'
+                  case 'failed': return '会话查询失败'
+                  case 'empty': return '本次会话暂无轨迹'
+                  case 'unnamed': return '会话记录无昵称'
+                }
+              }
               const recent = () => props.bank.recent().has(uid())
               const [failed, setFailed] = createSignal('')
               const avatar = () => profile()?.avatar
@@ -185,6 +214,22 @@ export function UidWatchList(props: {
                       </Show>
                     </div>
                     <code>UID {uid()}</code>
+                    <Show when={!profile()?.name && !host()?.name}>
+                      <div class="uid-name-check">
+                        <span role="status">{status()}</span>
+                        <Show when={local() === 'failed' && external() !== 'loading'}>
+                          <button type="button" class="uid-watch-action"
+                            onClick={() => active && void props.bank.identify(uid(), active.signal, true)}>重查会话</button>
+                        </Show>
+                        <button type="button" class="uid-watch-action"
+                          disabled={external() === 'loading'}
+                          title="只向 B 站查询此 UID 的公开主播资料"
+                          aria-label={`向 B 站核对 UID ${uid()} 的公开昵称`}
+                          onClick={() => active && void props.bank.verifyPublicName(uid(), active.signal)}>
+                          {external() && external() !== 'loading' ? '重试公开查询' : '核对公开昵称'}
+                        </button>
+                      </div>
+                    </Show>
                   </div>
                   <button type="button" class="uid-watch-action" aria-label={`移除 ${name()} UID ${uid()}`}
                     onClick={() => {
@@ -201,7 +246,7 @@ export function UidWatchList(props: {
           <button type="button" class="uid-watch-action" onClick={() => setLimit(n => n + pageSize)}>显示更多（剩余 {props.uids.length - limit()} 人）</button>
         </Show>
       </Show>
-      <Show when={removed()}>
+      <Show when={undoable()}>
         {item => <div class="uid-watch-undo"><span role="status">已移除 {item().name} · {item().uid}</span>
           <button type="button" class="uid-watch-action" onClick={undo}>撤销</button>
         </div>}

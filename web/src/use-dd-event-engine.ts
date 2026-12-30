@@ -1,3 +1,4 @@
+import { openUidStream, uidRequest, type UidStream } from './uid-transport.ts'
 import { useUidBank } from './use-uid-bank.ts'
 import { maxHighlightUids } from './danmaku-setup.ts'
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
@@ -67,7 +68,7 @@ export function useDDEventEngine(
       if (!ids.length) return
 
       let alive = true
-      let source: EventSource | undefined
+      let source: UidStream | undefined
       let engineId: string | undefined
       let reconnectTimer: number | undefined
       let lastActivity = Date.now()
@@ -78,14 +79,13 @@ export function useDDEventEngine(
         if (afterSeq > 0) params.set('afterSeq', String(afterSeq))
         if (engineId) params.set('engineId', engineId)
         if (owner.startsWith('account:')) params.set('account', owner.slice('account:'.length))
-        if (uids) params.set('highlightUids', uids)
         return `${liveApi}engine/stream?${params.toString()}`
       }
 
       const connect = () => {
         window.clearTimeout(reconnectTimer)
         reconnectTimer = undefined
-        const current = new EventSource(buildUrl())
+        const current = openUidStream(buildUrl(), owner, uids)
         source = current
         lastActivity = Date.now()
 
@@ -199,12 +199,13 @@ export function useDDEventEngine(
     },
   )
 
-  async function readEngine<T>(path: string, error: string, signal?: AbortSignal): Promise<T> {
+  async function readEngine<T>(path: string, error: string, signal?: AbortSignal, uids = ''): Promise<T> {
     const owner = identity()
     if (!owner) throw new Error(error)
-    const response = await fetch(`${liveApi}engine/${path}`, {
-      headers: owner.startsWith('account:') ? { 'X-DD-Account': owner.slice('account:'.length) } : undefined,
-      signal: signal ?? AbortSignal.timeout(12_000),
+    const request = uidRequest(liveApi + 'engine/' + path, owner, uids)
+    const timeout = AbortSignal.timeout(12_000)
+    const response = await fetch(request.url, {
+      ...request.init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (!response.ok) throw new Error(error)
     const result = await response.json() as T
@@ -235,10 +236,8 @@ export function useDDEventEngine(
     if (params.uid) query.set('uid', params.uid)
     if (params.beforeSeq !== undefined) query.set('beforeSeq', String(params.beforeSeq))
     if (params.limit !== undefined) query.set('limit', String(params.limit))
-    const uids = highlightKey()
-    if (uids) query.set('highlightUids', uids)
 
-    return readEngine<DDSearchResponse>(`search?${query}`, '检索直播间事件失败', params.signal)
+    return readEngine<DDSearchResponse>(`search?${query}`, '检索直播间事件失败', params.signal, highlightKey())
   }
 
   async function loadContextWindow(params: {
@@ -252,10 +251,8 @@ export function useDDEventEngine(
     if (params.at !== undefined) query.set('at', String(Math.trunc(params.at)))
     if (params.seq !== undefined) query.set('seq', String(params.seq))
     query.set('windowMs', String(params.windowMs ?? 30_000))
-    const uids = highlightKey()
-    if (uids) query.set('highlightUids', uids)
 
-    return readEngine<DDContextResponse>(`context?${query}`, '读取时间轴上下文失败', params.signal)
+    return readEngine<DDContextResponse>(`context?${query}`, '读取时间轴上下文失败', params.signal, highlightKey())
   }
 
   async function loadRoomStats(roomId: string, signal?: AbortSignal): Promise<DDRoomStats | undefined> {
@@ -268,14 +265,15 @@ export function useDDEventEngine(
   }
 
   async function loadUidFootprint(uid: string, signal?: AbortSignal, includeHighlights = true): Promise<DDUidFootprint | undefined> {
-    const query = new URLSearchParams()
-    const uids = includeHighlights && highlightKey()
-    if (uids) query.set('highlightUids', uids)
-    const qs = query.toString()
     const data = await readEngine<{ found: boolean; footprint?: DDUidFootprint }>(
-      `uid/${encodeURIComponent(uid)}${qs ? `?${qs}` : ''}`, '读取人员轨迹失败', signal,
+      `uid/${encodeURIComponent(uid)}`, '读取人员轨迹失败', signal, includeHighlights ? highlightKey() : '',
     )
-    return data.found ? data.footprint : undefined
+    if (data.found === false) return undefined
+    if (data.found !== true || data.footprint?.uid !== uid || !Array.isArray(data.footprint.names)
+      || !Array.isArray(data.footprint.recentEvents)
+      || data.footprint.recentEvents.some(e => !e || (e.senderUid !== undefined && e.senderUid !== uid))
+      || (includeHighlights && !Array.isArray(data.footprint.rooms))) throw new Error('人员轨迹与查询不符')
+    return data.footprint
   }
 
   async function createMarker(params: {

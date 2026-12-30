@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { Plugin } from 'vite'
 import { clipPath, createClipper, type Clipper } from './clipper.ts'
-import { openRooms, renewPlayback, readChannel, roomAvatar, roomStatus, type RoomApiRead } from './bilibili.ts'
+import { anchorActivity, UpstreamError, openRooms, renewPlayback, readChannel, roomAvatar, roomStatus, type RoomApiRead } from './bilibili.ts'
 import type { ArchiveMode } from './room-frame-reader.ts'
 import type { subscribeRoom as connectRoom, RoomEvent } from './bilibili.ts'
 import { createGiftTransactions } from './gift-transactions.ts'
@@ -39,6 +39,8 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
   const read = services.readChannel ?? readChannel
   const channel = (room: LiveRoom, qualities = false, renewal?: PlaybackRenewal) =>
     read(room, qualities, services.readApi, renewal)
+  let profileReads = 0
+  let profileRetryAt = 0
   const qualityReads = new Map<string, { until: number; result: ReturnType<typeof readChannel> }>()
   const avatarCache = new Map<string, { pending: Promise<string | null>; expires: number }>()
   const queryAvatar = services.roomAvatar ?? ((id: string) => roomAvatar(id, services.readApi))
@@ -438,9 +440,14 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       return handoff(request, response, url.pathname.slice(handoffPrefix.length))
     }
     const setupRoute = url.pathname === `${liveApi}setup`
+    const entriesRoute = url.pathname === `${liveApi}entries`
+    const enginePath = url.pathname.startsWith(liveApi + 'engine/') ? url.pathname.slice((liveApi + 'engine/').length) : ''
+    const uidPost = request.method === 'POST' && (entriesRoute || /^(?:stream|search|context|uid\/[1-9]\d{0,19})$/.test(enginePath))
+    const profilePost = request.method === 'POST' && enginePath === 'public-profile'
     const engineMarkersRoute = url.pathname === `${liveApi}engine/markers`
     if (
       request.method !== 'GET'
+      && !uidPost && !profilePost
       && !(setupRoute && request.method === 'PUT')
       && !(engineMarkersRoute && (request.method === 'POST' || request.method === 'DELETE'))
     ) {
@@ -502,21 +509,75 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       }
       return json(response, 200, { mode: 'account', user: identity.user, setup: await readSetup(setupDirectory, identity.user.id) })
     }
-    if (url.pathname.startsWith(`${liveApi}engine/`)) {
+    if (entriesRoute || url.pathname.startsWith(`${liveApi}engine/`)) {
       const expectedAccount = request.headers['x-dd-account'] ?? url.searchParams.get('account')
-      if (expectedAccount !== null && (identity?.status !== 200 || expectedAccount !== identity.user.id)) {
+      if ((expectedAccount !== null && (identity?.status !== 200 || expectedAccount !== identity.user.id))
+        || ((uidPost || profilePost) && identity && request.headers['x-dd-account'] !== identity.user.id)) {
         return json(response, 409, { error: '当前账号已切换' })
       }
+    }
+    if (uidPost || profilePost) {
+      if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
+        return json(response, 415, { error: '请求必须使用 JSON' })
+      }
+    }
+    if (profilePost) {
+      // Only an explicit single-UID action may call the public upstream.
+      let uid: string | undefined
+      try {
+        const body = await incomingJson(request, 256)
+        if (Object.keys(body).length === 1 && typeof body.uid === 'string') uid = normalizeBiliUid(body.uid)
+      } catch { /* Reject malformed input before contacting the upstream. */ }
+      if (!uid) return json(response, 400, { error: '请提供单个有效 UID' })
+      if (response.destroyed) return
+      if (profileReads >= 2 || Date.now() < profileRetryAt) return json(response, 429, { error: '查询频繁，请稍后再试' })
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      response.once('close', abort)
+      const signals = [controller.signal, AbortSignal.timeout(10_000)]
+      if (services.lifetime) signals.push(services.lifetime)
+      profileReads++
+      try {
+        const rows = await anchorActivity([uid], AbortSignal.any(signals), services.readApi)
+        const row = rows?.[uid]
+        if (row && normalizeBiliUid(row.uid) !== uid) return json(response, 502, { error: '公开资料与 UID 不符' })
+        const name = typeof row?.uname === 'string' ? row.uname.trim().slice(0, 64) : ''
+        return json(response, 200, name ? { uid, name } : { uid })
+      } catch (error) {
+        if (response.destroyed) return
+        if (error instanceof UpstreamError && error.limited) {
+          profileRetryAt = Date.now() + 30_000
+          return json(response, 429, { error: '查询频繁，请稍后再试' })
+        }
+        return json(response, 502, { error: '暂时无法读取公开资料' })
+      } finally {
+        profileReads--
+        response.off('close', abort)
+      }
+    }
+    let postedUids: Set<string> | undefined
+    if (uidPost) {
+      try {
+        const { uids } = await incomingJson(request, 24 * 1024)
+        if (typeof uids !== 'string' || url.searchParams.has('highlightUids') || url.searchParams.has('uids')) throw Error()
+        const list = uids ? uids.split(',') : []
+        // The host also receives an entry notice and may be outside the watch list.
+        if (list.length > maxHighlightUids + Number(entriesRoute) || list.some(uid => normalizeBiliUid(uid) !== uid)) throw Error()
+        postedUids = new Set(list)
+      } catch { return json(response, 400, { error: 'UID 名单无效或过长' }) }
+      if (response.destroyed) return
+    }
+    if (url.pathname.startsWith(`${liveApi}engine/`)) {
       const scope = engineFor(identity?.status === 200 ? identity.user.id : undefined)
       if (!scope) return json(response, 429, { error: '事件引擎会话数已满' })
       const ddEngine = scope.engine
-      const parseHighlightParam = () => new Set(
+      const parseHighlightParam = () => postedUids ?? new Set(
         (url.searchParams.get('highlightUids') ?? '').split(',', maxHighlightUids).flatMap(raw => {
           const uid = normalizeBiliUid(raw)
           return uid ? [uid] : []
         }),
       )
-      const suffix = url.pathname.slice(`${liveApi}engine/`.length)
+      const suffix = enginePath
       if (suffix === 'markers') {
         if (request.method !== 'GET' && identity?.status === 200 && request.headers['x-dd-account'] !== identity.user.id) {
           return json(response, 409, { error: '当前账号已切换' })
@@ -658,8 +719,8 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
     if (ids.length > maxRequestedRooms || !ids.every(id => roomIdPattern.test(id))) {
       return json(response, 400, { error: `请输入 1 到 ${maxRequestedRooms} 个有效房间号` })
     }
-    if (url.pathname === `${liveApi}entries`) {
-      const uids = new Set((url.searchParams.get('uids') ?? '').split(',').flatMap(value => {
+    if (entriesRoute) {
+      const uids = postedUids ?? new Set((url.searchParams.get('uids') ?? '').split(',').flatMap(value => {
         const uid = normalizeBiliUid(value)
         return uid ? [uid] : []
       }))

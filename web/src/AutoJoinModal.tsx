@@ -53,10 +53,10 @@ export function AutoJoinGrid(props: {
   const [selected, setSelected] = createSignal<string[]>([...props.initial])
   const [filter, setFilter] = createSignal('')
   const [tab, setTab] = createSignal<FilterTab>('all')
-  let body: HTMLDivElement | undefined
+  let items: HTMLDivElement | undefined
   createViewMotion(
     () => ['all', 'live', 'selected'].indexOf(tab()),
-    () => body?.querySelector<HTMLElement>('.autojoin-grid'),
+    () => items,
   )
   const [limit, setLimit] = createSignal(60)
   const [savedFeedback, setSavedFeedback] = createSignal(false)
@@ -114,7 +114,7 @@ export function AutoJoinGrid(props: {
   }
 
   return (
-    <div ref={el => { body = el }} class="autojoin-body">
+    <div class="autojoin-body">
       <p class="autojoin-desc">
         勾选开播时自动加入观看台的主播。初始默认全不勾选，满员仅轮换最早自动加入的房间，手动添加的始终保留。
       </p>
@@ -190,72 +190,74 @@ export function AutoJoinGrid(props: {
           })
         }}
       >
-        <For each={visible()} keyed={anchor => anchor.id}>
-          {anchor => {
-            const isChecked = createMemo(() => selectedSet().has(anchor().id))
-            return (
-              <label class={['autojoin-card', { 'is-selected': isChecked() }]} data-testid="autojoin-item">
-                <span class="autojoin-card-left">
-                  <AnchorAvatar
-                    roomId={anchor().id}
-                    name={anchor().name}
-                    avatar={anchor().avatar}
-                    live={anchor().live}
-                    size={36}
-                  />
-                  <span class="autojoin-card-info">
-                    <span class="autojoin-card-name-row">
-                      <strong class="autojoin-card-name">{anchor().name}</strong>
-                      <span
-                        class={[
-                          'anchor-live-pill',
-                          { 'is-live': anchor().live === true, 'is-unknown': anchor().live === null },
-                        ]}
-                      >
-                        {anchor().live === null ? '状态未知' : anchor().live ? '直播中' : '未开播'}
+        <div ref={el => { items = el }} class="autojoin-items">
+          <For each={visible()} keyed={anchor => anchor.id}>
+            {anchor => {
+              const isChecked = createMemo(() => selectedSet().has(anchor().id))
+              return (
+                <label class={['autojoin-card', { 'is-selected': isChecked() }]} data-testid="autojoin-item">
+                  <span class="autojoin-card-left">
+                    <AnchorAvatar
+                      roomId={anchor().id}
+                      name={anchor().name}
+                      avatar={anchor().avatar}
+                      live={anchor().live}
+                      size={36}
+                    />
+                    <span class="autojoin-card-info">
+                      <span class="autojoin-card-name-row">
+                        <strong class="autojoin-card-name">{anchor().name}</strong>
+                        <span
+                          class={[
+                            'anchor-live-pill',
+                            { 'is-live': anchor().live === true, 'is-unknown': anchor().live === null },
+                          ]}
+                        >
+                          {anchor().live === null ? '状态未知' : anchor().live ? '直播中' : '未开播'}
+                        </span>
+                      </span>
+                      <span class="autojoin-card-subrow">
+                        <small class="autojoin-card-id">房号 {anchor().id}</small>
+                        <Show when={anchor().title}>
+                          {title => <small class="autojoin-card-title">{title()}</small>}
+                        </Show>
                       </span>
                     </span>
-                    <span class="autojoin-card-subrow">
-                      <small class="autojoin-card-id">房号 {anchor().id}</small>
-                      <Show when={anchor().title}>
-                        {title => <small class="autojoin-card-title">{title()}</small>}
+                  </span>
+                  <Checkbox
+                    value={anchor().id}
+                    aria-label={anchor().name}
+                    class="autojoin-switch"
+                  >
+                    <span class="autojoin-switch-thumb" aria-hidden="true">
+                      <Show when={isChecked()}>
+                        <Check size={10} strokeWidth={3} />
                       </Show>
                     </span>
-                  </span>
-                </span>
-                <Checkbox
-                  value={anchor().id}
-                  aria-label={anchor().name}
-                  class="autojoin-switch"
-                >
-                  <span class="autojoin-switch-thumb" aria-hidden="true">
-                    <Show when={isChecked()}>
-                      <Check size={10} strokeWidth={3} />
-                    </Show>
-                  </span>
-                </Checkbox>
-              </label>
-            )
-          }}
-        </For>
-        <Show when={matches().length === 0}>
-          <p class="empty-inline autojoin-grid-full">
-            {tab() === 'live'
-              ? '当前没有正在开播的关注主播'
-              : tab() === 'selected'
-                ? '还没有勾选自动加入的主播'
-                : '没有匹配的关注主播'}
-          </p>
-        </Show>
-        <Show when={matches().length > limit()}>
-          <button
-            class="quiet-button autojoin-more-btn autojoin-grid-full"
-            type="button"
-            onClick={() => setLimit(value => value + 60)}
-          >
-            显示更多关注（剩余 {matches().length - limit()} 位）
-          </button>
-        </Show>
+                  </Checkbox>
+                </label>
+              )
+            }}
+          </For>
+          <Show when={matches().length === 0}>
+            <p class="empty-inline autojoin-grid-full">
+              {tab() === 'live'
+                ? '当前没有正在开播的关注主播'
+                : tab() === 'selected'
+                  ? '还没有勾选自动加入的主播'
+                  : '没有匹配的关注主播'}
+            </p>
+          </Show>
+          <Show when={matches().length > limit()}>
+            <button
+              class="quiet-button autojoin-more-btn autojoin-grid-full"
+              type="button"
+              onClick={() => setLimit(value => value + 60)}
+            >
+              显示更多关注（剩余 {matches().length - limit()} 位）
+            </button>
+          </Show>
+        </div>
       </CheckboxGroup>
 
       <div class="dialog-actions autojoin-footer">

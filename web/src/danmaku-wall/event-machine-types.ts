@@ -1,3 +1,4 @@
+import type { UidBank } from '../use-uid-bank.ts'
 import type { DanmakuIdentitySettings, DanmakuSetup, RoomLabel } from '../danmaku-setup.ts'
 import type { DDEventClientSnapshot } from '../dd-event-client-store.ts'
 import type { DDEvent, DDEventKind, DDUidFootprint } from '../dd-events.ts'
@@ -41,6 +42,7 @@ export type DDEventMachineProps = {
     windowMs?: number
     signal?: AbortSignal
   }) => Promise<DDContextResponse>
+  uidBank: UidBank
   loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
   onCreateMarker: (roomId: string, trigger?: DDEvent) => void
   onDeleteMarker: (id: string) => void

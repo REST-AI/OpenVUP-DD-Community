@@ -36,3 +36,11 @@ export function createPanelPresence(open: () => boolean) {
 export function createDialogSession(open: () => boolean) {
   return createPanelContent(() => open() ? {} : undefined).value
 }
+
+// Keep the presentation, never the underlying draft or request, until this
+// session unmounts. An open dialog always reads live state (including resets).
+export function createDialogView<T>(open: () => boolean, read: () => T) {
+  const session = createDialogSession(open)
+  const view = createMemo<T | undefined>(previous => open() ? read() : session() ? previous : undefined)
+  return { session, view }
+}

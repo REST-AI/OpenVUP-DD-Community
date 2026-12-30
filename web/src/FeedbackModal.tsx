@@ -1,4 +1,4 @@
-import { createDialogSession, createPanelPresence } from './panel-presence.ts'
+import { createDialogView, createPanelPresence } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/solid/checkbox'
 import { DialogClose, type DialogFinalFocus } from '@ui-sdk/solid/dialog'
@@ -570,7 +570,9 @@ export function FeedbackModal(props: {
     }
   }
 
-  const session = createDialogSession(() => props.open)
+  const { session, view } = createDialogView(() => props.open, () => ({
+    receipt: receipt(), copyNotice: copyNotice(),
+  }))
   return (
     <Modal
       open={props.open}
@@ -584,7 +586,7 @@ export function FeedbackModal(props: {
       <Show when={session()} keyed>
         <span class="sr-only" role="status">{submitting() ? '提交中…' : ''}</span>
         <Show
-          when={receipt()}
+          when={view()?.receipt}
           fallback={(
             <form class="feedback-form" inert={submitting()} onSubmit={event => void handleSubmit(event)}>
               <div class="feedback-section">
@@ -992,7 +994,7 @@ export function FeedbackModal(props: {
                         复制进度码
                       </button>
                     </div>
-                    <p class="feedback-privacy-note" aria-live="polite">{copyNotice()}</p>
+                    <p class="feedback-privacy-note" aria-live="polite">{view()?.copyNotice}</p>
                   </div>
                 )}
               </Show>

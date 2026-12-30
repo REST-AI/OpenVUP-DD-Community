@@ -197,6 +197,8 @@
 }
 .uid-watch-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .uid-watch-person > div { display: flex; align-items: center; gap: 5px; }
+.uid-watch-person .uid-name-check { flex-wrap: wrap; gap: 0 4px; color: var(--text-secondary); font-size: 10.5px; }
+.uid-watch-person .uid-name-check button { padding-inline: 0; color: var(--watch-accent); font-size: 10.5px; }
 .uid-watch-person strong, .uid-watch-undo span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .uid-watch-person strong { color: var(--text-primary); font-weight: 560; font-size: 12px; }
 .uid-watch-person small { flex: none; font-size: 10.5px; }

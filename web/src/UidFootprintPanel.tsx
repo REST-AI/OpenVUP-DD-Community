@@ -1,3 +1,5 @@
+import { useUidLookup } from './use-uid-lookup.ts'
+import type { UidBank } from './use-uid-bank.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { copyText } from './clipboard.ts'
 import { highlightLimitNotice, maxHighlightUids, setupForRoom, type DanmakuSetup, type RoomLabel } from './danmaku-setup.ts'
@@ -19,6 +21,7 @@ const clockFormat = new Intl.DateTimeFormat('zh-CN', {
 })
 
 export function UidFootprintPanel(props: {
+  bank: UidBank
   uid?: string
   roomMap: ReadonlyMap<string, RoomLabel>
   setup: DanmakuSetup
@@ -31,13 +34,8 @@ export function UidFootprintPanel(props: {
   compact?: boolean
 }) {
   const [draftUid, setDraftUid] = createSignal('')
-  const [footprint, setFootprint] = createSignal<DDUidFootprint | undefined>(undefined)
-  const [loading, setLoading] = createSignal(false)
-  const [notFoundUid, setNotFoundUid] = createSignal('')
-  const [error, setError] = createSignal('')
+  const [invalid, setInvalid] = createSignal(false)
   const [copiedKey, setCopiedKey] = createSignal('')
-  const [reloadTick, setReloadTick] = createSignal(0)
-
   const activeUid = createMemo(() => normalizeBiliUid(props.uid))
   const isWatched = createMemo(() => {
     const uid = activeUid()
@@ -45,38 +43,21 @@ export function UidFootprintPanel(props: {
   })
   const full = () => !isWatched() && props.setup.highlightUids.length >= maxHighlightUids
 
-  createEffect(
-    () => [activeUid(), reloadTick()] as const,
-    ([uid]) => {
-      setError('')
-      if (!uid) {
-        setFootprint(undefined)
-        setNotFoundUid('')
-        setLoading(false)
-        return
-      }
-      setDraftUid(uid)
-      const controller = new AbortController()
-      setLoading(true)
-      void props.loadFootprint(uid, controller.signal).then(
-        result => {
-          if (controller.signal.aborted) return
-          setFootprint(result)
-          setNotFoundUid(result ? '' : uid)
-          setLoading(false)
-        },
-        () => {
-          if (controller.signal.aborted) return
-          setError('读取该 UID 跨房记录失败，请稍后重试。')
-          setLoading(false)
-        },
-      )
-      return () => controller.abort()
-    },
-  )
+  const lookup = useUidLookup(props.bank, activeUid, props.loadFootprint)
+  const { footprint, loading } = lookup
+  const error = () => invalid() ? '请输入有效的纯数字 B 站 UID。'
+    : activeUid() && !props.bank.owner() ? '会话暂不可用，请检查登录状态和连接。'
+    : lookup.failed() ? '读取该 UID 跨房记录失败，请稍后重试。' : ''
+
+  createEffect(lookup.request, ({ uid }) => {
+    setInvalid(false)
+    setCopiedKey('')
+    setDraftUid(uid ?? '')
+  })
 
   async function handleCopy(key: string, text: string) {
-    if (await copyText(text)) {
+    const current = lookup.request()
+    if (await copyText(text) && current === lookup.request()) {
       setCopiedKey(key)
       window.setTimeout(() => setCopiedKey(prev => (prev === key ? '' : prev)), 1500)
     }
@@ -87,11 +68,12 @@ export function UidFootprintPanel(props: {
     const raw = draftUid().trim().replace(/^uid[:：]/i, '')
     const parsed = normalizeBiliUid(raw)
     if (!parsed) {
-      setError('请输入有效的纯数字 B 站 UID。')
+      setInvalid(true)
       return
     }
-    setError('')
-    props.onSelectUid(parsed)
+    setInvalid(false)
+    if (parsed === activeUid()) lookup.refresh()
+    else props.onSelectUid(parsed)
   }
 
   return (
@@ -112,8 +94,8 @@ export function UidFootprintPanel(props: {
               class="icon-button"
               title="刷新该 UID 最新轨迹"
               aria-label="刷新该 UID 最新轨迹"
-              disabled={loading()}
-              onClick={() => setReloadTick(v => v + 1)}
+              disabled={loading() || !props.bank.owner()}
+              onClick={() => lookup.refresh()}
             >
               <RefreshCw size={12} class={loading() ? 'feedback-spin' : undefined} aria-hidden="true" />
             </button>
@@ -184,7 +166,7 @@ export function UidFootprintPanel(props: {
               <div class="uid-identity-top">
                 <div class="uid-identity-names">
                   <strong class="uid-primary-name">
-                    {footprint()?.names[0] ?? `UID ${uid()}`}
+                    {props.bank.displayName(uid(), props.roomMap, footprint()) ?? `UID ${uid()}`}
                   </strong>
                   <code class="uid-code-badge" data-testid="uid-profile-uid">UID {uid()}</code>
                 </div>
@@ -205,7 +187,7 @@ export function UidFootprintPanel(props: {
                     class={['danmaku-inline-btn uid-watch-btn', { 'is-active': isWatched() }]}
                     aria-pressed={isWatched() ? 'true' : 'false'}
                     data-testid="uid-toggle-watch-btn"
-                    disabled={full()}
+                    disabled={full() || !props.bank.owner()}
                     title={full() ? highlightLimitNotice : undefined}
                     onClick={() => props.onToggleHighlightUid(uid())}
                   >
@@ -275,9 +257,12 @@ export function UidFootprintPanel(props: {
                 )}
               </Show>
 
-              <Show when={!loading() && notFoundUid() === uid()}>
+              <Show when={loading()}>
+                <p class="uid-panel-status" role="status">正在查询此 UID 的会话轨迹…</p>
+              </Show>
+              <Show when={lookup.empty()}>
                 <p class="uid-panel-status" role="status">
-                  本场会话暂未观测到 UID {uid()} 的进房、发言或送礼记录（你可以先点「设为盯防」，其后续出现时会自动高亮提醒）。
+                  本次会话暂无 UID {uid()} 的进房、发言或送礼记录。{isWatched() ? '已加入盯防。' : '仍可设为盯防。'}
                 </p>
               </Show>
             </div>

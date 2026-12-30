@@ -1,3 +1,5 @@
+import { useUidLookup } from './use-uid-lookup.ts'
+import type { UidBank } from './use-uid-bank.ts'
 import { createDialogSession } from './panel-presence.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { DialogFinalFocus } from '@ui-sdk/solid/dialog'
@@ -44,6 +46,7 @@ export function DDSpotlightModal(props: {
   setup: DanmakuSetup
   recentHighValue: readonly DDEvent[]
   searchEngine: (params: { q?: string; limit?: number; signal?: AbortSignal }) => Promise<DDSearchResponse>
+  uidBank: UidBank
   loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
   onFocusRoom: (roomId: string) => void
   onOpenStudio: (biliRoomId: string, anchor?: { at: number; seq: number }) => void
@@ -75,6 +78,7 @@ export function DDSpotlightModal(props: {
           setup={props.setup}
           recentHighValue={props.recentHighValue}
           searchEngine={props.searchEngine}
+          uidBank={props.uidBank}
           loadUidFootprint={props.loadUidFootprint}
           onFocusRoom={props.onFocusRoom}
           onOpenStudio={props.onOpenStudio}
@@ -96,6 +100,7 @@ function SpotlightBody(props: {
   setup: DanmakuSetup
   recentHighValue: readonly DDEvent[]
   searchEngine: (params: { q?: string; limit?: number; signal?: AbortSignal }) => Promise<DDSearchResponse>
+  uidBank: UidBank
   loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
   onFocusRoom: (roomId: string) => void
   onOpenStudio: (biliRoomId: string, anchor?: { at: number; seq: number }) => void
@@ -105,10 +110,6 @@ function SpotlightBody(props: {
 }) {
   const [query, setQuery] = createSignal('')
   const [activeIndex, setActiveIndex] = createSignal(0)
-  const [searching, setSearching] = createSignal(false)
-  const [searchHits, setSearchHits] = createSignal<DDEvent[]>([])
-  const [totalMatched, setTotalMatched] = createSignal(0)
-  const [uidPreview, setUidPreview] = createSignal<DDUidFootprint | undefined>(undefined)
   const [copiedUid, setCopiedUid] = createSignal('')
 
   const keys = createMemo(() => shortcutLabels(props.apple))
@@ -124,67 +125,44 @@ function SpotlightBody(props: {
     ).slice(0, 6)
   })
 
-  createEffect(
-    () => props.active ? query().trim() : undefined,
-    q => {
-      if (q === undefined) return
-      setActiveIndex(0)
-      if (!q) {
-        setSearchHits([])
-        setTotalMatched(0)
-        setUidPreview(undefined)
-        setSearching(false)
-        return
-      }
-      const controller = new AbortController()
-      setSearching(true)
-      const currentParsed = parseSpotlightQuery(q)
+  const lookup = useUidLookup(props.uidBank, () => props.active ? parsed().uid : undefined, props.loadUidFootprint, 60)
+  const search = createMemo(() => ({ q: props.active ? query().trim() : '', owner: props.uidBank.owner() }))
+  const [response, setResponse] = createSignal<{ key: ReturnType<typeof search>; data: DDSearchResponse }>()
+  const result = createMemo(() => response()?.key === search() ? response()?.data : undefined)
+  const available = () => Boolean(search().owner)
+  const searching = () => available() && (Boolean(search().q && !result()) || lookup.loading())
+  const totalMatched = () => result()?.totalMatched ?? 0
 
-      const timer = window.setTimeout(() => {
-        const tasks: Promise<void>[] = [
-          props.searchEngine({ q, limit: 50, signal: controller.signal }).then(res => {
-            if (controller.signal.aborted) return
-            setSearchHits(res.items)
-            setTotalMatched(res.totalMatched)
-          }).catch(() => {
-            if (!controller.signal.aborted) {
-              setSearchHits([])
-              setTotalMatched(0)
-            }
-          }),
-        ]
-        if (currentParsed.uid) {
-          tasks.push(
-            props.loadUidFootprint(currentParsed.uid, controller.signal).then(fp => {
-              if (!controller.signal.aborted) setUidPreview(fp)
-            }).catch(() => {
-              if (!controller.signal.aborted) setUidPreview(undefined)
-            }),
-          )
-        } else {
-          setUidPreview(undefined)
-        }
-        void Promise.all(tasks).finally(() => {
-          if (!controller.signal.aborted) setSearching(false)
-        })
-      }, 60)
-
-      return () => {
-        window.clearTimeout(timer)
-        controller.abort()
+  createEffect(search, key => {
+    setActiveIndex(0)
+    setCopiedUid('')
+    setResponse(undefined)
+    if (!key.q || !key.owner) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      const done = (data: DDSearchResponse) => {
+        if (!controller.signal.aborted && search() === key) setResponse({ key, data })
       }
-    },
-  )
+      void props.searchEngine({ q: key.q, limit: 50, signal: controller.signal }).then(
+        done, () => done({ items: [], totalMatched: 0, hasMore: false }),
+      )
+    }, 60)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  })
 
   const displayedEvents = createMemo(() =>
-    query().trim() ? searchHits() : props.recentHighValue.slice(0, 24),
+    query().trim() ? result()?.items ?? [] : props.recentHighValue.slice(0, 24),
   )
 
   const items = createMemo<SpotlightActionItem[]>(() => {
     const out: SpotlightActionItem[] = []
+    if (!available()) return out
     const uid = parsed().uid
     if (uid) {
-      out.push({ key: `uid:${uid}`, kind: 'uid', uid, footprint: uidPreview() })
+      out.push({ key: `uid:${uid}`, kind: 'uid', uid, footprint: lookup.footprint() })
     }
     for (const room of matchedRooms()) {
       out.push({ key: `room:${room.id}`, kind: 'room', room, biliId: room.bili?.id })
@@ -222,6 +200,7 @@ function SpotlightBody(props: {
   }
 
   function handleKeyDown(event: KeyboardEvent) {
+    if (event.target instanceof Element && event.target.closest('button, a')) return
     const list = items()
     if (!list.length) return
     if (event.key === 'ArrowDown') {
@@ -239,7 +218,8 @@ function SpotlightBody(props: {
 
   async function copyUidInline(uid: string, event: MouseEvent) {
     event.stopPropagation()
-    if (await copyText(uid)) {
+    const key = search()
+    if (await copyText(uid) && search() === key) {
       setCopiedUid(uid)
       window.setTimeout(() => setCopiedUid(prev => (prev === uid ? '' : prev)), 1400)
     }
@@ -272,7 +252,7 @@ function SpotlightBody(props: {
             </button>
           )}
         </For>
-        <Show when={props.setup.highlightUids.length > 0}>
+        <Show when={available() && props.setup.highlightUids.length > 0}>
           <button
             type="button"
             class="dd-preset-chip is-watched"
@@ -288,7 +268,8 @@ function SpotlightBody(props: {
           when={items().length > 0}
           fallback={(
             <div class="dd-spotlight-empty" role="status">
-              {searching() ? '正在检索会话索引…' : '没有匹配的直播间、UID 或弹幕事件。'}
+              {!available() ? '会话暂不可用，请检查登录状态和连接。'
+                : searching() ? '正在检索会话索引…' : '没有匹配的直播间、UID 或弹幕事件。'}
             </div>
           )}
         >
@@ -314,8 +295,14 @@ function SpotlightBody(props: {
                             <span class="dd-tier-pill is-tier-B">
                               <User size={11} aria-hidden="true" />UID 画像
                             </span>
-                            <strong>{uidItem().footprint?.names[0] ?? `B站用户 ${uidItem().uid}`}</strong>
+                            <strong>{props.uidBank.displayName(uidItem().uid, props.roomMap, uidItem().footprint) ?? '暂无昵称'}</strong>
                             <code>UID {uidItem().uid}</code>
+                            <Show when={lookup.loading()}><span class="spotlight-uid-stats">正在查询轨迹…</span></Show>
+                            <Show when={lookup.empty()}><span class="spotlight-uid-stats">本次会话暂无轨迹</span></Show>
+                            <Show when={lookup.failed()}>
+                              <button type="button" class="danmaku-inline-btn"
+                                onClick={event => { event.stopPropagation(); lookup.refresh() }}>轨迹查询失败，重试</button>
+                            </Show>
                             <Show when={uidItem().footprint}>
                               {fp => (
                                 <span class="spotlight-uid-stats">
@@ -440,7 +427,7 @@ function SpotlightBody(props: {
 
       <div class="dd-spotlight-footer">
         <span>
-          {query().trim()
+          {!available() ? '会话暂不可用' : query().trim()
             ? (searching() ? '检索中…' : `共命中 ${totalMatched()} 条会话事件`)
             : `最近跨房高能账本（${props.recentHighValue.length} 条）`}
         </span>

@@ -1815,9 +1815,13 @@ const nativeOriginal = (fixture: OriginalFixture) => ({
   hasQualityChoices: true,
 })
 
+// Only the direct renditions under test need the real sample server. Leave
+// the 16 development tiles' master playlists blocked by mockBaseRoutes so
+// they cannot queue restored rooms behind unrelated connections.
+const startupRenditions = `${hlsOrigin}*/{360p,1080p}/**`
+
 async function mockOriginalStartupRoutes(page: Page, fixtures: OriginalFixture[]) {
-  // These scenarios verify decoded video from the real local sample server.
-  await page.route(`${hlsOrigin}**`, route => route.continue())
+  await page.route(startupRenditions, route => route.continue())
   await page.route('**/api/dd/live/channels?*', route => {
     const ids = new URL(route.request().url()).searchParams.get('rooms')?.split(',') ?? []
     return route.fulfill({
@@ -2183,7 +2187,7 @@ for (const manual of [false, true]) {
   test(`startup reconciliation ${manual ? 'preserves manual focus' : 'focuses the first playable room'} after an authorized probe`, async ({ page }) => {
     const fixture = originalFixtures[1]
     await mockStartup(page, ['990100', fixture.id], true)
-    await page.route(`${hlsOrigin}**`, route => route.continue())
+    await page.route(startupRenditions, route => route.continue())
     await page.route('**/api/dd/live/channels?rooms=990100*', route => route.fulfill({ json: { rooms: [
       { id: '990100', name: '等待第一路', title: '', live: true },
       { id: fixture.id, name: fixture.name, title: '', live: true },
@@ -2231,7 +2235,9 @@ test('saved room restore waits for verification after a desktop 503 and resumes 
   await expect(page.getByText('无法读取 B 站直播间，请稍后再试。')).toHaveCount(0)
   verified = true
   await mockSet(page, { phase: 'ready', account: { uid: '9001', name: '恢复测试号' }, updatedAt: 1000 })
-  await expect(page.getByRole('article', { name: originalFixtures[0].name, exact: true })).toHaveAttribute('data-state', 'playing')
+  const restored = page.getByRole('article', { name: originalFixtures[0].name, exact: true })
+  await expect(restored).toHaveAttribute('data-state', 'playing')
+  await expect.poll(() => restored.locator('video').evaluate(el => (el as HTMLVideoElement).videoHeight)).toBe(360)
   await expect(page.getByText('正在核对 B 站账号，稍后自动恢复直播间。')).toHaveCount(0)
   expect(reads).toBe(2)
 })
@@ -2288,6 +2294,8 @@ test('saved room restore clears a failed lookup when auto-join admits a playing 
   const error = page.getByText('没有查到可接入的直播间。')
   await expect(error).toBeVisible()
   await mockSet(page, { phase: 'ready', account: { uid: '9001', name: '恢复测试号' }, updatedAt: 1000 })
-  await expect(page.getByRole('article', { name: originalFixtures[2].name, exact: true })).toHaveAttribute('data-state', 'playing')
+  const admitted = page.getByRole('article', { name: originalFixtures[2].name, exact: true })
+  await expect(admitted).toHaveAttribute('data-state', 'playing')
+  await expect.poll(() => admitted.locator('video').evaluate(el => (el as HTMLVideoElement).videoHeight)).toBe(360)
   await expect(error).toHaveCount(0)
 })

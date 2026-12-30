@@ -23,7 +23,7 @@ export function createAccountRoomApi(send, generation, lifetime) {
       for (const job of jobs) {
         if (error) job.finish(error)
         else if (result && Object.hasOwn(result,'data')) job.finish(null, result.data)
-        else job.finish(new UpstreamError(errors[result?.error] ?? errors.unavailable, result?.error === 'unavailable'))
+        else job.finish(new UpstreamError(errors[result?.error] ?? errors.unavailable, result?.error === 'unavailable', result?.error === 'limited'))
       }
     })
     schedule()
@@ -89,7 +89,7 @@ export function createAccountRoomApi(send, generation, lifetime) {
       if (!batch || reply.id !== batch.id || reply.generation !== generation) return
       const results = reply.results
       if (Array.isArray(results) && results.length === batch.groups.length) complete(results)
-      else complete(undefined, new UpstreamError(errors[reply.error] ?? errors.unavailable, reply.error === 'unavailable'))
+      else complete(undefined, new UpstreamError(errors[reply.error] ?? errors.unavailable, reply.error === 'unavailable', reply.error === 'limited'))
     },
   }
 }

@@ -9,6 +9,10 @@ const statusURL = 'https://openvup.app/feedback/'
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
 const saved = { id: 'a3048234-52c9-49c8-bf68-0f32f4f87970', receivedAt: '2026-12-05T03:00:00Z' }
 
+test.afterEach(async ({ page }) => {
+  expect(await page.pageErrors()).toEqual([])
+})
+
 test.beforeEach(async ({ page }) => {
   await page.route(/^(?!http:\/\/127\.0\.0\.1:4173\/+)https?:\/\//, route => route.abort())
 })
@@ -197,5 +201,38 @@ for (const missing of ['secure random', 'digest'] as const) {
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(page.getByRole('button', { name: '更多功能与帮助' })).toBeFocused()
+  })
+}
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`feedback receipt fades intact and a new draft starts clean (${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion })
+    await page.route(endpoint, route => route.fulfill({ status: 201, json: saved }))
+    await page.goto('/')
+    const opener = page.getByRole('button', { name: '反馈', exact: true })
+    const dialog = page.getByRole('dialog', { name: '反馈' })
+    await opener.click()
+    await dialog.getByLabel('标题', { exact: true }).fill('回执测试')
+    await dialog.getByRole('textbox', { name: '反馈内容' }).fill('虚构问题')
+    await dialog.getByRole('button', { name: '提交反馈', exact: true }).click()
+    await expect(dialog.getByTestId('feedback-receipt')).toContainText(saved.id)
+    await expect(dialog).toHaveCSS('opacity', '1')
+    const frames = await dialog.getByRole('button', { name: '完成', exact: true }).evaluate(async button => {
+      const el = button.closest('[role="dialog"]')!
+      const content = el.textContent
+      ;(button as HTMLButtonElement).click()
+      const frames = []
+      while (el.isConnected && frames.length < 2) {
+        await new Promise(requestAnimationFrame)
+        if (el.isConnected && el.hasAttribute('inert')) frames.push(el.textContent === content && !el.querySelector('form'))
+      }
+      return frames
+    })
+    if (reducedMotion === 'no-preference') expect(frames.length).toBeGreaterThan(0)
+    expect(frames.every(Boolean)).toBe(true)
+    await expect(opener).toBeFocused()
+    await opener.click()
+    await expect(dialog.getByLabel('标题', { exact: true })).toHaveValue('')
+    await expect(dialog.getByTestId('feedback-receipt')).toHaveCount(0)
   })
 }

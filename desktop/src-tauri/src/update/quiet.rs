@@ -58,7 +58,7 @@ pub(super) fn resume_notice(
 }
 
 #[cfg(windows)]
-pub(super) fn check() -> Result<(), super::Failure> {
+fn registered_destination() -> Result<(PathBuf, winreg::RegKey), super::Failure> {
     use std::path::{Component, Prefix};
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
@@ -70,22 +70,37 @@ pub(super) fn check() -> Result<(), super::Failure> {
         .open_subkey(r"Software\openvup\OpenVUP DD")
         .and_then(|k| k.get_value(""))
         .map_err(fail)?;
-    let registered: String = user
+    let uninstall = user
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenVUP DD")
-        .and_then(|k| k.get_value("InstallLocation"))
         .map_err(fail)?;
+    let registered: String = uninstall.get_value("InstallLocation").map_err(fail)?;
     let dir = Path::new(&destination);
-    let running = std::env::current_exe().map_err(fail)?;
     if !dir.is_absolute()
         || !matches!(dir.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
         || dir.components().any(|part| part == Component::ParentDir)
         || dir.parent().is_none()
         || !same_directory(&destination, &registered)
-        || !writable_install(dir, &running)
     {
         return Err(super::Failure::Destination);
     }
-    Ok(())
+    Ok((dir.to_owned(), uninstall))
+}
+
+#[cfg(windows)]
+pub(super) fn check() -> Result<(), super::Failure> {
+    let (dir, _) = registered_destination()?;
+    let running = std::env::current_exe().map_err(|_| super::Failure::Destination)?;
+    writable_install(&dir, &running)
+        .then_some(())
+        .ok_or(super::Failure::Destination)
+}
+
+#[cfg(windows)]
+pub(super) fn current_install() -> Option<PathBuf> {
+    let (dir, uninstall) = registered_destination().ok()?;
+    let version: String = uninstall.get_value("DisplayVersion").ok()?;
+    (version == env!("CARGO_PKG_VERSION") && installed_copy(&dir, &std::env::current_exe().ok()?))
+        .then_some(dir)
 }
 
 fn same_directory(destination: &str, registered: &str) -> bool {
@@ -98,7 +113,7 @@ fn same_directory(destination: &str, registered: &str) -> bool {
         .eq_ignore_ascii_case(registered.trim_end_matches('\\'))
 }
 
-fn writable_install(dir: &Path, running: &Path) -> bool {
+fn installed_copy(dir: &Path, running: &Path) -> bool {
     let exe = dir.join("openvup-dd.exe");
     if !exe
         .symlink_metadata()
@@ -112,7 +127,11 @@ fn writable_install(dir: &Path, running: &Path) -> bool {
     let (Ok(installed), Ok(active)) = (exe.canonicalize(), running.canonicalize()) else {
         return false;
     };
-    if installed != active {
+    installed == active
+}
+
+fn writable_install(dir: &Path, running: &Path) -> bool {
+    if !installed_copy(dir, running) {
         return false;
     }
     // A directory's read-only attribute does not establish effective access

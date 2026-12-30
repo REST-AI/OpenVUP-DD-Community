@@ -7,7 +7,10 @@ const initial: FollowState = { status: 'loading', anchors: [] }
 
 function readFollowings(signal: AbortSignal, force = false): Promise<FollowState> {
   return new Promise(resolve => {
-    const requestId = crypto.randomUUID()
+    // Never fall back to a predictable ID for the account bridge.
+    let requestId: string | undefined
+    try { requestId = globalThis.crypto?.randomUUID?.() } catch { /* Restricted WebView. */ }
+    if (!requestId) return resolve({ status: 'error', anchors: [] })
     let timeout = window.setTimeout(() => finish({ status: 'bridge-missing', anchors: [] }), 500)
     function finish(state: FollowState) {
       window.clearTimeout(timeout)
@@ -31,10 +34,14 @@ function readFollowings(signal: AbortSignal, force = false): Promise<FollowState
     }
     window.addEventListener('message', receive)
     signal.addEventListener('abort', cancel, { once: true })
-    window.postMessage(
-      { channel: 'openvup-dd:followings', type: 'read', requestId, ...(force ? { force: true } : {}) },
-      location.origin,
-    )
+    try {
+      window.postMessage(
+        { channel: 'openvup-dd:followings', type: 'read', requestId, ...(force ? { force: true } : {}) },
+        location.origin,
+      )
+    } catch {
+      finish({ status: 'error', anchors: [] })
+    }
   })
 }
 
@@ -57,6 +64,7 @@ export function useFollowedAnchors(account: Accessor<string | undefined>) {
         setState(undefined)
         return
       }
+      setLastSyncedAt(undefined)
       const activeAccount = owner
       const lifetime = new AbortController()
       let activeRequest: AbortController | null = null
@@ -100,6 +108,10 @@ export function useFollowedAnchors(account: Accessor<string | undefined>) {
         if (event.source !== window || event.origin !== location.origin || event.data?.channel !== 'openvup-dd:followings'
           || event.data.type !== 'permission-changed') return
         if (event.data.granted !== true) {
+          activeRequest?.abort()
+          activeRequest = null
+          updated = 0
+          setLastSyncedAt(undefined)
           setSyncing(false)
           setState({ account: activeAccount, data: { status: 'permission', anchors: [] } })
         } else {

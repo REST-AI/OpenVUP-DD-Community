@@ -1,3 +1,5 @@
+import { maxHighlightUids } from './danmaku-setup.ts'
+import { openUidStream, type UidStream } from './uid-transport.ts'
 import { createEffect, createMemo, createSignal, For } from 'solid-js'
 import { LogIn } from './icons.tsx'
 import { liveApi, normalizeBiliUid, type LiveRoom } from './live-danmaku.ts'
@@ -15,7 +17,7 @@ export function FocusedRoomEntryNotice(props: {
   const activeRoomId = createMemo(() => props.room?.id)
   const roomOwnerUid = createMemo(() => props.room?.ownerUid)
   const uidKey = createMemo(() => {
-    const ids = new Set(props.highlightUids)
+    const ids = new Set([...new Set(props.highlightUids)].slice(0, maxHighlightUids))
     const ownerUid = roomOwnerUid()
     if (ownerUid) ids.add(ownerUid)
     return [...ids].sort().join(',')
@@ -23,11 +25,15 @@ export function FocusedRoomEntryNotice(props: {
 
   createEffect(
     () => [activeRoomId(), roomOwnerUid(), props.identity, uidKey()] as const,
-    ([roomId, ownerUid, _identity, key]) => {
+    ([roomId, ownerUid, identity, key]) => {
       setNotices([])
       if (!roomId || !key) return
       const uids = new Set(key.split(','))
-      const stream = new EventSource(`${liveApi}entries?${new URLSearchParams({ rooms: roomId, uids: key })}`)
+      const query = new URLSearchParams({ rooms: roomId })
+      if (identity.startsWith('account:')) query.set('account', identity.slice('account:'.length))
+      const path = `${liveApi}entries?${query}`
+      let stream: UidStream
+      let retry: number | undefined
       const expires = new Map<string, number>()
       const forget = (uid: string) => {
         window.clearTimeout(expires.get(uid))
@@ -52,8 +58,23 @@ export function FocusedRoomEntryNotice(props: {
           setNotices(items => items.filter(item => item.uid !== uid))
         }, noticeDuration))
       }
-      stream.addEventListener('room-entry', receive)
+      const connect = () => {
+        const current = openUidStream(path, identity, key, true)
+        stream = current
+        current.addEventListener('room-entry', receive)
+        // Native EventSource reconnects on its own, POST streams do not.
+        if (current instanceof EventSource) return
+        current.onerror = () => {
+          if (stream !== current) return
+          current.close()
+          current.removeEventListener('room-entry', receive)
+          retry = window.setTimeout(connect, 4000)
+        }
+      }
+      connect()
       return () => {
+        window.clearTimeout(retry)
+        stream.onerror = null
         stream.removeEventListener('room-entry', receive)
         stream.close()
         for (const timer of expires.values()) window.clearTimeout(timer)

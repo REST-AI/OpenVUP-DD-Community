@@ -48,9 +48,11 @@ type RoomSink = {
 
 export class UpstreamError extends Error {
   readonly retryable: boolean
-  constructor(message: string, retryable: boolean) {
+  readonly limited: boolean
+  constructor(message: string, retryable: boolean, limited = false) {
     super(message)
     this.retryable = retryable
+    this.limited = limited
   }
 }
 
@@ -157,12 +159,13 @@ async function apiData(url: string, signal?: AbortSignal, identity?: Guest, allo
   const rawCode = body?.code
   const code = response.ok || typeof rawCode === 'number' || typeof rawCode === 'string' ? Number(rawCode) : NaN
   const retryable = Number.isFinite(code) && retryableCodes.has(code)
+  const limited = [412, 429].includes(response.status) || [-352, -412, -509, 429].includes(code)
   if (!response.ok && !retryable) {
-    throw new UpstreamError(`B 站 HTTP ${response.status}`, response.status === 429 || response.status >= 500)
+    throw new UpstreamError(`B 站 HTTP ${response.status}`, response.status === 429 || response.status >= 500, limited)
   }
   // A late response may have used credentials that another request already refreshed.
   if (identity && identity === guest && (code === -352 || code === -412)) guest = undefined
-  throw new UpstreamError(`B 站返回 ${code || '未知错误'}`, retryable)
+  throw new UpstreamError(`B 站返回 ${code || '未知错误'}`, retryable, limited)
 }
 
 let guest: Guest | undefined

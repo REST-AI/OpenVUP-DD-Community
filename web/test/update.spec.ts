@@ -144,3 +144,35 @@ test('desktop update never trusts a synthetic event without the desktop bridge',
   await expect(dialog(page)).toHaveCount(0)
   await expect(page.locator('#root')).toHaveJSProperty('inert', false)
 })
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`desktop update preserves download content on exit and replaces it on reopen (${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion })
+    await desktop(page, { ...offer, phase: 'download', received: 6_000_000, total: 12_000_000 })
+    const panel = dialog(page)
+    await expect(panel).toHaveCSS('opacity', '1')
+    await expect(panel).toContainText('50%')
+    const exit = await panel.evaluate(async el => {
+      const content = el.textContent
+      window.testUpdate.publish(null)
+      const samples = []
+      while (el.isConnected && samples.length < 30) {
+        await new Promise(requestAnimationFrame)
+        if (el.isConnected && el.hasAttribute('inert')) {
+          samples.push(el.textContent === content && !document.getElementById('root')?.inert)
+          if (samples.length >= 2) break
+        }
+      }
+      return samples
+    })
+    if (reducedMotion === 'no-preference') expect(exit.length).toBeGreaterThan(0)
+    expect(exit.every(Boolean)).toBe(true)
+    await publish(page, { id: 'second', version: '0.3.6', phase: 'withdrawn', message: '已撤回' })
+    await expect(panel).toContainText('0.3.6')
+    await expect(panel).not.toContainText('0.3.5')
+    await expect(panel.getByRole('alert')).toHaveText('已撤回')
+    await panel.getByRole('button', { name: '知道了' }).click()
+    await expect(panel).toHaveCount(0)
+    expect(await choices(page)).toEqual(['second:dismiss'])
+  })
+}

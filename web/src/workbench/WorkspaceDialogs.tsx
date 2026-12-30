@@ -192,6 +192,7 @@ export function WorkspaceDialogs(props: {
         setup={setup()}
         recentHighValue={ddEngine.snapshot().recentHighValue}
         searchEngine={ddEngine.searchEngine}
+        uidBank={ddEngine.uidBank}
         loadUidFootprint={ddEngine.loadUidFootprint}
         onFocusRoom={roomId => {
           if (studioRoom()) enterStudioForRoom(roomId)

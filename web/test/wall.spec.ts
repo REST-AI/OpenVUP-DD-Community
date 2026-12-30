@@ -411,6 +411,31 @@ test('starts 16 distinct browser players from the local fixture server', async (
     { timeout: 12_000 }).toBe(16)
 })
 
+test('switches 16 playing originals to adaptive quality without replacing players', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('sidebar-tab-quality').click()
+  const videos = page.getByTestId('room').locator('video')
+  // Make the slow path deterministic: every player has already buffered
+  // original-quality media before the wall-wide change is requested.
+  await expect.poll(() => videos.evaluateAll(nodes => nodes.filter(node => {
+    const v = node as HTMLVideoElement
+    return v.videoHeight === 1080 && v.currentTime > .15 && !v.paused
+  }).length), { timeout: 15_000 }).toBe(16)
+  const players = await page.evaluateHandle(() =>
+    Array.from(document.querySelectorAll<HTMLVideoElement>('[data-testid="room"] video'),
+      video => ({ video, source: video.currentSrc, time: video.currentTime })))
+  try {
+    await page.getByRole('radio', { name: '自适应', exact: true }).click()
+    await expect.poll(() => players.evaluate(rows => rows.filter(({ video, source, time }) =>
+      video.isConnected && video.currentSrc === source && video.currentTime > time + .15
+      && !video.paused && video.videoHeight === 360
+      && video.closest('article[data-state="playing"][data-quality="360p"]'),
+    ).length), { timeout: 24_000 }).toBe(16)
+  } finally {
+    await players.dispose()
+  }
+})
+
 test('keeps four pane controls visible on a wide desktop and centers the enlarged video', async ({ page }) => {
   await page.setViewportSize({ width: 1840, height: 1000 })
   const wall = new WallPage(page)

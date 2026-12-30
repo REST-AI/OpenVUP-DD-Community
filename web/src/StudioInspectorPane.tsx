@@ -841,6 +841,7 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
               compact
               roomMap={props.roomMap}
               setup={props.setup}
+              bank={props.uidBank}
               loadFootprint={props.loadUidFootprint}
               onSelectUid={next => props.onInspectUidChange(next)}
               onToggleHighlightUid={props.onToggleHighlightUid}

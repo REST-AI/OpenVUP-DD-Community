@@ -1,4 +1,4 @@
-import { createDialogSession } from './panel-presence.ts'
+import { createDialogView } from './panel-presence.ts'
 import { createMemo, Show } from 'solid-js'
 import { AlertTriangle } from './icons.tsx'
 import { Modal, resolveModalFinalFocus } from './Modal.tsx'
@@ -21,7 +21,12 @@ function size(bytes: number) {
 }
 
 export function DesktopUpdateModal(props: { update: DesktopUpdate; fallback: () => HTMLElement | undefined }) {
-  const { snapshot, open, pending, notice, respond } = props.update
+  const { open, pending, respond } = props.update
+  const { session, view } = createDialogView(open, () => ({
+    snapshot: props.update.snapshot(), notice: props.update.notice(),
+  }))
+  const snapshot = () => view()?.snapshot
+  const notice = () => view()?.notice
   const phase = createMemo(() => snapshot()?.phase ?? 'offer')
   const progress = createMemo(() => !['offer', 'error', 'withdrawn'].includes(phase()))
   const locked = createMemo(() => pending() || phase() === 'installing')
@@ -41,7 +46,6 @@ export function DesktopUpdateModal(props: { update: DesktopUpdate; fallback: () 
     if (state.total) return amount + ' / ' + size(state.total)
     return state.received ? amount : '正在连接…'
   })
-  const session = createDialogSession(open)
   let opener: HTMLElement | undefined
   const dismiss = () => {
     if (locked()) return

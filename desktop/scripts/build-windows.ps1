@@ -17,7 +17,7 @@ local install testing. Verify published artifacts on a stock Windows trust store
 param(
     [Parameter(Mandatory)][string] $TauriCliPath,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [string] $ProjectDirectory = (Join-Path $PSScriptRoot '..'),
+    [ValidateNotNullOrEmpty()][string] $ProjectDirectory,
     [string] $ExecutableName = 'openvup-dd.exe',
     [string] $SignToolPath,
     [string] $SevenZipPath,
@@ -40,6 +40,10 @@ if ([bool]$ArtifactSigningDlib -ne [bool]$ArtifactSigningMetadata -or
     throw 'Choose a certificate thumbprint, an Artifact Signing DLL and metadata pair, Community or explicit UnsignedCandidate mode.'
 }
 
+# Windows PowerShell -File can bind defaults before $PSScriptRoot is set.
+if (!$PSBoundParameters.ContainsKey('ProjectDirectory')) {
+    $ProjectDirectory = Join-Path $PSScriptRoot '..'
+}
 $tool = (Resolve-Path -LiteralPath $TauriCliPath).Path
 $project = (Resolve-Path -LiteralPath $ProjectDirectory).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)

@@ -252,7 +252,10 @@ test('renders the 3-column DD Event Machine with high-value swimlane, compound s
     })
   })
 
-  const now = Date.now()
+  // Keep all four events and the marker in one complete 10s interval,
+  // including when the test starts just after a real clock boundary.
+  const bucketStartAt = Math.floor(Date.now() / 10_000) * 10_000 - 10_000
+  const now = bucketStartAt + 5000
   const sampleEvents = [
     {
       seq: 4,
@@ -337,8 +340,8 @@ test('renders the 3-column DD Event Machine with high-value swimlane, compound s
         '9002': [sampleEvents[1]],
       },
       energy: {
-        '9001': [{ roomId: '9001', bucketStartAt: Math.floor(now / 10000) * 10000, danmakuCount: 15, paidAmountRmb: 500, paidCount: 1, peakTier: 'S' }],
-        '9002': [{ roomId: '9002', bucketStartAt: Math.floor(now / 10000) * 10000, danmakuCount: 8, paidAmountRmb: 198, paidCount: 1, peakTier: 'A' }],
+        '9001': [{ roomId: '9001', bucketStartAt, danmakuCount: 15, paidAmountRmb: 500, paidCount: 1, peakTier: 'S' }],
+        '9002': [{ roomId: '9002', bucketStartAt, danmakuCount: 8, paidAmountRmb: 198, paidCount: 1, peakTier: 'A' }],
       },
       markers: [
         {
@@ -430,7 +433,9 @@ test('renders the 3-column DD Event Machine with high-value swimlane, compound s
   // Center 10s heatmap strip renders active spikes and clicks straight into ±30s context.
   const centerHeatmap = machine.getByTestId('dd-machine-heatmap')
   await expect(centerHeatmap).toBeVisible()
-  await expect(centerHeatmap.getByTestId('dd-machine-heat-active-slot')).toHaveCount(1)
+  const activeSlot = centerHeatmap.getByTestId('dd-machine-heat-active-slot')
+  await expect(activeSlot).toHaveCount(1)
+  await expect(activeSlot).toHaveAttribute('title', /弹幕 23 条.*付费 ¥698.*五百元高能醒目留言/)
 
   // Free gifts are folded by default for better DD readability (3 visible instead of 4).
   await expect(machine.getByTestId('dd-event-row')).toHaveCount(3)
@@ -452,7 +457,11 @@ test('renders the 3-column DD Event Machine with high-value swimlane, compound s
   await expect.poll(() => page.evaluate(() => (window as unknown as { __copiedTexts: string[] }).__copiedTexts)).toContain('9007199254740993')
 
   // Clicking the center 10s heatmap spike opens ±30s context window, and LIVE returns to the live stream.
-  await centerHeatmap.getByTestId('dd-machine-heat-active-slot').first().click()
+  const markerRequest = page.waitForRequest('**/api/dd/live/engine/context?*')
+  await activeSlot.click()
+  expect(Object.fromEntries(new URL((await markerRequest).url()).searchParams)).toMatchObject({
+    roomId: '9001', at: String(now - 1000), seq: '4', windowMs: '30000',
+  })
   await expect(machine.getByTestId('machine-context-banner')).toContainText('±30 秒')
   await centerHeatmap.getByRole('button', { name: '回 LIVE' }).click()
   await expect(machine.getByTestId('machine-context-banner')).toHaveCount(0)
