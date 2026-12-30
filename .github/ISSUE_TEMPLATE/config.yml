@@ -1,5 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: 通过表单反馈
-    url: https://vr287.com/openvup-app/DD/feedback
-    about: 反馈内容不会显示在公开 Issues 中。请勿提交密码或登录凭据。
+- name: 私密反馈与安全报告
+  url: https://openvup.app/feedback/#dd
+  about: 请保存私密进度码。涉及安全问题，请在标题中标注「安全报告」。
+- name: 查询私密反馈进度
+  url: https://openvup.app/feedback/#progress
+  about: 使用提交时保存的进度码，请勿在公开区粘贴或截图。
