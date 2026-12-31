@@ -254,7 +254,8 @@ export async function openRooms(limit: number, expanded = false, read: RoomApiRe
     const id = String(room.roomid)
     if (!roomIdPattern.test(id) || !room.uname || room.status !== true || room.is_ad || candidates.has(id)) continue
     const ownerUid = normalizeBiliUid(room.uid)
-    candidates.set(id, { id, name: String(room.uname).slice(0, 48), title: String(room.title ?? '').slice(0, 120),
+    const avatar = emoteUrl(room.face)
+    candidates.set(id, { id, ...(avatar ? { avatar } : {}), name: String(room.uname).slice(0, 48), title: String(room.title ?? '').slice(0, 120),
       ...(ownerUid ? { ownerUid } : {}) })
     if (candidates.size === limit) break
   }
@@ -282,9 +283,10 @@ export async function roomStatus(id: string, read: RoomApiRead = apiData): Promi
   return null
 }
 
-export async function roomAvatar(id: string, read: RoomApiRead = apiData): Promise<string | null> {
+export async function roomAvatar(id: string, read: RoomApiRead = apiData) {
   const anchor = await read(`${api}/live_user/v1/UserInfo/get_anchor_in_room?roomid=${id}`)
-  return emoteUrl(anchor?.info?.face) ?? null
+  const avatar = emoteUrl(anchor?.info?.face)
+  return avatar ? { avatar, uid: normalizeBiliUid(anchor?.info?.uid) } : null
 }
 
 function biliHlsVariant(roomInfo: Awaited<ReturnType<typeof playInfo>>, requestedQn: number, avoidHost?: string) {
@@ -355,22 +357,43 @@ export async function readChannel(room: LiveRoom, verifyQualities = false, read:
     const id = String(roomInfo?.room_id)
     if (!roomIdPattern.test(id)) return { ...room, live: null }
     const basic = (await metadata)?.by_room_ids?.[id]
-    const channel = {
-      ...room,
-      id,
-      name: room.name || (typeof basic?.uname === 'string' ? basic.uname.trim().slice(0, 48) : ''),
+    // Select one owner before joining data from different reads. A room can
+    // have a label even when we cannot verify the person behind that label.
+    const originalUid = normalizeBiliUid(room.ownerUid)
+    const baseUid = normalizeBiliUid(basic?.uid)
+    let uid = normalizeBiliUid(roomInfo.uid)
+      ?? (String(initialRoomInfo?.room_id) === id ? normalizeBiliUid(initialRoomInfo?.uid) : undefined)
+      ?? originalUid ?? baseUid
+    const original = room.ownerUid == null || (originalUid && originalUid === uid) ? room : undefined
+    const base = basic?.uid == null || (baseUid && baseUid === uid) ? basic : undefined
+    const baseName = typeof base?.uname === 'string' ? base.uname.trim().slice(0, 48) : ''
+    const channel: LiveChannel = {
+      id, name: original?.name || baseName,
       title: room.title || (typeof basic?.title === 'string' ? basic.title.trim().slice(0, 120) : ''),
       live: liveStatus(roomInfo.live_status),
     }
+    let ownerName = (originalUid && originalUid === uid ? original?.ownerName ?? original?.name : '')
+      || (baseUid && baseUid === uid ? baseName : '')
+    let avatar = (originalUid && originalUid === uid ? emoteUrl(original?.avatar) : undefined)
+      ?? (baseUid && baseUid === uid ? emoteUrl(base?.face) ?? emoteUrl(base?.uface) : undefined)
     if (!channel.name) {
       try {
         const anchor = await read(`${api}/live_user/v1/UserInfo/get_anchor_in_room?roomid=${id}`)
-        if (typeof anchor?.info?.uname === 'string') channel.name = anchor.info.uname.slice(0, 48)
+        const info = anchor?.info
+        const anchorUid = normalizeBiliUid(info?.uid)
+        uid ??= anchorUid
+        if (info && (info.uid == null || (anchorUid && anchorUid === uid))) {
+          if (typeof info.uname === 'string') channel.name = info.uname.trim().slice(0, 48)
+          if (anchorUid) {
+            ownerName = channel.name
+            avatar ??= emoteUrl(info.face)
+          }
+        }
       } catch { /* The room is still addressable by its canonical ID. */ }
     }
-    const ownerUid = normalizeBiliUid(roomInfo.uid)
-      ?? (String(initialRoomInfo?.room_id) === id ? normalizeBiliUid(initialRoomInfo?.uid) : undefined)
-    if (ownerUid) Object.assign(channel, { ownerUid })
+    if (uid) channel.ownerUid = uid
+    if (uid && channel.name !== ownerName) channel.ownerName = ownerName
+    if (avatar) channel.avatar = avatar
     if (!channel.live || roomInfo.is_hidden || roomInfo.is_locked || roomInfo.encrypted) return channel
 
     const first = biliHlsVariant(roomInfo, requested, renewal?.avoidHost)

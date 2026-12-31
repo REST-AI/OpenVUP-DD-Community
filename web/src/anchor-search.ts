@@ -1,4 +1,4 @@
-import { emoteUrl, roomIdPattern, type LiveRoom } from './live-danmaku.ts'
+import { emoteUrl, normalizeBiliUid, roomIdPattern, type LiveRoom } from './live-danmaku.ts'
 
 export type Anchor = LiveRoom & { live: boolean | null; popularity: number | null; avatar?: string }
 export type AnchorPage = { anchors: Anchor[]; hasMore: boolean }
@@ -14,12 +14,14 @@ export function readAnchor(value: unknown): Anchor | undefined {
   const raw = value as Partial<Anchor> & { face?: unknown; uface?: unknown }
   const { id, name, title, live, popularity } = raw
   if (typeof id !== 'string' || !roomIdPattern.test(id) || typeof name !== 'string' || !name.trim()) return
+  const ownerUid = normalizeBiliUid(raw.ownerUid)
   const avatar = emoteUrl(raw.avatar ?? raw.face ?? raw.uface)
   return {
     id, name: name.trim().slice(0, 64), title: typeof title === 'string' ? title.slice(0, 120) : '',
     live: typeof live === 'boolean' ? live : null,
     popularity: live === true && typeof popularity === 'number' && Number.isSafeInteger(popularity) && popularity >= 0 ? popularity : null,
     ...(avatar ? { avatar } : {}),
+    ...(ownerUid ? { ownerUid } : {}),
   }
 }
 

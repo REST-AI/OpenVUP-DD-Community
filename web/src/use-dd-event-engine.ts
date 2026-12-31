@@ -1,4 +1,5 @@
 import { openUidStream, uidRequest, type UidStream } from './uid-transport.ts'
+import { readUidDetails, type UidDetails } from './uid-profile.ts'
 import { useUidBank } from './use-uid-bank.ts'
 import { maxHighlightUids } from './danmaku-setup.ts'
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
@@ -15,10 +16,9 @@ import type {
   DDEventKind,
   DDRoomStats,
   DDTimelineMarker,
-  DDUidFootprint,
   DDValueTier,
 } from './dd-events.ts'
-import { liveApi, type LiveUpdate } from './live-danmaku.ts'
+import { liveApi, type LiveRoom, type LiveUpdate } from './live-danmaku.ts'
 import { phaseLabel } from './live-feed-store.ts'
 
 export type DDSearchResponse = {
@@ -42,6 +42,8 @@ export function useDDEventEngine(
   highlightUids: Accessor<readonly string[]>,
   enabled: Accessor<boolean>,
   identity: Accessor<string | undefined>,
+  rooms: Accessor<readonly LiveRoom[]>,
+  followed?: Accessor<readonly LiveRoom[] | undefined>,
 ) {
   const store = new DDEventClientStore()
   const [snapshot, setSnapshot] = createSignal<DDEventClientSnapshot>(emptyDDEventClientSnapshot())
@@ -51,7 +53,7 @@ export function useDDEventEngine(
   })
   onCleanup(unsubscribeStore)
 
-  const uidBank = useUidBank(identity, highlightUids, (uid, signal) => loadUidFootprint(uid, signal, false))
+  const uidBank = useUidBank(identity, highlightUids, (uid, signal) => loadUidFootprint(uid, signal, false), rooms, followed)
   const highlightKey = createMemo(() => [...new Set(highlightUids())].slice(0, maxHighlightUids).sort().join(','))
 
   createEffect(
@@ -264,16 +266,11 @@ export function useDDEventEngine(
     return stats
   }
 
-  async function loadUidFootprint(uid: string, signal?: AbortSignal, includeHighlights = true): Promise<DDUidFootprint | undefined> {
-    const data = await readEngine<{ found: boolean; footprint?: DDUidFootprint }>(
+  async function loadUidFootprint(uid: string, signal?: AbortSignal, includeHighlights = true) {
+    const data = await readEngine<UidDetails & { found: boolean }>(
       `uid/${encodeURIComponent(uid)}`, '读取人员轨迹失败', signal, includeHighlights ? highlightKey() : '',
     )
-    if (data.found === false) return undefined
-    if (data.found !== true || data.footprint?.uid !== uid || !Array.isArray(data.footprint.names)
-      || !Array.isArray(data.footprint.recentEvents)
-      || data.footprint.recentEvents.some(e => !e || (e.senderUid !== undefined && e.senderUid !== uid))
-      || (includeHighlights && !Array.isArray(data.footprint.rooms))) throw new Error('人员轨迹与查询不符')
-    return data.footprint
+    return readUidDetails(uid, data, includeHighlights)
   }
 
   async function createMarker(params: {

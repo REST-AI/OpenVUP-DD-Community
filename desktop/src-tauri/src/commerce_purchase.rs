@@ -38,6 +38,27 @@ fn label(value: &str) -> String {
         .collect()
 }
 
+// Project the already validated quote for a separate, local-only document.
+// Names and message are text nodes. Numeric fields never use workbench labels.
+pub(super) fn sc_review(
+    data: &Value,
+    item: &Value,
+    payload: &Value,
+    account: &str,
+) -> Result<Value, String> {
+    let amount = positive(item, "amount")?;
+    Ok(json!({
+        "account": label(account), "uid": field(data, "accountUid")?,
+        "anchor": label(field(data, "anchorName")?), "anchorUid": field(data, "anchorUid")?,
+        "room": field(data, "roomId")?, "canonicalRoom": field(data, "canonicalRoomId")?,
+        "text": field(payload, "text")?,
+        "duration": field(item, "durationLabel")?,
+        "amount": amount, "batteries": amount.checked_mul(10).ok_or(INVALID)?,
+        "balance": data["gold"].as_u64().ok_or(INVALID)? as f64 / 100.,
+        "theme": match payload["reviewTheme"].as_str() { Some("light") => "light", Some("black") => "black", _ => "dark" },
+    }))
+}
+
 pub(super) fn prepare(
     sc: bool,
     data: &Value,

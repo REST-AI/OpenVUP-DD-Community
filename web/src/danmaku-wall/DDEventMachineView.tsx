@@ -13,11 +13,13 @@ import {
   ddEventKindLabels,
   formatPulseSummary,
   formatRmb,
+  type DDEvent,
   type DDEventKind,
   type DDTimelineMarker,
 } from '../dd-events.ts'
 import { ArrowLeft, Bookmark, Check, Copy, Pause, Play, Radio, Search, Shield, Star, Trash2, User, Zap } from '../icons.tsx'
 import { eventAmountLabel } from '../studio-inspector-model.ts'
+import { historyRoomName } from '../history-room.ts'
 import { UidFootprintPanel } from '../UidFootprintPanel.tsx'
 import { timelineClock, WALL_RENDERER } from './types.ts'
 import type { DDEventMachineProps } from './event-machine-types.ts'
@@ -54,6 +56,9 @@ export function DDEventMachineView(props: DDEventMachineProps) {
   let inspector: HTMLElement | undefined
   let timeline: HTMLOListElement | undefined
   const contextBanner = createPanelContent(contextAnchor)
+  function locateEvent({ roomId, roomSource, occurredAt, seq }: DDEvent) {
+    setContextAnchor({ roomId, roomSource, at: occurredAt, seq })
+  }
   createViewMotion(() => Number(rightTab() === 'markers'), () =>
     inspector?.querySelector<HTMLElement>(':scope > :is(.dd-markers-box, .uid-footprint-panel)'))
   createViewMotion(() => categoryFilters.findIndex(item => item.id === category()), () => timeline)
@@ -153,7 +158,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
       .slice()
       .reverse()
       .map(mk => {
-        const roomName = props.roomMap.get(mk.roomId)?.name ?? `房 ${mk.roomId}`
+        const roomName = historyRoomName(mk, props.roomMap.get(mk.roomId))
         return `[${timelineClock.format(mk.occurredAt)}] ${roomName} · ${mk.label}`
       })
       .join('\n')
@@ -348,13 +353,13 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                       type="button"
                       class={`dd-radar-chip is-tier-${ev().tier}`}
                       data-testid="dd-radar-chip"
-                      title={`定位到 ${room()?.name ?? ev().roomId} 前后 30 秒上下文并同步主屏焦点`}
+                      title={`定位到 ${historyRoomName(ev(), room())} 前后 30 秒上下文并同步主屏焦点`}
                       onClick={() => {
                         props.onSyncMainFocus(ev().roomId)
-                        setContextAnchor({ roomId: ev().roomId, at: ev().occurredAt, seq: ev().seq })
+                        locateEvent(ev())
                       }}
                     >
-                      <strong class="dd-room-label" style={{ '--dd-room-color': room()?.color }}>{room()?.name ?? ev().roomId}</strong>
+                      <strong class="dd-room-label" style={{ '--dd-room-color': room()?.color }}>{historyRoomName(ev(), room())}</strong>
                       <Show when={ev().kind === 'gift'}>
                         <GiftIcon
                           roomId={ev().roomId}
@@ -442,7 +447,9 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                   return Math.abs(anchor.at - (slot().startAt + 5000)) <= BUCKET_MS
                 })
                 const targetRoomName = createMemo(() => {
-                  const id = slot().marker?.roomId ?? slot().topRoomId
+                  const marker = slot().marker
+                  if (marker) return historyRoomName(marker, props.roomMap.get(marker.roomId))
+                  const id = slot().topRoomId
                   return id ? (props.roomMap.get(id)?.name ?? `房 ${id}`) : ''
                 })
                 return (
@@ -472,6 +479,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                       if (current.marker) {
                         setContextAnchor({
                           roomId: current.marker.roomId,
+                          roomSource: current.marker.roomSource,
                           at: current.marker.occurredAt,
                           seq: current.marker.triggerEvent?.seq,
                         })
@@ -599,7 +607,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                   <strong>
                     {contextLoading()
                       ? '正在加载时间窗上下文…'
-                      : `已定位 ${room()?.name ?? anchor().roomId} · ${timelineClock.format(anchor().at)} 前后 ±30 秒`}
+                      : `已定位 ${historyRoomName(anchor(), room())} · ${timelineClock.format(anchor().at)} 前后 ±30 秒`}
                   </strong>
                   <span>共 {contextData()?.items.length ?? 0} 条完整互动</span>
                 </div>
@@ -607,6 +615,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                   <button
                     type="button"
                     class="danmaku-inline-btn"
+                    disabled={props.followingMain && !room()}
                     onClick={() => props.onOpenMainStudio(anchor().roomId, { at: anchor().at, seq: anchor().seq })}
                   >
                     主屏工坊同步打开
@@ -696,7 +705,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                           props.onSyncMainFocus(ev().roomId)
                         }}
                       >
-                        {room()?.name ?? `房 ${ev().roomId}`}
+                        {historyRoomName(ev(), room())}
                       </button>
                     </Show>
                     <span class={`dd-tier-pill is-tier-${effectiveTier()}`}>
@@ -756,7 +765,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                         type="button"
                         class="danmaku-inline-btn"
                         title="查看此事件前后 30 秒完整对话"
-                        onClick={() => setContextAnchor({ roomId: ev().roomId, at: ev().occurredAt, seq: ev().seq })}
+                        onClick={() => locateEvent(ev())}
                       >
                         ±30s
                       </button>
@@ -765,6 +774,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                         type="button"
                         class="danmaku-inline-btn"
                         title="驱动主观看台切入此房间工坊态并定位该时刻"
+                        disabled={props.followingMain && !room()}
                         onClick={() => props.onOpenMainStudio(ev().roomId, { at: ev().occurredAt, seq: ev().seq })}
                       >
                         主屏工坊
@@ -882,7 +892,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                       <li class="dd-event-card is-marker-card" data-testid="machine-marker-row">
                         <div class="dd-event-head">
                           <span class="dd-origin-pill dd-room-label" style={{ '--dd-room-color': room()?.color }}>
-                            {room()?.name ?? `房 ${mk().roomId}`}
+                            {historyRoomName(mk(), room())}
                           </span>
                           <time datetime={new Date(mk().occurredAt).toISOString()}>
                             {timelineClock.format(mk().occurredAt)}
@@ -893,6 +903,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                               class="danmaku-inline-btn"
                               onClick={() => setContextAnchor({
                                 roomId: mk().roomId,
+                                roomSource: mk().roomSource,
                                 at: mk().occurredAt,
                                 seq: mk().triggerEvent?.seq,
                               })}
@@ -902,6 +913,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                             <button
                               type="button"
                               class="danmaku-inline-btn"
+                              disabled={props.followingMain && !room()}
                               onClick={() => props.onOpenMainStudio(mk().roomId, {
                                 at: mk().occurredAt,
                                 seq: mk().triggerEvent?.seq,
@@ -936,7 +948,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
             loadFootprint={props.loadUidFootprint}
             onSelectUid={setInspectedUid}
             onToggleHighlightUid={props.onToggleHighlightUid}
-            onJumpContext={ev => setContextAnchor({ roomId: ev.roomId, at: ev.occurredAt, seq: ev.seq })}
+            onJumpContext={locateEvent}
             onFocusRoom={roomId => {
               props.onFilterChange(roomId)
               props.onSyncMainFocus(roomId)

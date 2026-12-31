@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js'
 import { shortcutLabels, type DDEvent, type DDEventKind } from '../dd-events.ts'
 import { displayEvent, foldEventsWithGiftCombos, projectGiftRows, withGiftRows, type FoldedListItem } from '../gift-display.ts'
 import { isFreeGift } from '../studio-inspector-model.ts'
+import type { HistoryRoom } from '../history-room.ts'
 import type { DDContextResponse } from '../use-dd-event-engine.ts'
 import type { DDEventMachineProps } from './event-machine-types.ts'
 
@@ -12,7 +13,7 @@ export function useEventStream(props: DDEventMachineProps) {
   const [foldFreeGifts, setFoldFreeGifts] = createSignal(true)
   const [rightTab, setRightTab] = createSignal<'uid' | 'markers'>('uid')
   const [inspectedUid, setInspectedUid] = createSignal<string | undefined>(undefined)
-  const [contextAnchor, setContextAnchor] = createSignal<{ roomId: string; at: number; seq?: number } | undefined>(undefined)
+  const [contextAnchor, setContextAnchor] = createSignal<HistoryRoom & { at: number; seq?: number } | undefined>(undefined)
   const [contextData, setContextData] = createSignal<DDContextResponse | undefined>(undefined)
   const [contextLoading, setContextLoading] = createSignal(false)
   const [remoteResults, setRemoteResults] = createSignal<DDEvent[] | undefined>(undefined)

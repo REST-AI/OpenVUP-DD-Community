@@ -1,3 +1,6 @@
+import { UidAvatar } from './UidAvatar.tsx'
+import type { LoadUidDetails } from './uid-profile.ts'
+import { historyRoomName, type FollowedRooms } from './history-room.ts'
 import { useUidLookup } from './use-uid-lookup.ts'
 import type { UidBank } from './use-uid-bank.ts'
 import { createDialogSession } from './panel-presence.ts'
@@ -43,11 +46,12 @@ export function DDSpotlightModal(props: {
   apple: boolean
   rooms: readonly Room[]
   roomMap: ReadonlyMap<string, RoomLabel>
+  followedRooms?: FollowedRooms
   setup: DanmakuSetup
   recentHighValue: readonly DDEvent[]
   searchEngine: (params: { q?: string; limit?: number; signal?: AbortSignal }) => Promise<DDSearchResponse>
   uidBank: UidBank
-  loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
+  loadUidFootprint: LoadUidDetails
   onFocusRoom: (roomId: string) => void
   onOpenStudio: (biliRoomId: string, anchor?: { at: number; seq: number }) => void
   onInspectUid: (uid: string, preferredBiliRoomId?: string) => void
@@ -75,6 +79,7 @@ export function DDSpotlightModal(props: {
           apple={props.apple}
           rooms={props.rooms}
           roomMap={props.roomMap}
+          followedRooms={props.followedRooms}
           setup={props.setup}
           recentHighValue={props.recentHighValue}
           searchEngine={props.searchEngine}
@@ -97,11 +102,12 @@ function SpotlightBody(props: {
   apple: boolean
   rooms: readonly Room[]
   roomMap: ReadonlyMap<string, RoomLabel>
+  followedRooms?: FollowedRooms
   setup: DanmakuSetup
   recentHighValue: readonly DDEvent[]
   searchEngine: (params: { q?: string; limit?: number; signal?: AbortSignal }) => Promise<DDSearchResponse>
   uidBank: UidBank
-  loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
+  loadUidFootprint: LoadUidDetails
   onFocusRoom: (roomId: string) => void
   onOpenStudio: (biliRoomId: string, anchor?: { at: number; seq: number }) => void
   onInspectUid: (uid: string, preferredBiliRoomId?: string) => void
@@ -287,6 +293,7 @@ function SpotlightBody(props: {
                 >
                   <Show when={item.kind === 'uid' ? item : undefined}>
                     {uidItem => {
+                      const profile = createMemo(() => props.uidBank.displayProfile(uidItem().uid, lookup.details()))
                       const watched = () => props.setup.highlightUids.includes(uidItem().uid)
                       const full = () => !watched() && props.setup.highlightUids.length >= maxHighlightUids
                       return (
@@ -295,7 +302,8 @@ function SpotlightBody(props: {
                             <span class="dd-tier-pill is-tier-B">
                               <User size={11} aria-hidden="true" />UID 画像
                             </span>
-                            <strong>{props.uidBank.displayName(uidItem().uid, props.roomMap, uidItem().footprint) ?? '暂无昵称'}</strong>
+                            <UidAvatar src={profile().avatar} />
+                            <strong>{profile().name ?? '暂无昵称'}</strong>
                             <code>UID {uidItem().uid}</code>
                             <Show when={lookup.loading()}><span class="spotlight-uid-stats">正在查询轨迹…</span></Show>
                             <Show when={lookup.empty()}><span class="spotlight-uid-stats">本次会话暂无轨迹</span></Show>
@@ -380,7 +388,7 @@ function SpotlightBody(props: {
                         <div class={`spotlight-event-row is-tier-${ev().tier}`}>
                           <div class="spotlight-event-main">
                             <span class="spotlight-event-room dd-room-label" style={{ '--dd-room-color': room()?.color }}>
-                              {room()?.name ?? `房 ${ev().roomId}`}
+                              {historyRoomName(ev(), room(), props.followedRooms)}
                             </span>
                             <span class={`dd-tier-pill is-tier-${ev().tier}`}>
                               {eventAmountLabel(ev()) ?? ddEventKindLabels[ev().kind]}

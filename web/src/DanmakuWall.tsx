@@ -134,6 +134,7 @@ export function DanmakuWall() {
     () => setup().highlightUids,
     engineEnabled,
     eventIdentity,
+    rooms,
   )
 
   onSettled(() => feedStore.subscribe(() => ddEngine.uidBank.observe(feedStore.getSnapshot().feed)))
@@ -381,8 +382,10 @@ export function DanmakuWall() {
         </div>
       </header>
 
+      {/* Discard frozen rows and the current history window together on account changes. */}
       <Show
-        when={mode() === 'events'}
+        keyed
+        when={mode() === 'events' && (eventIdentity() ?? 'anonymous')}
         fallback={(
           <main class="danmaku-workspace" data-renderer={WALL_RENDERER}>
             <DanmakuWallRooms

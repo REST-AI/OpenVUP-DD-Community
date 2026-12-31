@@ -1,3 +1,4 @@
+import { profileAvatar } from './uid-profile.ts'
 import { tryLocalUuid } from './local-id.ts'
 import { normalizeBiliUid, roomIdPattern, type LiveRoom } from './live-danmaku.ts'
 
@@ -37,7 +38,10 @@ function sanitizeRoom(value: unknown): LiveRoom | undefined {
   const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim().slice(0, 64) : `直播间 ${id}`
   const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 140) : ''
   const ownerUid = normalizeBiliUid(rec.ownerUid)
-  return { id, name, title, ...(ownerUid ? { ownerUid } : {}) }
+  const ownerName = typeof rec.ownerName === 'string' ? rec.ownerName.trim().slice(0, 64) : undefined
+  const avatar = profileAvatar(rec.avatar)
+  return { id, name, title, ...(ownerUid ? { ownerUid } : {}),
+    ...(ownerName !== undefined ? { ownerName } : {}), ...(avatar ? { avatar } : {}) }
 }
 
 export function parseDDFocusBusMessage(raw: unknown, ownSenderId?: string): DDFocusBusMessage | undefined {

@@ -79,13 +79,13 @@ test('#110 closing releases the recipient while direct Gift / SC switches keep t
   await expect(composer.getByTestId('gift-confirm-bar')).toContainText('青禾 24103')
   await expect(composer.getByTestId('commerce-lock-note')).toBeVisible()
   await sc.click()
-  await expect(recipient).toContainText('24103')
+  await expect(recipient).toHaveAttribute('title', /24103/)
   await composer.getByTestId('sc-textarea').fill('只给三号房')
   await composer.getByTestId('sc-arm-btn').click()
   await expect(composer.getByTestId('sc-confirm-bar')).toContainText('24103')
-  await composer.getByTestId('sc-textarea').press('Escape')
+  await composer.getByTestId('sc-confirm-bar').press('Escape')
   await sc.click()
-  await expect(recipient).toContainText('24104')
+  await expect(recipient).toHaveAttribute('title', /24104/)
   await expect(composer.getByTestId('sc-textarea')).toHaveValue('')
   await expect(composer.getByTestId('sc-confirm-bar')).toHaveCount(0)
   await recipient.click()
@@ -143,9 +143,10 @@ test('#110 removing an unrelated composer pin leaves the in-progress SC with its
   await original.hover()
   await original.getByRole('button', { name: '移除 星野澪', exact: true }).click()
   await expect(bar).toContainText('重新选房')
-  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('青禾 24104')
-  await expect(composer.getByTestId('sc-textarea')).toHaveValue('四号房留言')
-  await composer.getByRole('button', { name: '关闭醒目留言面板' }).click()
+  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('青禾')
+  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('24104')
+  await expect(composer.getByTestId('sc-confirm-bar')).toContainText('四号房留言')
+  await composer.getByTestId('sc-confirm-bar').press('Escape')
   await composer.getByTestId('open-sc-composer').click()
   await expect(recipient).toContainText('重新选房')
   await expect(composer.getByTestId('sc-textarea')).toHaveValue('')
@@ -407,7 +408,7 @@ test('#112 SC-A Direct-In-Card supports room-isolated drafts, tier switching, in
   // Arm confirmation, commit -> 4-stage split lifecycle starts at auditing, query upgrades to displaying
   await sc.getByTestId('sc-arm-btn').click()
   await expect(sc.getByTestId('sc-confirm-bar')).toContainText('¥100')
-  await expect(sc.getByTestId('sc-confirm-bar')).toContainText('本地模拟，不会真实发送或扣费')
+  await expect(sc.getByTestId('sc-confirm-bar')).toContainText('模拟 · 不扣费')
   await sc.getByTestId('sc-commit-btn').click()
 
   const life = sc.getByTestId('sc-lifecycle-box')
@@ -789,8 +790,9 @@ test('#112 #124 SC reads room rules, rejects stale confirmations and never sends
   await refresh.click()
   await expect(sc.getByTestId('sc-confirm-stale')).toContainText('报价或限制已更新')
   await refresh.click()
-  await expect(sc.getByTestId('sc-char-count')).toHaveText('2/3')
   await expect(sc.getByTestId('sc-commit-btn')).toBeDisabled()
+  await sc.getByRole('button', { name: '返回重核' }).click()
+  await expect(sc.getByTestId('sc-char-count')).toHaveText('2/3')
   await sc.getByTestId('commerce-target-trigger').click()
   await sc.getByTestId('commerce-target-option-24104').click()
   await expect(sc.getByTestId('sc-confirm-bar')).toHaveCount(0)
@@ -870,7 +872,7 @@ test('#112 SC with a lost response stays locked, then follows only the original 
   await expect(life).toHaveAttribute('data-sc-status', 'uncertain')
   await expect(life).toContainText('本机请求号')
   await expect(sc.getByTestId('sc-arm-btn')).toHaveCount(0)
-  const check = life.getByRole('button', { name: '核对回执' })
+  const check = life.getByRole('button', { name: '查询原单' })
   await check.click()
   await expect(life).toHaveAttribute('data-sc-status', 'displaying')
   await expect(life).toContainText('平台单号 SC-8550')
@@ -879,3 +881,231 @@ test('#112 SC with a lost response stays locked, then follows only the original 
   await expect(life).not.toContainText('已退款')
   expect(await page.evaluate(() => sessionStorage.getItem('sc-posts'))).toBe('1')
 })
+
+async function installScReviewBridge(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('openvup-dd:superchat-overlay', JSON.stringify({ visible: true, opacity: 100 }))
+    window.EventSource = class extends window.EventSource {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init)
+        if (this.url.includes('/api/dd/live/feed?')) Object.assign(window, { scFeed: this })
+      }
+    }
+    let reads = 0
+    window.openvupDDDesktopCommerce = {
+      async getSuperChatConfig(roomId, accountUid) {
+        const version = ++reads
+        return {
+          mode: 'bridge', roomId, accountUid, anchorName: '星野澪', anchorUid: '899',
+          enabled: true, balanceCny: 260, fetchedAt: Date.now(),
+          tiers: [30, 50, 100].map((amount, i) => ({
+            id: String(amount), amount, currencySymbol: '¥', unitLabel: '元',
+            durationSec: 60, durationLabel: '1m', maxLength: 30, visualTier: i === 2 ? 'mid' : 'base',
+            unavailableReason: i === 1 ? '暂不可用' : undefined, quoteVersion: version + '.' + i,
+          })),
+        }
+      },
+      reviewSuperChat(req) {
+        sessionStorage.setItem('review', JSON.stringify(req))
+        return new Promise(resolve => window.addEventListener('answer', event => {
+          resolve((event as CustomEvent<boolean>).detail ? 'approved.2' : null)
+        }, { once: true }))
+      },
+      async cancelSuperChatReview(id) { sessionStorage.setItem('cancelled', id) },
+      async sendSuperChat(req) {
+        sessionStorage.setItem('sent', JSON.stringify(req))
+        await new Promise(resolve => window.addEventListener('receipt', resolve, { once: true }))
+        sessionStorage.setItem('count', String(Number(sessionStorage.getItem('count')) + 1))
+        return {
+          ...req, orderId: 'SC-TEST', messageId: '921', roomName: '星野澪', currencySymbol: '¥', durationLabel: '1m',
+          status: 'displaying', updatedAt: Date.now(), message: '留言已展示。',
+          stages: {
+            submit: { state: 'done', label: '已受理' }, charge: { state: 'done', label: '已支付' },
+            audit: { state: 'done', label: '审核通过' }, display: { state: 'active', label: '展示中' },
+          },
+        }
+      },
+      async querySuperChatOrder(orderId, roomId, accountUid) {
+        const sent = JSON.parse(sessionStorage.getItem('sent')!)
+        if (orderId !== 'SC-TEST' || roomId !== sent.roomId || accountUid !== sent.accountUid) throw Error('wrong order')
+        await new Promise(resolve => window.addEventListener('query-result', resolve, { once: true }))
+        return {
+          ...sent, orderId, messageId: '921', roomName: '星野澪', currencySymbol: '¥', durationLabel: '1m',
+          status: 'recalled', updatedAt: Date.now(), message: '留言已撤回。',
+          stages: {
+            submit: { state: 'done', label: '已受理' }, charge: { state: 'done', label: '已支付' },
+            audit: { state: 'done', label: '审核通过' }, display: { state: 'warn', label: '已撤回' },
+          },
+        }
+      },
+    }
+  })
+}
+
+async function publicSc(page: Page, messageId: string) {
+  await page.evaluate(id => {
+    const { accountUid, text, roomId, amount } = JSON.parse(sessionStorage.getItem('sent')!)
+    const { scFeed } = window as unknown as { scFeed: EventSource }
+    scFeed.dispatchEvent(new MessageEvent('superchat', { data: JSON.stringify({
+      id: `sc:${roomId}:${id}`, roomId, senderUid: accountUid, sender: '小林', amount, text,
+      occurredAt: Date.now(), durationSec: 60,
+    }) }))
+  }, messageId)
+}
+
+test('#167 SC desktop approval is a separate step, keeps the draft on cancel, and sends only the approved quote', async ({ page }, info) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await installScReviewBridge(page)
+  const composer = await openComposerWithRooms(page)
+  const sc = composer.getByTestId('sc-composer-popover')
+  const draft = sc.getByTestId('sc-textarea')
+  const arm = sc.getByTestId('sc-arm-btn')
+  const answer = (ok: boolean) => page.evaluate(detail => window.dispatchEvent(new CustomEvent('answer', { detail })), ok)
+  const stored = (key: string) => page.evaluate(name => sessionStorage.getItem(name), key)
+  await composer.getByTestId('open-sc-composer').click()
+  await draft.fill('歌'.repeat(26))
+  await expect(sc.getByTestId('sc-char-count')).toHaveClass(/is-near/)
+  await draft.dispatchEvent('compositionstart')
+  await expect(arm).toBeDisabled()
+  await draft.press('Control+Enter')
+  expect(await stored('review')).toBeNull()
+  await draft.dispatchEvent('compositionend')
+  await draft.fill('晚安\n明天见')
+  const lever = sc.getByRole('slider')
+  await lever.fill('1')
+  await expect(lever).toHaveValue('0')
+  await expect(sc.getByTestId('sc-preview-amount')).toHaveText('¥30')
+  await lever.press('ArrowRight')
+  await expect(lever).toHaveValue('2')
+  await expect(lever).toHaveAttribute('aria-valuetext', '¥100')
+  await lever.fill('1')
+  await expect(lever).toHaveValue('2')
+  await lever.fill('0')
+  await sc.getByTestId('sc-tier-30').press('ArrowRight')
+  await expect(sc.getByTestId('sc-tier-100')).toBeFocused()
+  await expect(sc.getByTestId('sc-tier-100')).toHaveAttribute('aria-checked', 'true')
+  await expect.poll(() => sc.evaluate(el => {
+    const center = (selector: string) => {
+      const rect = el.querySelector(selector)!.getBoundingClientRect()
+      return rect.left + rect.width / 2
+    }
+    return Math.abs(center('.sc-lever-handle') - center('[role=radio][aria-checked=true]'))
+  })).toBeLessThan(1)
+  await arm.click()
+  await expect(sc).toHaveAttribute('data-step', 'review')
+  await expect(sc.getByTestId('sc-commit-btn')).toHaveCount(0)
+  await expect(draft).not.toBeEditable()
+  await expect(sc.getByTestId('sc-tier-rail')).toHaveCount(0)
+  await expect.poll(() => stored('review')).toBeTruthy()
+  await answer(false)
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('晚安\n明天见')
+  await expect(sc.getByTestId('sc-lifecycle-box')).toHaveCount(0)
+  expect(await stored('sent')).toBeNull()
+  await arm.click()
+  await expect.poll(() => stored('review')).toContain('2.2')
+  const review = JSON.parse((await stored('review'))!)
+  await page.locator('.sc-review-backdrop').click({ position: { x: 24, y: 24 } })
+  await expect.poll(() => stored('cancelled')).toBe(review.clientRequestId)
+  await answer(true)
+  await expect(arm).toBeEnabled()
+  expect(await stored('sent')).toBeNull()
+  await expect(draft).toHaveValue('晚安\n明天见')
+  await arm.click()
+  await expect.poll(() => stored('review')).toContain('3.2')
+  await sc.getByTestId('sc-confirm-bar').press('Escape')
+  await expect(draft).toBeFocused()
+  await answer(true)
+  expect(await stored('sent')).toBeNull()
+  await arm.click()
+  await expect.poll(() => stored('review')).toContain('4.2')
+  await answer(true)
+  const receipt = sc.getByTestId('sc-lifecycle-box')
+  await expect(receipt).toHaveAttribute('data-sc-status', 'submitting')
+  await expect(receipt.getByTestId('sc-stage-charge')).toContainText('等待回执')
+  await expect(receipt.locator('.is-error')).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('receipt')))
+  await expect(receipt).toHaveAttribute('data-sc-status', 'displaying')
+  expect(JSON.parse((await stored('sent'))!)).toEqual({ ...JSON.parse((await stored('review'))!), quoteVersion: 'approved.2' })
+  expect(await stored('count')).toBe('1')
+  await expect(draft).toHaveCount(0)
+  await expect(sc.getByTestId('sc-direct-card')).toHaveCount(0)
+  await expect(sc.getByTestId('sc-preview-amount')).toHaveText('¥100')
+  await expect(sc.getByTestId('sc-tier-rail')).toHaveCount(0)
+  await expect(receipt.locator('.sc-stage-track')).toHaveCount(4)
+  expect((await sc.boundingBox())!.height).toBeLessThan(145)
+  await receipt.getByRole('button', { name: '平台单号 SC-TEST' }).click()
+  await expect(receipt).toContainText('留言已展示。')
+  await expect(receipt.locator('blockquote')).toHaveText('晚安\n明天见')
+  await receipt.getByRole('button', { name: '平台单号 SC-TEST' }).click()
+  await expect(receipt.locator('p')).toHaveCount(0)
+  await sc.screenshot({ path: info.outputPath('sc-receipt.png') })
+  // Never synthesize a public card from a payment response, or match on text alone.
+  const mark = page.getByText('已公开上屏', { exact: true })
+  await expect(page.getByTestId('superchat-stack')).toHaveCount(0)
+  await publicSc(page, '920')
+  await expect(page.locator('[data-sc-id="sc:24101:920"]')).toBeVisible()
+  await expect(mark).toHaveCount(0)
+  await publicSc(page, '921')
+  await expect(page.locator('[data-sc-id="sc:24101:921"]')).toContainText('已公开上屏')
+  await expect(mark).toBeVisible()
+  // Closed-loop auto-return: after flight + verification beat, receipt automatically closes back to fresh compose panel
+  await expect(sc.getByTestId('sc-lifecycle-box')).toHaveCount(0, { timeout: 3500 })
+  await expect(mark).toHaveCount(0)
+  await expect(page.locator('.sc-flight-card')).toHaveCount(0)
+  await expect(page.locator('[data-sc-id="sc:24101:921"]')).toBeVisible()
+  await expect(sc.getByTestId('sc-sent-whisper')).toContainText('¥100 已通过并公开上屏')
+  await expect(draft).toBeEditable()
+  await expect(draft).toHaveValue('')
+  await sc.getByTestId('sc-sent-whisper').click()
+  await expect(receipt.locator('blockquote')).toHaveText('晚安\n明天见')
+  await expect(receipt).toContainText('平台单号 SC-TEST')
+  await expect(mark).toHaveCount(0)
+  await expect(page.locator('.sc-flight-card')).toHaveCount(0)
+  expect(await stored('count')).toBe('1')
+  expect(errors).toEqual([])
+})
+
+for (const query of [false, true]) {
+  test(`#167 reduced motion and a remounted public card ${query ? 'preserve a pending query' : 'complete once'}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await installScReviewBridge(page)
+    const composer = await openComposerWithRooms(page)
+    await composer.getByTestId('open-sc-composer').click()
+    const sc = composer.getByTestId('sc-composer-popover')
+    const receipt = sc.getByTestId('sc-lifecycle-box')
+    await sc.getByTestId('sc-textarea').fill('只发一次')
+    await sc.getByTestId('sc-arm-btn').click()
+    await expect(sc.getByTestId('sc-confirm-bar')).toBeVisible()
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('answer', { detail: true })))
+    await expect(receipt).toHaveAttribute('data-sc-status', 'submitting')
+    await page.evaluate(() => window.dispatchEvent(new Event('receipt')))
+    await expect(receipt).toHaveAttribute('data-sc-status', 'displaying')
+    await publicSc(page, '921')
+    const mark = page.locator('.sc-public-mark')
+    await expect(mark).toBeVisible()
+    await publicSc(page, '922')
+    await expect(mark).toHaveCount(0)
+    if (query) {
+      await sc.getByTestId('sc-query-order-btn').click()
+      await expect(receipt).toContainText('正在查询原单')
+    }
+    await page.getByTestId('superchat-stack').getByRole('button', { name: '展开 2' }).click()
+    await expect(mark).toBeVisible()
+    await expect(page.locator('.sc-flight-card')).toHaveCount(0)
+    if (query) {
+      // Outlast the reduced-motion notice while the original query is held open.
+      await page.waitForTimeout(850)
+      await expect(receipt).toContainText('正在查询原单')
+      await page.evaluate(() => window.dispatchEvent(new Event('query-result')))
+      await expect(receipt).toHaveAttribute('data-sc-status', 'recalled')
+      await expect(sc.getByTestId('sc-sent-whisper')).toHaveCount(0)
+    } else {
+      await expect(sc.getByTestId('sc-sent-whisper')).toBeVisible()
+      await expect(sc.getByTestId('sc-textarea')).toHaveValue('')
+    }
+    await expect(mark).toHaveCount(0)
+    expect(await page.evaluate(() => sessionStorage.getItem('count'))).toBe('1')
+  })
+}

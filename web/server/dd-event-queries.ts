@@ -97,19 +97,23 @@ export function createEventQueries(index: {
     const limit = Math.max(1, Math.min(200, Math.trunc(options.limit ?? 80)))
     const needles = parsed.keywords.map(k => k.toLowerCase())
     const roomQueryNeedle = parsed.roomQuery?.toLowerCase()
+    // Numeric room filters keep their ID semantics, even for names containing digits.
+    // One room can have several historical names. Reuse the comparison only
+    // within this search, so a later admission can still fill missing names.
+    const hostMatches = roomQueryNeedle && !/^\d+$/.test(roomQueryNeedle) ? new Map<string, boolean>() : undefined
 
     const groupGifts = options.groupGifts && (!kindSet || kindSet.has('gift'))
     // A combo may exceed a threshold which none of its individual payments met.
     // Gather the full retained room history before paging grouped rows.
-    let candidates: DDEvent[]
+    let candidates: readonly DDEvent[]
     if (targetUid && !groupGifts) {
-      candidates = recentForUid(targetUid)?.slice() ?? []
+      candidates = recentForUid(targetUid) ?? []
     } else if (!groupGifts && (
       (minAmount !== undefined && minAmount > 0)
       || (tierSet && !tierSet.has('C'))
       || (kindSet?.size === 1 && kindSet.has('superchat'))
     )) {
-      candidates = valueLedger.slice()
+      candidates = valueLedger
     } else {
       // Merge per-room buffers + valueLedger deduplicated by seq, ordered newest-first
       const seenSeq = new Set<number>()
@@ -144,7 +148,16 @@ export function createEventQueries(index: {
     for (const rawEv of candidates) {
       if (rawEv.seq >= beforeSeq) continue
       if (roomSet && !roomSet.has(rawEv.roomId)) continue
-      if (roomQueryNeedle && !rawEv.roomId.toLowerCase().includes(roomQueryNeedle)) continue
+      if (roomQueryNeedle && !rawEv.roomId.includes(roomQueryNeedle)) {
+        const name = rawEv.roomSource?.name
+        if (!hostMatches || !name) continue
+        let matches = hostMatches.get(name)
+        if (matches === undefined) {
+          matches = name.toLowerCase().includes(roomQueryNeedle)
+          hostMatches.set(name, matches)
+        }
+        if (!matches) continue
+      }
       const ev = projectForViewer(rawEv, options.highlightUids)
       if (targetUid && ev.senderUid !== targetUid) continue
       if (minAmount !== undefined && eventValueRmb(ev) < minAmount) continue

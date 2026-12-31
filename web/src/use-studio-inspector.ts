@@ -1,3 +1,5 @@
+import type { LoadUidDetails } from './uid-profile.ts'
+import type { FollowedRooms } from './history-room.ts'
 import type { UidBank } from './use-uid-bank.ts'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { copyText } from './clipboard.ts'
@@ -8,7 +10,6 @@ import {
   type DDEvent,
   type DDRoomStats,
   type DDTimelineMarker,
-  type DDUidFootprint,
 } from './dd-events.ts'
 import { displayEvent, foldEventsWithGiftCombos, projectGiftRows, withGiftRows, type FoldedListItem } from './gift-display.ts'
 import type { Room } from './RoomTile.tsx'
@@ -40,6 +41,7 @@ export type StudioInspectorProps = {
   apple?: boolean
   room: Room
   roomMap: ReadonlyMap<string, RoomLabel>
+  followedRooms?: FollowedRooms
   setup: DanmakuSetup
   accountUid?: string
   onIdentityChange: (patch: Partial<DanmakuIdentitySettings>) => void
@@ -54,7 +56,7 @@ export type StudioInspectorProps = {
   loadContextWindow: (params: { roomId: string; at?: number; seq?: number; windowMs?: number; signal?: AbortSignal }) => Promise<DDContextResponse>
   loadRoomStats?: (roomId: string, signal?: AbortSignal) => Promise<DDRoomStats | undefined>
   uidBank: UidBank
-  loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
+  loadUidFootprint: LoadUidDetails
   onAnchorChange: (anchor: StudioContextAnchor | undefined) => void
   onInspectUidChange: (uid: string | undefined) => void
   onToggleHighlightUid: (uid: string) => void

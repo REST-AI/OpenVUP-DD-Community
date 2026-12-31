@@ -15,6 +15,7 @@ import {
   submitGiftOrder,
   submitSuperChatOrder,
   superChatDraftKey,
+  superChatReceiptTitle,
   validateGiftSelection,
   validateSuperChatDraft,
 } from '../src/commerce-client.ts'
@@ -231,6 +232,23 @@ test('validateSuperChatDraft and detectSuperChatConfirmationStale enforce length
     }) ?? '',
     /报价或限制已更新/,
   )
+})
+
+test('SC receipts distinguish post-display audit, pending delivery and uncertain payment without parsing translated labels', () => {
+  const stages = buildSuperChatStages('auditing', '¥100')
+  const order = { status: 'auditing', stages } as const
+  stages.audit.label = '待核验'
+  assert.equal(superChatReceiptTitle(order), '已扣费，等待平台结果')
+  stages.audit.label = '先展示后审核'
+  stages.display.state = 'active'
+  assert.equal(superChatReceiptTitle(order), '展示中，审核未定')
+  stages.display.state = 'done'
+  assert.equal(superChatReceiptTitle(order), '展示结束，审核未定')
+  stages.display.state = 'pending'
+  stages.audit.state = 'done'
+  assert.equal(superChatReceiptTitle(order), '已通过，展示待确认')
+  assert.equal(superChatReceiptTitle({ status: 'uncertain', stages }), '订单结果待核对')
+  assert.equal(superChatReceiptTitle({ status: 'uncertain', stages: buildSuperChatStages('uncertain', '¥100') }), '扣费结果待核对')
 })
 
 test('buildSuperChatStages separates submit, charge, audit and display across lifecycle outcomes', () => {

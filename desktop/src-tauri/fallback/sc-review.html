@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'">
+  <title>OpenVUP DD · 核对醒目留言</title>
+  <link rel="stylesheet" href="sc-review.css">
+  <script src="sc-review.js" defer></script>
+</head>
+<body>
+  <main id="sheet" class="base" role="dialog" aria-label="核对醒目留言" aria-description="确认支付后将向 B 站提交本条醒目留言，关闭或超时不发送。">
+    <section class="left" tabindex="0" aria-label="核对双方身份和留言原文">
+      <div class="to-head">
+        <span class="art-to" aria-hidden="true">
+          <svg viewBox="0 0 58 40">
+            <path d="M23.1 4.6C23.5 3.6 24.8 3.6 25.1 4.6L19.1 29.8C18.6 32.0 19.6 33.1 21.1 33.1C22.3 33.1 23.6 32.2 24.9 30.8C25.3 30.4 26.0 30.9 25.6 31.5C23.6 34.1 21.1 35.6 18.6 35.6C15.5 35.6 13.9 33.6 14.7 30.0L20.4 6.2C20.6 5.4 22.8 5.2 23.1 4.6Z"/>
+            <path d="M7.6 16.5C14.8 14.9 22.8 13.9 30.8 13.3C31.5 13.25 31.6 14.2 30.9 14.35C22.9 15.25 15.1 16.3 8.1 17.75C7.3 17.9 7.0 16.65 7.6 16.5Z"/>
+            <path fill-rule="evenodd" d="M43.4 13.8C50.2 13.8 53.6 18.6 51.8 25.0C50.0 31.4 44.2 35.4 37.6 35.4C30.8 35.4 27.4 30.6 29.2 24.2C31.0 17.8 36.8 13.8 43.4 13.8ZM43.0 14.9C38.4 14.9 34.4 18.4 33.0 24.2C31.6 30.0 33.8 34.3 38.0 34.3C42.6 34.3 46.6 30.8 48.0 25.0C49.4 19.2 47.2 14.9 43.0 14.9Z"/>
+          </svg>
+        </span>
+        <div class="liver" role="group" aria-label="收件主播">
+          <span id="anchorAvatar" class="avatar" aria-hidden="true"></span>
+          <div class="liver-meta">
+            <bdi id="anchor"></bdi>
+            <div class="liver-ids">
+              <span id="anchorUid" title="收件主播 UID"></span>
+              <span class="sep" aria-hidden="true">·</span>
+              <span class="room" title="核验直播间号"># <b id="room"></b><span id="canonical"></span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <article id="quoteCard" aria-label="醒目留言原文">
+        <p id="text" dir="auto"></p>
+        <div class="quote-foot">
+          <span id="count"></span>
+          <span class="dur" title="预计展示时长">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+            <span id="duration"></span>
+          </span>
+        </div>
+      </article>
+
+      <div class="payer" role="group" aria-label="付款账号">
+        <span class="payer-who">
+          <span id="payerAvatar" class="avatar is-sm" aria-hidden="true"></span>
+          <bdi id="account"></bdi>
+        </span>
+        <span id="uid" title="付款账号 UID"></span>
+      </div>
+    </section>
+
+    <aside class="right" aria-label="本次实付与确认">
+      <div class="stub-top">
+        <span class="seal" title="OpenVUP DD 桌面宿主受信确认">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3 4.5 6v6c0 4 3 7.5 7.5 9 4.5-1.5 7.5-5 7.5-9V6Z"/><path d="m8.8 12 2.1 2.1 4.6-4.6"/>
+          </svg>
+        </span>
+        <span id="expiry" role="timer" aria-label="报价剩余时间" title="报价剩余时间，超时自动取消">
+          <svg class="ring" viewBox="0 0 16 16" aria-hidden="true">
+            <circle class="ring-bg" cx="8" cy="8" r="6"/>
+            <circle id="ttlRing" class="ring-arc" cx="8" cy="8" r="6"/>
+          </svg>
+          <b id="timer"></b>
+        </span>
+      </div>
+
+      <p id="notice" role="status"></p>
+
+      <div class="bill" role="group" aria-label="本次实付与余额">
+        <div class="price-row">
+          <strong id="price"></strong>
+          <span class="bat-cost" title="实付电池">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9Z"/></svg>
+            <span id="payment"></span>
+          </span>
+        </div>
+        <div class="wallet" id="wallet">
+          <progress id="share" aria-label="实付占当前余额的比例"></progress>
+          <div class="wallet-nums">
+            <span id="balance"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="approve" title="确认后将向 B 站提交真实消费" disabled>核验中…</button>
+        <button type="button" id="cancel">返回</button>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

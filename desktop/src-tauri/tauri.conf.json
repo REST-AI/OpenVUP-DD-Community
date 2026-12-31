@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OpenVUP DD",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "app.openvup.dd",
   "build": {
     "frontendDist": "fallback",
@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [],
-    "security": { "capabilities": ["desktop-workbench", "desktop-handoff", "desktop-window"] }
+    "security": { "capabilities": ["desktop-workbench", "desktop-handoff", "desktop-window", "desktop-sc-review"] }
   },
   "plugins": {
     "updater": {

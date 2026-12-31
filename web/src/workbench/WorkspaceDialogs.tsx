@@ -189,6 +189,7 @@ export function WorkspaceDialogs(props: {
         apple={applePlatform}
         rooms={rooms()}
         roomMap={liveLabels()}
+        followedRooms={props.liveRooms.followedRooms()}
         setup={setup()}
         recentHighValue={ddEngine.snapshot().recentHighValue}
         searchEngine={ddEngine.searchEngine}

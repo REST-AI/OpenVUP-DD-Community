@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { hostProfile } from '../src/uid-profile.ts'
 import { openRooms, readChannel } from '../server/bilibili.ts'
 
 test('channel and directory retain the Bilibili room owner UID', async t => {
@@ -19,7 +20,9 @@ test('channel and directory retain the Bilibili room owner UID', async t => {
   const directory = await openRooms(16)
   assert.deepEqual(directory.map(room => room.ownerUid), ['90071992547409931234', undefined])
   const channel = await readChannel({ id: '6', name: '主播甲', title: '直播标题' })
-  assert.deepEqual(channel, { id: '6', name: '主播甲', title: '直播标题', live: true, ownerUid: '123456' })
+  assert.deepEqual(channel, { id: '6', name: '主播甲', title: '直播标题', live: true, ownerUid: '123456', ownerName: '' })
+  // The input label had no owner UID. Keep it on the wall without attributing it to the new host.
+  assert.equal(hostProfile(channel), undefined)
 })
 
 test('only verified distinct public HLS QNs become selectable when the upstream silently downgrades original', async t => {

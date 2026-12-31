@@ -1,3 +1,4 @@
+import type { HistoryRoom } from './history-room.ts'
 import { biliUidPattern, normalizeBiliUid, type FanMedal, type LiveEmote } from './live-danmaku.ts'
 
 export type DDEventKind =
@@ -10,12 +11,11 @@ export type DDEventKind =
 
 export type DDValueTier = 'S' | 'A' | 'B' | 'C'
 
-export type DDEvent = {
+export type DDEvent = HistoryRoom & {
   seq: number
   /** Stream cursor for a later enrichment of this same event. */
   revision?: number
   id: string
-  roomId: string
   roomSessionId: string
   occurredAt: number
   kind: DDEventKind
@@ -103,8 +103,7 @@ export type DDRoomStats = {
   topChatters: DDRoomRankItem[]
 }
 
-export type DDUidRoomStat = {
-  roomId: string
+export type DDUidRoomStat = HistoryRoom & {
   firstSeenAt: number
   lastSeenAt: number
   danmakuCount: number
@@ -124,9 +123,8 @@ export type DDUidFootprint = {
   recentEvents: DDEvent[]
 }
 
-export type DDTimelineMarker = {
+export type DDTimelineMarker = HistoryRoom & {
   id: string
-  roomId: string
   roomSessionId: string
   occurredAt: number
   createdAt: number

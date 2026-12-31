@@ -117,3 +117,24 @@ test('nav preserves the upstream code and only projects explicit sign-out', asyn
     code:0,rawCode:0,isLogin:true,account:{uid:'42',name:'样本'},
   })
 })
+
+test('followings preserve exact host UIDs with their own name and avatar, never a rounded number', async () => {
+  const {readFile} = await import('node:fs/promises')
+  const {runInNewContext} = await import('node:vm')
+  const source = await readFile(new URL('../src-tauri/src/account-probe.js', import.meta.url), 'utf8')
+  const uid = '91234567891234567890'
+  const list = [
+    {roomid:101,uid,uname:'同名',face:'//i0.hdslb.com/bfs/face/a.jpg?noise=1'},
+    {roomid:102,uid:Number(uid),uname:'同名',face:'https://invalid.example/bfs/not-a-face'},
+    {roomid:103,uname:'无编号'},
+  ]
+  const data = {totalPage:1,list}
+  const {rows} = runInNewContext(source + '("fixture","following")', {
+    location:{href:'fixture'}, URL, document:{querySelector:() => ({textContent:JSON.stringify({code:0,data})})},
+  })
+  assert.equal(rows[0].ownerUid,uid)
+  assert.equal(rows[0].avatar,'https://i0.hdslb.com/bfs/face/a.jpg')
+  assert.equal(rows[1].ownerUid,undefined)
+  assert.equal(rows[1].avatar,undefined)
+  assert.equal(rows[2].ownerUid,undefined)
+})

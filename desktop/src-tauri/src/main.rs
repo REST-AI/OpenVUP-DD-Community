@@ -6,6 +6,7 @@ mod diagnostics;
 mod handoff;
 mod network;
 mod room_service;
+mod sc_review;
 #[cfg(any(target_os = "macos", windows))]
 mod update;
 #[cfg(windows)]
@@ -550,17 +551,22 @@ fn supervise(app: &AppHandle) {
 }
 
 #[cfg(any(target_os = "macos", windows))]
+fn is_authorization_window(label: &str) -> bool {
+    label.starts_with("dd-bili-login-") || label.starts_with("sc-review-")
+}
+
+#[cfg(any(target_os = "macos", windows))]
 fn focus_existing_window(app: &AppHandle) {
     update::wake();
-    let login = app
+    let authorization = app
         .webview_windows()
         .into_iter()
         .find_map(|(label, window)| {
-            (label.starts_with("dd-bili-login-")
+            (is_authorization_window(&label)
                 && (window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false)))
             .then_some(window)
         });
-    let Some(window) = login
+    let Some(window) = authorization
         .or_else(|| app.get_webview_window("main"))
         .or_else(|| app.get_webview_window("unavailable"))
     else {
@@ -656,6 +662,7 @@ fn main() {
             dd_account_playback,
             dd_account_send_authorization,
             dd_commerce,
+            sc_review::dd_sc_review,
             dd_account_send
         ])
         .setup(|app| {
@@ -712,6 +719,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn login_and_sc_review_take_priority_over_the_workbench_and_update_prompts() {
+        assert!(is_authorization_window("dd-bili-login-1"));
+        assert!(is_authorization_window("sc-review-123"));
+        assert!(!is_authorization_window("main"));
+        assert!(!is_authorization_window("danmaku-wall"));
+    }
 
     #[test]
     fn danmaku_wall_accepts_desktop_toolbar_and_event_links() {

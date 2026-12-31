@@ -1,7 +1,8 @@
+import type { LoadUidDetails } from '../uid-profile.ts'
 import type { UidBank } from '../use-uid-bank.ts'
 import type { DanmakuIdentitySettings, DanmakuSetup, RoomLabel } from '../danmaku-setup.ts'
 import type { DDEventClientSnapshot } from '../dd-event-client-store.ts'
-import type { DDEvent, DDEventKind, DDUidFootprint } from '../dd-events.ts'
+import type { DDEvent, DDEventKind } from '../dd-events.ts'
 import type { LiveRoom } from '../live-danmaku.ts'
 import type { DDContextResponse, DDSearchResponse } from '../use-dd-event-engine.ts'
 
@@ -43,7 +44,7 @@ export type DDEventMachineProps = {
     signal?: AbortSignal
   }) => Promise<DDContextResponse>
   uidBank: UidBank
-  loadUidFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
+  loadUidFootprint: LoadUidDetails
   onCreateMarker: (roomId: string, trigger?: DDEvent) => void
   onDeleteMarker: (id: string) => void
 }

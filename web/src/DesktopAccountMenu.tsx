@@ -21,7 +21,7 @@ export type DesktopAccountUiProps = {
 
 export function DesktopAccountMenu(props: DesktopAccountUiProps) {
   const commerce = getDesktopAccountBridge()?.commerce
-  const commerceNote = '打开礼物面板时会读取背包和电池余额，打开醒目留言面板时会读取余额。每笔消费都需在系统弹窗中单独确认。'
+  const commerceNote = '打开礼物面板时会读取背包和电池余额，打开醒目留言面板时会读取余额。礼物在系统弹窗中逐笔确认，醒目留言在 DD 独立核对页确认实付后发送。'
   const [open, setOpen] = createSignal(false)
   const panel = createPanelPresence(open)
   let rootEl: HTMLDivElement | undefined

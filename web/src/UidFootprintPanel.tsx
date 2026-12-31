@@ -1,3 +1,6 @@
+import { UidAvatar } from './UidAvatar.tsx'
+import type { LoadUidDetails } from './uid-profile.ts'
+import { historyRoomName, type FollowedRooms } from './history-room.ts'
 import { useUidLookup } from './use-uid-lookup.ts'
 import type { UidBank } from './use-uid-bank.ts'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
@@ -8,7 +11,6 @@ import {
   ddEventKindLabels,
   formatRmb,
   type DDEvent,
-  type DDUidFootprint,
 } from './dd-events.ts'
 import { Check, Copy, ExternalLink, RefreshCw, Search, Star, User, X } from './icons.tsx'
 import { normalizeBiliUid } from './live-danmaku.ts'
@@ -24,8 +26,9 @@ export function UidFootprintPanel(props: {
   bank: UidBank
   uid?: string
   roomMap: ReadonlyMap<string, RoomLabel>
+  followedRooms?: FollowedRooms
   setup: DanmakuSetup
-  loadFootprint: (uid: string, signal?: AbortSignal) => Promise<DDUidFootprint | undefined>
+  loadFootprint: LoadUidDetails
   onSelectUid: (uid: string) => void
   onToggleHighlightUid: (uid: string) => void
   onJumpContext?: (event: DDEvent) => void
@@ -45,6 +48,7 @@ export function UidFootprintPanel(props: {
 
   const lookup = useUidLookup(props.bank, activeUid, props.loadFootprint)
   const { footprint, loading } = lookup
+  const profile = createMemo(() => props.bank.displayProfile(activeUid() ?? '', lookup.details()))
   const error = () => invalid() ? '请输入有效的纯数字 B 站 UID。'
     : activeUid() && !props.bank.owner() ? '会话暂不可用，请检查登录状态和连接。'
     : lookup.failed() ? '读取该 UID 跨房记录失败，请稍后重试。' : ''
@@ -143,16 +147,20 @@ export function UidFootprintPanel(props: {
                 <span>已盯防 UID：</span>
                 <div class="uid-watched-chips">
                   <For each={props.setup.highlightUids}>
-                    {watchedUid => (
-                      <button
-                        type="button"
-                        class="uid-chip-btn is-watched"
-                        onClick={() => props.onSelectUid(watchedUid)}
-                      >
-                        <Star size={10} filled aria-hidden="true" />
-                        <span>{watchedUid}</span>
-                      </button>
-                    )}
+                    {watchedUid => {
+                      const person = createMemo(() => props.bank.displayProfile(watchedUid))
+                      return (
+                        <button
+                          type="button"
+                          class="uid-chip-btn is-watched"
+                          onClick={() => props.onSelectUid(watchedUid)}
+                        >
+                          <Star size={10} filled aria-hidden="true" />
+                          <UidAvatar src={person().avatar} />
+                          <span>{person().name ? `${person().name} · ${watchedUid}` : watchedUid}</span>
+                        </button>
+                      )
+                    }}
                   </For>
                 </div>
               </div>
@@ -165,8 +173,9 @@ export function UidFootprintPanel(props: {
             <div class="uid-identity-card">
               <div class="uid-identity-top">
                 <div class="uid-identity-names">
+                  <UidAvatar src={profile().avatar} />
                   <strong class="uid-primary-name">
-                    {props.bank.displayName(uid(), props.roomMap, footprint()) ?? `UID ${uid()}`}
+                    {profile().name ?? `UID ${uid()}`}
                   </strong>
                   <code class="uid-code-badge" data-testid="uid-profile-uid">UID {uid()}</code>
                 </div>
@@ -234,16 +243,17 @@ export function UidFootprintPanel(props: {
                       <For each={fp().rooms}>
                         {stat => {
                           const room = createMemo(() => props.roomMap.get(stat.roomId))
+                          const name = createMemo(() => historyRoomName(stat, room(), props.followedRooms))
                           return (
                             <button
                               type="button"
                               class="uid-room-pill"
-                              disabled={!props.onFocusRoom}
+                              disabled={!props.onFocusRoom || !room()}
                               onClick={() => props.onFocusRoom?.(stat.roomId)}
-                              title={`切换到 ${room()?.name ?? stat.roomId}`}
+                              title={room() ? `切换到 ${name()}` : name()}
                             >
                               <i style={{ background: room()?.color ?? 'var(--accent)' }} aria-hidden="true" />
-                              <span>{room()?.name ?? `房 ${stat.roomId}`}</span>
+                              <span>{name()}</span>
                               <small>
                                 {stat.paidAmountRmb > 0 ? `${formatRmb(stat.paidAmountRmb)} · ` : ''}
                                 {stat.danmakuCount}条
@@ -279,12 +289,12 @@ export function UidFootprintPanel(props: {
                             {clockFormat.format(item().occurredAt)}
                           </time>
                           <span class="uid-event-room dd-room-label" style={{ '--dd-room-color': room()?.color }}>
-                            {room()?.name ?? `房 ${item().roomId}`}
+                            {historyRoomName(item(), room(), props.followedRooms)}
                           </span>
                           <span class={`dd-tier-pill is-tier-${item().tier}`}>
                             {eventAmountLabel(item()) ?? ddEventKindLabels[item().kind]}
                           </span>
-                          <Show when={props.onJumpContext}>
+                          <Show when={(!props.compact || room()) && props.onJumpContext}>
                             {jump => (
                               <button
                                 type="button"

@@ -167,7 +167,10 @@ export function createEventStats(
 
   function projectForViewer(event: DDEvent, viewerWatchedUids?: ReadonlySet<string>): DDEvent {
     if (!event.senderUid) return event
-    const watched = (viewerWatchedUids ?? knownWatchedUids).has(event.senderUid)
+    return projectWatchState(event, (viewerWatchedUids ?? knownWatchedUids).has(event.senderUid))
+  }
+
+  function projectWatchState(event: DDEvent, watched: boolean): DDEvent {
     if (watched === Boolean(event.isWatchedUid)) return event
     const tier = classifyValueTier({ ...event, isWatchedUid: watched })
     return { ...event, isWatchedUid: watched ? true : undefined, tier }
@@ -271,6 +274,9 @@ export function createEventStats(
       }
       rec.rooms.set(event.roomId, roomStat)
     }
+    const source = event.roomSource
+    if (event.occurredAt >= roomStat.lastSeenAt && (!roomStat.roomSource?.name || source?.name
+      || (source?.ownerUid && source.ownerUid !== roomStat.roomSource.ownerUid))) roomStat.roomSource = source
     if (event.occurredAt < roomStat.firstSeenAt) roomStat.firstSeenAt = event.occurredAt
     if (event.occurredAt > roomStat.lastSeenAt) roomStat.lastSeenAt = event.occurredAt
     if (event.kind === 'danmaku') roomStat.danmakuCount += 1
@@ -317,6 +323,9 @@ export function createEventStats(
     if (!uid) return undefined
     const rec = uidIndex.get(uid)
     if (!rec) return undefined
+    // Every event in this record belongs to uid. Resolve the viewer's
+    // current watch list once, without persisting it on the shared record.
+    const watched = (viewerWatchedUids ?? knownWatchedUids).has(uid)
     const rooms = [...rec.rooms.values()].sort((a, b) => b.lastSeenAt - a.lastSeenAt)
     return {
       uid: rec.uid,
@@ -327,7 +336,7 @@ export function createEventStats(
       totalDanmakuCount: rec.totalDanmakuCount,
       ...(rec.guardLevel ? { guardLevel: rec.guardLevel } : {}),
       rooms: rooms.map(r => ({ ...r })),
-      recentEvents: rec.recentEvents.map(ev => projectForViewer(ev, viewerWatchedUids)),
+      recentEvents: rec.recentEvents.map(ev => projectWatchState(ev, watched)),
     }
   }
 

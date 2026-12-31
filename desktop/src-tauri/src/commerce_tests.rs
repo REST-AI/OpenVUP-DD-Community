@@ -250,3 +250,43 @@ fn room_aliases_and_account_ids_accept_decimal_strings_without_rounding() {
         assert!(!matches_id(&id, "1"));
     }
 }
+
+#[test]
+fn sc_review_projects_the_quote_and_grants_only_that_request() {
+    let data = context();
+    let tier = json!({"id":"8","level":1,"amount":30,"durationSec":60,"maxLength":40,"durationLabel":"1m"});
+    let payload = json!({"clientRequestId":"sc-example","roomId":"9","accountUid":"101",
+        "tierId":"8","text":"你好\n<测试>","amount":30,"quoteVersion":"one-use.0",
+        "anchorName":"wrong","balance":50000,"durationLabel":"1h"});
+    let review = purchase::sc_review(&data, &tier, &payload, "小林").unwrap();
+    assert_eq!(
+        review,
+        json!({
+            "account":"小林", "uid":"101", "anchor":"主播", "anchorUid":"301",
+            "room":"9", "canonicalRoom":"99", "text":"你好\n<测试>",
+            "duration":"1m", "amount":30, "batteries":300, "balance":300.0, "theme":"dark"
+        })
+    );
+    let mut approval = ScApproval {
+        at: Instant::now(),
+        request: payload.clone(),
+        account: "小林".into(),
+    };
+    assert!(approval.allows(&payload, "小林"));
+    assert!(!approval.allows(&payload, "另一账号"));
+    for key in [
+        "clientRequestId",
+        "roomId",
+        "accountUid",
+        "tierId",
+        "amount",
+        "text",
+        "quoteVersion",
+    ] {
+        let mut changed = payload.clone();
+        changed[key] = json!("other");
+        assert!(!approval.allows(&changed, "小林"));
+    }
+    approval.at -= Duration::from_secs(6);
+    assert!(!approval.allows(&payload, "小林"));
+}

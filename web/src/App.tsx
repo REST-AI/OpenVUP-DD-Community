@@ -563,6 +563,7 @@ export function App() {
                       apple={applePlatform}
                       room={activeStudio()}
                       roomMap={liveLabels()}
+                      followedRooms={liveRooms.followedRooms()}
                       setup={setup()}
                       accountUid={desktopAccount.status()?.account?.uid}
                       onIdentityChange={patch => accountSession.updateSetup(previous => presentationPatch(previous, studioBiliId(), patch))}

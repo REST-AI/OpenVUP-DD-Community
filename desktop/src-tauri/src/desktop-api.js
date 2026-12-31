@@ -22,6 +22,10 @@
       getGiftContext: (roomId, accountUid) => commerceRequest('gifts', {roomId, accountUid}),
       getSuperChatConfig: (roomId, accountUid) => commerceRequest('tiers', {roomId, accountUid}),
       sendGift: payload => commerceRequest('sendGift', payload),
+      reviewSuperChat: payload => commerceRequest('reviewSuperChat', {
+        ...payload, reviewTheme: document.documentElement.dataset.theme,
+      }),
+      cancelSuperChatReview: clientRequestId => commerceRequest('cancelSuperChatReview', {clientRequestId}),
       sendSuperChat: payload => commerceRequest('sendSuperChat', payload),
       queryGiftOrder: (orderId, roomId, accountUid) => commerceRequest('giftReceipt', {orderId, roomId, accountUid}),
       querySuperChatOrder: (orderId, roomId, accountUid) => commerceRequest('scReceipt', {orderId, roomId, accountUid}),

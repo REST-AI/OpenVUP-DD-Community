@@ -44,9 +44,10 @@
       if (!Number.isSafeInteger(pages) || pages < 0 || pages > 500 || (!Array.isArray(data?.list) && pages !== 0)) return null;
       const rows = (data.list || []).slice(0, 50).flatMap(row => {
         const id = decimal(row?.roomid, 12), name = string(row?.uname, 64);
+        const ownerUid = decimal(row?.uid, 20);
         const avatar = asset(row?.face) ?? asset(row?.uface) ?? asset(row?.avatar);
         return id && name ? [{
-          id, name, title: string(row.title, 120), live: roomStatus(row.live_status), ...(avatar ? { avatar } : {}),
+          id, name, ...(ownerUid ? { ownerUid } : {}), title: string(row.title, 120), live: roomStatus(row.live_status), ...(avatar ? { avatar } : {}),
         }] : [];
       });
       return { code: 0, pages, rows };

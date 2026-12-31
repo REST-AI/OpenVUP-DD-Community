@@ -38,7 +38,11 @@ export function isPlaybackHost(host: string): boolean {
   return host.length <= 253 && /^(?:[a-z0-9-]+\.)*(?:bilivideo\.(?:cn|com)|hdslb\.com)$/.test(host)
 }
 
-export type LiveRoom = { id: string; name: string; title: string; ownerUid?: string }
+export type LiveRoom = {
+  id: string; name: string; title: string; ownerUid?: string; avatar?: string
+  /** Preserve the public name separately when the wall uses an alias. */
+  ownerName?: string
+}
 export type BiliQuality = { qn: number; label: string; url: string }
 export type LiveChannel = LiveRoom & {
   live: boolean | null; playback?: string; currentQn?: number; qualityOptions?: BiliQuality[]; hasQualityChoices?: boolean

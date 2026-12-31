@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { createViewMotion } from './view-motion.ts'
-import { AnchorAvatar, readCachedAvatar } from './AnchorAvatar.tsx'
 import { canReplaceHighlightUids, highlightLimitNotice, maxHighlightUids, parseHighlightUidInput, type RoomLabel } from './danmaku-setup.ts'
 import { MessageSquare, Plus, Star } from './icons.tsx'
 import type { UidBank } from './use-uid-bank.ts'
@@ -168,15 +167,9 @@ export function UidWatchList(props: {
         <ul class="uid-watch-list" aria-label="全局高亮名单">
           <For each={shown()} keyed={uid => uid}>
             {uid => {
-              const profile = createMemo(() => props.bank.profiles().get(uid()))
+              const profile = createMemo(() => props.bank.displayProfile(uid()))
               const host = createMemo(() => hosts().get(uid()))
-              createEffect(() => {
-                const room = host()
-                return room && { uid: uid(), name: room.name, avatar: readCachedAvatar(room.id) }
-              }, room => {
-                if (room) props.bank.rememberHost(room.uid, room.name, room.avatar)
-              })
-              const name = () => props.bank.displayName(uid(), props.labels) || '暂无昵称'
+              const name = () => profile().name || '暂无昵称'
               const local = () => props.bank.checks().get(uid())
               const external = () => props.bank.publicChecks().get(uid())
               const status = () => {
@@ -186,6 +179,7 @@ export function UidWatchList(props: {
                   case 'failed': return '公开资料查询失败'
                   case 'empty': return '暂无公开主播资料'
                 }
+                if (profile().name) return avatar() === failed() ? '头像加载失败' : ''
                 switch (local()) {
                   case 'loading': return '正在查询会话…'
                   case 'failed': return '会话查询失败'
@@ -195,18 +189,14 @@ export function UidWatchList(props: {
               }
               const recent = () => props.bank.recent().has(uid())
               const [failed, setFailed] = createSignal('')
-              const avatar = () => profile()?.avatar
+              const avatar = () => profile().avatar
               return (
                 <li data-uid={uid()} data-recent={recent() || undefined}>
-                  <Show when={host()} fallback={
-                    <span class="uid-watch-avatar" aria-hidden="true">
-                      <Show when={avatar() && avatar() !== failed()} fallback={profile()?.name ? Array.from(name())[0] : '?'}>
-                        <img src={avatar()} alt="" referrerpolicy="no-referrer" onError={e => setFailed(e.currentTarget.getAttribute('src') ?? '')} />
-                      </Show>
-                    </span>
-                  }>
-                    {room => <AnchorAvatar name={name()} roomId={room().id} avatar={avatar()} size={27} />}
-                  </Show>
+                  <span class="uid-watch-avatar" aria-hidden="true">
+                    <Show when={avatar() && avatar() !== failed()} fallback={profile().name ? Array.from(name())[0] : '?'}>
+                      <img src={avatar()} alt="" referrerpolicy="no-referrer" onError={e => setFailed(e.currentTarget.getAttribute('src') ?? '')} />
+                    </Show>
+                  </span>
                   <div class="uid-watch-person">
                     <div><strong title={name()}>{name()}</strong>
                       <Show when={recent()} fallback={<Show when={host()}><small>主播</small></Show>}>
@@ -214,7 +204,7 @@ export function UidWatchList(props: {
                       </Show>
                     </div>
                     <code>UID {uid()}</code>
-                    <Show when={!profile()?.name && !host()?.name}>
+                    <Show when={!profile().name || !avatar() || avatar() === failed()}>
                       <div class="uid-name-check">
                         <span role="status">{status()}</span>
                         <Show when={local() === 'failed' && external() !== 'loading'}>
@@ -224,9 +214,9 @@ export function UidWatchList(props: {
                         <button type="button" class="uid-watch-action"
                           disabled={external() === 'loading'}
                           title="只向 B 站查询此 UID 的公开主播资料"
-                          aria-label={`向 B 站核对 UID ${uid()} 的公开昵称`}
+                          aria-label={`向 B 站核对 UID ${uid()} 的公开${profile().name ? '头像' : '昵称'}`}
                           onClick={() => active && void props.bank.verifyPublicName(uid(), active.signal)}>
-                          {external() && external() !== 'loading' ? '重试公开查询' : '核对公开昵称'}
+                          {external() && external() !== 'loading' ? '重试公开查询' : profile().name ? '补全头像' : '核对公开昵称'}
                         </button>
                       </div>
                     </Show>

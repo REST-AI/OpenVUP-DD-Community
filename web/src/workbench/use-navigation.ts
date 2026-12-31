@@ -321,6 +321,13 @@ export function useNavigation(deps: {
     selectManualFocus(targetId)
   }
 
+  function sharedRooms() {
+    return rooms().flatMap(({ bili, name }) => bili ? [{
+      id: bili.id, name, title: bili.title, ownerUid: bili.ownerUid,
+      ownerName: bili.ownerName ?? bili.name, avatar: bili.avatar,
+    }] : [])
+  }
+
   createEffect(eventIdentity, owner => {
     if (!owner) return
     const bus = createDDFocusBus(msg => {
@@ -328,7 +335,7 @@ export function useNavigation(deps: {
       if (msg.type === 'hello') {
         bus.post({
           type: 'rooms-sync',
-          biliRooms: rooms().flatMap(room => room.bili ? [{ id: room.bili.id, name: room.name, title: room.bili.title, ownerUid: room.bili.ownerUid }] : []),
+          biliRooms: sharedRooms(),
           focusedBiliId: (studioRoom() ?? focused())?.bili?.id,
           workspaceMode: studioRoom() ? 'studio' : 'wall',
           studioBiliId: studioRoom()?.bili?.id,
@@ -565,7 +572,7 @@ export function useNavigation(deps: {
 
   createEffect(
     () => ({
-      biliRooms: rooms().flatMap(room => room.bili ? [{ id: room.bili.id, name: room.name, title: room.bili.title, ownerUid: room.bili.ownerUid }] : []),
+      biliRooms: sharedRooms(),
       focusedBiliId: (studioRoom() ?? focused())?.bili?.id,
       studioBiliId: studioRoom()?.bili?.id,
     }),

@@ -147,6 +147,8 @@ export type SuperChatLifecycleStatus =
 
 export type SuperChatOrderReceipt = {
   orderId: string
+  /** The platform's getMessage id, distinct from the payment order id. */
+  messageId?: string
   clientRequestId: string
   roomId: string
   roomName: string
@@ -194,6 +196,9 @@ export type DesktopCommerceBridge = {
   sendGift?: (req: SendGiftRequest) => Promise<GiftOrderReceipt | PreflightFailure>
   queryGiftOrder?: (orderId: string, roomId: string, accountUid: string) => Promise<GiftOrderReceipt>
   getSuperChatConfig?: (roomId: string, accountUid: string) => Promise<SuperChatConfigData>
+  /** Only the bundled confirmation page can grant a single-use replacement quote. */
+  reviewSuperChat?: (req: SendSuperChatRequest) => Promise<string | null>
+  cancelSuperChatReview?: (clientRequestId: string) => Promise<void>
   sendSuperChat?: (req: SendSuperChatRequest) => Promise<SuperChatOrderReceipt | PreflightFailure>
   querySuperChatOrder?: (orderId: string, roomId: string, accountUid: string) => Promise<SuperChatOrderReceipt>
 }

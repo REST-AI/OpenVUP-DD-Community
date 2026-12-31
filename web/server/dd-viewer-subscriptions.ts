@@ -113,5 +113,5 @@ export function createViewerSubscriptions(
     }, { once: true })
   }
 
-  return { subscribers, subscribeViewer, lastRoomState: (id: string) => activeTaps.get(id)?.lastState }
+  return { subscribers, subscribeViewer, hasTap: (id: string) => activeTaps.has(id), lastRoomState: (id: string) => activeTaps.get(id)?.lastState }
 }

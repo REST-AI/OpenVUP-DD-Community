@@ -244,7 +244,7 @@ async fn check(updater: &Updater) -> Result<Option<Update>, Failure> {
     Ok(candidate)
 }
 
-// Never raise a minimized window or interrupt account authorization or an
+// Never raise a minimized window or interrupt login, a payment review or an
 // unsent form. Once accepted, a download can continue while DD is minimized.
 async fn workbench_ready(app: &AppHandle, offering: bool) -> Result<bool, Failure> {
     let view = app.get_webview_window("main").ok_or(Failure::Workbench)?;
@@ -252,7 +252,7 @@ async fn workbench_ready(app: &AppHandle, offering: bool) -> Result<bool, Failur
         || (offering
             && (!view.is_visible().unwrap_or(false) || view.is_minimized().unwrap_or(true)))
         || app.webview_windows().iter().any(|(label, view)| {
-            label.starts_with("dd-bili-login-")
+            crate::is_authorization_window(label)
                 && (view.is_visible().unwrap_or(true) || view.is_minimized().unwrap_or(true))
         })
     {

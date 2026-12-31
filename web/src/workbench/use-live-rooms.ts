@@ -55,12 +55,16 @@ export function useLiveRooms(deps: {
   }
 
   const liveLabels = createMemo(() => roomLabels(rooms().flatMap(room => room.bili ? [room.bili] : []), setup().styles))
+  // Followings are display hints only. Never subscribe to them or use them as send targets.
+  const followedRooms = createMemo(() => new Map(followings()?.anchors.map(anchor => [anchor.id, anchor])))
   const engineRoomsKey = createMemo(() => [...liveLabels().keys()].sort().join(','))
   const ddEngine = useDDEventEngine(
     engineRoomsKey,
     () => setup().highlightUids,
     () => Boolean(liveAccess() && engineRoomsKey()),
     eventIdentity,
+    () => rooms().flatMap(room => room.bili ? [room.bili] : []),
+    () => followings()?.anchors,
   )
   const liveGiftRoomIds = createMemo(() => new Set(rooms().flatMap(room =>
     room.bili?.live === true ? [room.bili.id] : [])))
@@ -182,7 +186,7 @@ export function useLiveRooms(deps: {
     danmakuAudience, setDanmakuAudience, ownReceipts, setOwnReceipts, roomDraft, setRoomDraft,
     pausing, setPausing, skipRequest, setSkipRequest, danmakuSurfaces, registerDanmakuSurface,
     liveGiftRoomIds, giftEventsByRoom, giftEvents, hiddenGiftGroups,
-    liveLabels, ddEngine, composerRooms, knownAnchors, autoJoinCount, reviewAutoJoin,
+    liveLabels, followedRooms, ddEngine, composerRooms, knownAnchors, autoJoinCount, reviewAutoJoin,
   }
 }
 

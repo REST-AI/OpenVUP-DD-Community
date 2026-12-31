@@ -127,7 +127,7 @@ test('#136 cancelling a review or choosing a recipient keeps Escape inside the a
   const text = ui.bar.getByTestId('sc-textarea')
   await text.fill('修改前的草稿')
   await ui.bar.getByTestId('sc-arm-btn').click()
-  await ui.bar.getByRole('button', { name: '返回修改' }).click()
+  await ui.bar.getByRole('button', { name: '返回' }).click()
   await expect(text).toBeFocused()
   await expect(text).toHaveValue('修改前的草稿')
   await page.keyboard.press('Escape')

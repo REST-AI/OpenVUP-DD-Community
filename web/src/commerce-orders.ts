@@ -1,7 +1,8 @@
 import type { CommerceMode, GiftOrderReceipt, PreflightFailure, SuperChatOrderReceipt } from './commerce-types.ts'
 
 type Receipt = GiftOrderReceipt | SuperChatOrderReceipt
-type Observer<T> = (receipt: T | null, busy: boolean) => void
+type Action = 'submit' | 'query'
+type Observer<T> = (receipt: T | null, busy: boolean, action?: Action) => void
 
 function sameRequest(request: Receipt, result: Receipt | PreflightFailure) {
   return request.clientRequestId === result.clientRequestId
@@ -35,7 +36,7 @@ export class CommerceOrders<T extends Receipt> {
   // A settled response can arrive while another recipient is being viewed.
   // Deliver it once on return, without reopening a payment or persisting it.
   private readonly unseen = new Map<string, T>()
-  private readonly busy = new Set<string>()
+  private readonly busy = new Map<string, Action>()
   private readonly lateSubmissions = new Map<string, T>()
   private readonly observers = new Map<string, Set<Observer<T>>>()
   private readonly kind: 'gift' | 'superchat'
@@ -105,7 +106,7 @@ export class CommerceOrders<T extends Receipt> {
     }
     listeners.add(observer)
     this.observers.set(key, listeners)
-    observer(current, this.busy.has(key))
+    observer(current, this.busy.has(key), this.busy.get(key))
     return () => {
       listeners.delete(observer)
       if (!listeners.size) this.observers.delete(key)
@@ -135,11 +136,11 @@ export class CommerceOrders<T extends Receipt> {
     for (const observer of listeners ?? []) observer(result, false)
   }
 
-  async run(mode: CommerceMode, action: 'submit' | 'query', original: T, dispatch: () => Promise<T | PreflightFailure | null>) {
+  async run(mode: CommerceMode, action: Action, original: T, dispatch: () => Promise<T | PreflightFailure | null>) {
     const key = this.key(mode, original.accountUid, original.roomId)
     if (this.busy.has(key)) return
     const notify = (value: T, busy: boolean) => {
-      for (const observer of this.observers.get(key) ?? []) observer(value, busy)
+      for (const observer of this.observers.get(key) ?? []) observer(value, busy, busy ? action : undefined)
     }
     const trackingDisplay = action === 'query' && 'stages' in original
       && ['displaying', 'display_ended', 'recalled'].includes(original.status)
@@ -155,7 +156,7 @@ export class CommerceOrders<T extends Receipt> {
     }
     this.unseen.delete(key)
     this.pending.set(key, original)
-    this.busy.add(key)
+    this.busy.set(key, action)
     let timer: ReturnType<typeof setTimeout> | undefined
     let result = original
     try {

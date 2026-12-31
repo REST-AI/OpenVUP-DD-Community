@@ -159,6 +159,8 @@ struct Identity {
 
 #[derive(Deserialize, Serialize)]
 struct Anchor {
+    #[serde(rename = "ownerUid", skip_serializing_if = "Option::is_none")]
+    owner_uid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     avatar: Option<String>,
     id: String,

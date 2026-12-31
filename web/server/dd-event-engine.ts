@@ -12,6 +12,7 @@ import { hasUnsafeIntegerToken, parseBiliJson } from './bilibili-json.ts'
 import { readGiftEvents } from './live-gifts.ts'
 import { createGiftTransactions, type GiftFields } from './gift-transactions.ts'
 import { readRoomEntry } from './room-entry.ts'
+import { createRoomSources } from './dd-room-sources.ts'
 import { createRoomSessions } from './room-sessions.ts'
 import { MAX_ROOMS_RETAINED, roundRmb, createEventStats } from './dd-event-stats.ts'
 import { EventRing, createEventQueries } from './dd-event-queries.ts'
@@ -79,9 +80,8 @@ function giftText(name: string, quantity: number, box?: string) {
   return `送出 ${name} ×${quantity}${box ? `（来自${box}）` : ''}`
 }
 
-export function createDDEventEngine() {
+export function createDDEventEngine(sources = createRoomSources()) {
   let nextSeq = 0
-  const roomOwners = new Map<string, string>()
   const knownWatchedUids = new Set<string>()
   const sessions = createRoomSessions()
   const roomBuffers = new Map<string, EventRing>()
@@ -97,9 +97,10 @@ export function createDDEventEngine() {
   const valueLedger: DDEvent[] = []
   const markers: DDTimelineMarker[] = []
 
-  const { subscribers, subscribeViewer, lastRoomState } = createViewerSubscriptions(
+  const { subscribers, subscribeViewer, hasTap, lastRoomState } = createViewerSubscriptions(
     ingestCommand, upsertSuperChat, addHighlightUids,
   )
+  sources.retainWhile(id => roomBuffers.has(id) || hasTap(id))
   const {
     dropRoom, recordTotal, getRoomTotal, hasRoomStats, ensureRoomStats, getRoomStats, recordRoomStats,
     recordEnergy, getRoomEnergy, adjustGiftTotals, projectForViewer, reviseIdentity,
@@ -145,9 +146,8 @@ export function createDDEventEngine() {
 
   function commitEvent(draft: EventDraft): DDEvent {
     const seq = ++nextSeq
-    const isHost = Boolean(
-      draft.senderUid && roomOwners.get(draft.roomId) && draft.senderUid === roomOwners.get(draft.roomId),
-    )
+    const roomSource = sources.capture(draft.roomId)
+    const isHost = Boolean(draft.senderUid && draft.senderUid === roomSource.ownerUid)
     const isWatchedUid = Boolean(draft.senderUid && knownWatchedUids.has(draft.senderUid))
     const amountRmb = roundRmb(draft.amountRmb)
     const isPaid = amountRmb > 0
@@ -158,6 +158,7 @@ export function createDDEventEngine() {
       seq,
       id: draft.id ?? `ev:${seq}`,
       roomSessionId: sessions.id(draft.roomId),
+      roomSource,
       amountRmb,
       isPaid,
       tier,
@@ -262,7 +263,7 @@ export function createDDEventEngine() {
       if (newMedal) existing.medal = newMedal
       if (gainedUid) {
         existing.senderUid = gainedUid
-        if (roomOwners.get(roomId) === gainedUid) existing.isHost = true
+        if (existing.roomSource?.ownerUid === gainedUid) existing.isHost = true
         if (knownWatchedUids.has(gainedUid)) existing.isWatchedUid = true
         existing.tier = classifyValueTier(existing)
       }
@@ -557,7 +558,12 @@ export function createDDEventEngine() {
     }
 
     if (cmd === 'LIVE' || cmd === 'PREPARING' || cmd === 'ROOM_CHANGE' || cmd === 'NOTICE_MSG' || cmd === 'COMMON_NOTICE_DANMAKU') {
-      if (cmd === 'PREPARING' || cmd === 'LIVE') sessions.observe(roomId, cmd)
+      if (cmd === 'PREPARING' || cmd === 'LIVE') {
+        const previous = sessions.id(roomId)
+        sessions.observe(roomId, cmd)
+        // Messages between PREPARING and LIVE still belong to the old show.
+        if (previous !== sessions.id(roomId)) sources.endSession(roomId)
+      }
       let text = ''
       if (cmd === 'LIVE') text = '直播间已开始直播'
       else if (cmd === 'PREPARING') text = '直播间已下播或进入轮播'
@@ -582,6 +588,7 @@ export function createDDEventEngine() {
         amountRmb: 0,
         text,
       })
+      if (cmd === 'PREPARING') sources.endSession(roomId)
       broadcastEvents(roomId, [ev])
       return [ev]
     }
@@ -642,8 +649,7 @@ export function createDDEventEngine() {
   }
 
   function setRoomOwner(roomId: string, ownerUid?: string) {
-    const normalized = normalizeBiliUid(ownerUid)
-    if (roomIdPattern.test(roomId) && normalized) roomOwners.set(roomId, normalized)
+    sources.remember({ id: roomId, ownerUid })
   }
 
   function listMarkers(roomId?: string): DDTimelineMarker[] {
@@ -669,6 +675,7 @@ export function createDDEventEngine() {
       id: `mk:${randomUUID()}`,
       roomId: input.roomId,
       roomSessionId: trigger?.roomSessionId ?? sessions.id(input.roomId),
+      roomSource: trigger?.roomSource ?? sources.capture(input.roomId),
       occurredAt,
       createdAt: now,
       label: cleanString(input.label, 100) ?? defaultLabel,
@@ -805,7 +812,7 @@ export function createDDEventEngine() {
     ingestCommand,
     upsertSuperChat,
     addHighlightUids,
-    setRoomOwner, seedRoomTitle, roomTitle, updateRoomTitle,
+    setRoomOwner, rememberRoom: sources.remember, seedRoomTitle, roomTitle, updateRoomTitle,
     search,
     getContextWindow,
     getUidFootprint,

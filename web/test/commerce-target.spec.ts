@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 
-const host = '青禾的周末音乐会和朋友们一起弹琴唱歌直到天亮'
+// In SC the room number now has its own line. Use a name wider than that
+// entire line so both the wide picker and its shorter trigger exercise ellipsis.
+const host = '青禾的周末音乐会和朋友们一起弹琴唱歌直到天亮今晚再一起唱两首安可曲'
 const rooms = [
   { id: '24101', name: '星野澪', title: '歌回', live: true },
   { id: '999999999991', name: host, title: '合唱 A', live: true },
@@ -188,14 +190,23 @@ for (const scene of scenes) {
       }
       await menu.getByTestId('commerce-target-option-' + recipient.id).click()
       await expect(menu).toBeHidden()
-      const account = panel.getByTestId('commerce-account-name')
       const balance = panel.getByTestId('commerce-balance')
-      const id = trigger.locator('.commerce-target-id')
-      await expect(account).toHaveText('小林')
-      await expect(balance).toContainText(gift ? '1860 电池' : '¥186')
-      await expect(id).toHaveText(recipient.id)
-      await checkName(trigger.locator('.commerce-target-name'))
-      for (const detail of [account, account.locator('span'), trigger, id, balance]) await fits(detail)
+      if (gift) {
+        const account = panel.getByTestId('commerce-account-name')
+        const id = trigger.locator('.commerce-target-id')
+        await expect(account).toHaveText('小林')
+        await expect(balance).toContainText('1860 电池')
+        await expect(id).toHaveText(recipient.id)
+        await checkName(trigger.locator('.commerce-target-name'))
+        for (const detail of [account, account.locator('span'), trigger, id, balance]) await fits(detail)
+      } else {
+        // SC editorial header displays calligraphic "to" + liver avatar & name only (no room ID clutter)
+        await expect(trigger).not.toContainText(recipient.id)
+        await expect(trigger).toHaveAttribute('title', new RegExp(recipient.id))
+        await expect(balance).toContainText('1,860')
+        await checkName(trigger.locator('.commerce-target-name'))
+        for (const detail of [trigger, balance]) await fits(detail)
+      }
 
       if (gift) {
         await panel.getByTestId('gift-qty-520').click()
@@ -212,21 +223,28 @@ for (const scene of scenes) {
       }
       const price = gift ? '520 电池（¥52）' : '¥100'
       const arm = panel.getByTestId(kind + '-arm-btn')
-      await expect(arm).toContainText(price)
+      if (gift) await expect(arm).toContainText(price)
+      else await expect(arm).toContainText('发送')
       await expect(arm).toBeEnabled()
       if (short) await arm.scrollIntoViewIfNeeded()
       await capture(page, info, 'price-and-action')
       await checkWidth(panel)
       if (!short) {
         await fits(panel)
-        for (const detail of [account, account.locator('span'), trigger, id, balance]) await fits(detail)
+        if (gift) {
+          const account = panel.getByTestId('commerce-account-name')
+          const id = trigger.locator('.commerce-target-id')
+          for (const detail of [account, account.locator('span'), trigger, id, balance]) await fits(detail)
+        } else {
+          for (const detail of [trigger, balance]) await fits(detail)
+        }
       }
       await fits(arm)
       await arm.click()
 
       const confirm = panel.getByTestId(kind + '-confirm-bar')
       const commit = panel.getByTestId(kind + '-commit-btn')
-      const cancel = confirm.getByRole('button', { name: gift ? '取消' : '返回修改' })
+      const cancel = confirm.getByRole('button', { name: gift ? '取消' : '返回' })
       for (const text of ['小林', '9001', host, recipient.id, '8002', price]) await expect(confirm).toContainText(text)
       if (short) {
         const scrolls = await panel.evaluate(el => el.scrollHeight > el.clientHeight)
@@ -236,7 +254,9 @@ for (const scene of scenes) {
       await capture(page, info, 'review-before-submit')
       await checkWidth(panel)
       if (!short) await fits(panel)
-      for (const detail of [confirm, confirm.locator('.commerce-confirm-summary'), cancel, commit]) await fits(detail)
+      for (const detail of (gift ? [confirm, confirm.locator('.commerce-confirm-summary'), cancel, commit] : [confirm, cancel, commit])) {
+        await fits(detail)
+      }
       await expect(commit).toBeEnabled()
       await commit.click({ trial: true })
       await cancel.click()

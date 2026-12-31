@@ -62,7 +62,8 @@ export function useRoomPlayback(wallState: WallState, panels: Panels, accountSes
           if (room.bili && room.publicPlayback) {
             const restored: LiveChannel = {
               id: room.bili.id,
-              name: room.bili.name,
+              name: room.bili.ownerName ?? room.bili.name,
+              avatar: room.bili.avatar,
               title: room.bili.title,
               ownerUid: room.bili.ownerUid,
               ...room.publicPlayback,
@@ -155,7 +156,8 @@ export function useRoomPlayback(wallState: WallState, panels: Panels, accountSes
       // Discard if the room's source/kind changed while the probe was in flight.
       if (room.url !== startUrl || room.playbackSession !== startSession) return room
       const publicChannel: LiveChannel = room.publicPlayback
-        ? { id: room.bili.id, name: room.bili.name, title: room.bili.title, ...room.publicPlayback }
+        ? { id: room.bili.id, name: room.bili.ownerName ?? room.bili.name, title: room.bili.title,
+            ownerUid: room.bili.ownerUid, avatar: room.bili.avatar, ...room.publicPlayback }
         : room.bili
       if (!overlay.playback) {
         if (room.url || overlay.live === null) return room

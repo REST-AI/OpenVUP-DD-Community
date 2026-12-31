@@ -100,7 +100,19 @@
   gap: 5px;
 }
 
+.uid-avatar {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.uid-chip-btn .uid-avatar { width: 16px; height: 16px; }
+
 .uid-chip-btn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -143,6 +155,9 @@
 
 .uid-identity-names {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
 }

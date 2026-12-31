@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
-import type { DDUidFootprint } from './dd-events.ts'
+import type { LoadUidDetails, UidDetails } from './uid-profile.ts'
 import type { UidBank } from './use-uid-bank.ts'
 
 // Bind all result states to the request itself. The render that first sees a
@@ -7,12 +7,12 @@ import type { UidBank } from './use-uid-bank.ts'
 export function useUidLookup(
   bank: UidBank,
   uid: Accessor<string | undefined>,
-  load: (uid: string, signal: AbortSignal) => Promise<DDUidFootprint | undefined>,
+  load: LoadUidDetails,
   debounce = 0,
 ) {
   const [revision, setRevision] = createSignal(0)
   const request = createMemo(() => ({ uid: uid(), owner: bank.owner(), revision: revision() }))
-  type Result = { request: ReturnType<typeof request>; footprint?: DDUidFootprint; failed?: true }
+  type Result = { request: ReturnType<typeof request>; details?: UidDetails; failed?: true }
   const [result, setResult] = createSignal<Result>()
   const current = createMemo(() => result()?.request === request() ? result() : undefined)
   createEffect(request, key => {
@@ -22,11 +22,10 @@ export function useUidLookup(
     const controller = new AbortController()
     const run = async () => {
       try {
-        const footprint = await load(id, controller.signal)
+        const details = await load(id, controller.signal)
         if (controller.signal.aborted || request() !== key) return
-        if (footprint && footprint.uid !== id) throw Error('UID 不匹配')
-        if (footprint) bank.rememberFootprint(footprint)
-        setResult({ request: key, footprint })
+        bank.rememberDetails(id, details)
+        setResult({ request: key, details })
       } catch {
         if (!controller.signal.aborted && request() === key) setResult({ request: key, failed: true })
       }
@@ -40,10 +39,11 @@ export function useUidLookup(
   })
   return {
     request,
-    footprint: () => current()?.footprint,
+    details: () => current()?.details,
+    footprint: () => current()?.details?.footprint,
     loading: () => Boolean(request().uid && request().owner && !current()),
     failed: () => Boolean(current()?.failed),
-    empty: () => Boolean(current() && !current()?.footprint && !current()?.failed),
+    empty: () => Boolean(current() && !current()?.details?.footprint && !current()?.failed),
     refresh: () => setRevision(n => n + 1),
   }
 }

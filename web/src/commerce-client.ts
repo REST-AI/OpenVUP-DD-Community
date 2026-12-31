@@ -118,7 +118,8 @@ export function loadSuperChatDrafts(mode: CommerceMode): Record<string, SuperCha
     const raw = localStorage.getItem(SC_DRAFTS_KEY + ':' + mode)
     if (!raw) return {}
     const parsed = JSON.parse(raw) as Record<string, SuperChatDraftEntry>
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).filter(([, entry]) => typeof entry?.text === 'string'))
   } catch {
     return {}
   }
@@ -302,7 +303,7 @@ export function validateSuperChatDraft(params: {
     return { ok: false, reason: '档位金额或余额异常，请刷新重试。', textLength }
   }
   if (params.tier.amount > params.balanceCny) {
-    return { ok: false, reason: `余额不足：本档需 ${params.tier.currencySymbol}${params.tier.amount}，当前余额 ¥${params.balanceCny.toFixed(1)}。`, textLength }
+    return { ok: false, reason: `余额不足，本档需 ${(params.tier.amount * 10).toLocaleString('zh-CN')} 电池（¥${params.tier.amount}），当前余额 ¥${params.balanceCny}。`, textLength }
   }
   return { ok: true, textLength }
 }
@@ -335,6 +336,30 @@ export function detectSuperChatConfirmationStale(
   }
   if (current.text.trim() !== snapshot.text.trim()) return '正文内容已修改，请重新核对。'
   return null
+}
+
+const receiptTitles = {
+  uncertain: '订单结果待核对',
+  auditing: '等待平台结果',
+  displaying: '留言展示中',
+  display_ended: '展示已结束',
+  recalled: '留言已撤回',
+  revise_required: '需要修改留言',
+  rejected: '未能发送',
+}
+
+export function superChatReceiptTitle(order: Pick<SuperChatOrderReceipt, 'status' | 'stages'>) {
+  const { status, stages } = order
+  if (status === 'auditing' && stages.charge.state === 'done') {
+    // The platform can show a message before the audit, or hold it for delivery.
+    if (stages.display.state === 'active') return '展示中，审核未定'
+    if (stages.display.state === 'done') return '展示结束，审核未定'
+    if (stages.audit.state === 'done') return '已通过，展示待确认'
+    if (stages.audit.state === 'active') return '平台审核中'
+    return '已扣费，等待平台结果'
+  }
+  if (status === 'uncertain' && stages.charge.state !== 'done') return '扣费结果待核对'
+  return receiptTitles[status]
 }
 
 export function buildSuperChatStages(

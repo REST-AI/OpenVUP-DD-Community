@@ -1,6 +1,7 @@
 import { createPanelContent, createPanelPresence } from './panel-presence.ts'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { ChevronDown, ChevronUp, History, X } from './icons.tsx'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { Check, ChevronDown, ChevronUp, History, X } from './icons.tsx'
+import { animateReceipt, matchingReceipt } from './sc-public-receipt.ts'
 import type { SuperChat } from './live-danmaku.ts'
 import { handleCardPointerMove } from './studio-motion.ts'
 import { SuperChatIdentity, superChatCardClass } from './SuperChatIdentity.tsx'
@@ -12,6 +13,7 @@ export function SuperChatStack(props: {
   labels: RoomLabels
   filterRoomId?: string
   visible?: boolean
+  matchOpenReceipt?: boolean
   onHide?: () => void
   onFocusRoom?: (biliRoomId: string) => void
   onOpenHistory: () => void
@@ -143,6 +145,17 @@ export function SuperChatStack(props: {
                     </button>
                   </div>
                   <p class="sc-card-body">{item().message.text}</p>
+                  <Show when={props.matchOpenReceipt && !closing() && !stack.leaving() && matchingReceipt(item().message)} keyed>
+                    {match => {
+                      let badge: HTMLSpanElement | undefined
+                      onSettled(() => badge && animateReceipt(match, badge))
+                      return (
+                        <span class="sc-public-mark" ref={el => { badge = el }} role="status">
+                          <Check size={11} aria-hidden="true" />已公开上屏
+                        </span>
+                      )
+                    }}
+                  </Show>
                   <Show when={item().progress !== undefined}>
                     <div class="sc-card-progress" aria-hidden="true">
                       <span style={{ transform: `scaleX(${(item().progress ?? 0).toFixed(4)})` }} />

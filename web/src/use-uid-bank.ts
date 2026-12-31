@@ -1,24 +1,36 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
-import type { DDEvent, DDUidFootprint } from './dd-events.ts'
+import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
+import type { DDEvent } from './dd-events.ts'
 import type { Feed } from './live-feed-store.ts'
-import type { RoomLabel } from './danmaku-setup.ts'
-import { emoteUrl, liveApi } from './live-danmaku.ts'
+import { liveApi, type LiveRoom } from './live-danmaku.ts'
+import { hostProfile, profileName, profileAvatar, type UidDetails, type UidProfile } from './uid-profile.ts'
 
 type CheckStatus = 'loading' | 'empty' | 'unnamed' | 'failed' | 'limited' | 'ready'
 type WatchProfile = { name?: string; avatar?: string; time: number }
 export type UidBank = ReturnType<typeof useUidBank>
-
-function nameOf(value: unknown) {
-  return typeof value === 'string' ? value.trim().slice(0, 64) || undefined : undefined
-}
 
 // Only the existing highlightUids preference is synced. Keep display hints on
 // this device, scoped to the same identity as the event stream.
 export function useUidBank(
   owner: Accessor<string | undefined>,
   uids: Accessor<readonly string[]>,
-  lookup: (uid: string, signal: AbortSignal) => Promise<DDUidFootprint | undefined>,
+  lookup: (uid: string, signal: AbortSignal) => Promise<UidDetails>,
+  rooms: Accessor<readonly LiveRoom[]>,
+  followed?: Accessor<readonly LiveRoom[] | undefined>,
 ) {
+  function hostsByUid(list: Iterable<LiveRoom>) {
+    const hosts = new Map<string, UidProfile>()
+    for (const room of list) {
+      const host = hostProfile(room)
+      if (host) hosts.set(host.uid, host)
+    }
+    return hosts
+  }
+  // Tag the raw wall on admission. Switching account or palette can happen
+  // before the old wall is removed; neither should reassign its identities.
+  const wall = createMemo(() => ({ identity: untrack(owner), hosts: hostsByUid(rooms()) }))
+  const liveHosts = createMemo(() => wall().identity === owner() ? wall().hosts : undefined)
+  // Followings are display hints only, never persisted or used to subscribe.
+  const followedHosts = createMemo(() => hostsByUid(followed?.() ?? []))
   const [published, setPublished] = createSignal<{ account?: string; people: Map<string, WatchProfile> }>()
   const profiles = createMemo(() => {
     const data = published()
@@ -48,12 +60,21 @@ export function useUidBank(
     return `openvup-dd:uid-profile:${account}:${uid}`
   }
 
+  function readSaved(uid: string, raw: string | null): WatchProfile | undefined {
+    if (!raw) return
+    const row = JSON.parse(raw)
+    // Legacy time-zero entries could be wall aliases and room-only avatars.
+    // New entries record the matching UID; keep older verified activity.
+    if (!Number.isFinite(row?.time) || (row.uid !== uid && (row.uid !== undefined || row.time <= 0))) return
+    return { name: profileName(row.name), avatar: profileAvatar(row.avatar), time: row.time }
+  }
+
   function remember(uid: string, sender: unknown, face: unknown, time: number) {
     if (!watching.has(uid) || !account || owner() !== account || !Number.isFinite(time)) return
     const before = people.get(uid)
-    const older = before && before.time >= time
-    const name = (older && before.name) || nameOf(sender) || before?.name
-    const avatar = (older && before.avatar) || emoteUrl(face) || before?.avatar
+    const older = before && before.time > time
+    const name = (older && before.name) || profileName(sender) || before?.name
+    const avatar = (older && before.avatar) || profileAvatar(face) || before?.avatar
     if (!name && !avatar) return
     if (before && before.name === name && before.avatar === avatar) {
       before.time = Math.max(time, before.time)
@@ -68,7 +89,7 @@ export function useUidBank(
     if (!dirty.size) return
     setProfiles(new Map(people))
     for (const uid of dirty) {
-      try { localStorage.setItem(key(uid), JSON.stringify(people.get(uid))) } catch { /* Session-only hints. */ }
+      try { localStorage.setItem(key(uid), JSON.stringify({ uid, ...people.get(uid) })) } catch { /* Session-only hints. */ }
     }
     dirty.clear()
   }
@@ -89,9 +110,9 @@ export function useUidBank(
     const uid = event.key.slice(key('').length)
     if (!watching.has(uid)) return
     try {
-      const row = JSON.parse(event.newValue)
-      if (!Number.isFinite(row?.time) || row.time < (people.get(uid)?.time ?? 0)) return
-      people.set(uid, { name: nameOf(row.name), avatar: emoteUrl(row.avatar), time: row.time })
+      const row = readSaved(uid, event.newValue)
+      if (!row || row.time < (people.get(uid)?.time ?? 0)) return
+      people.set(uid, row)
       setProfiles(new Map(people))
     } catch { /* Ignore invalid hints from other windows. */ }
   }
@@ -102,8 +123,14 @@ export function useUidBank(
     for (const request of pending.values()) request.abort()
   })
 
+  function rememberHosts(hosts?: ReadonlyMap<string, UidProfile>) {
+    if (!hosts) return
+    for (const { uid, name, avatar } of hosts.values()) remember(uid, name, avatar, 0)
+  }
+
   createEffect(() => [owner(), membership()] as const, ([identity, list]) => {
-    if (identity !== account) {
+    const switching = identity !== account
+    if (switching) {
       for (const request of pending.values()) request.abort()
       pending.clear()
       dirty.clear()
@@ -139,10 +166,8 @@ export function useUidBank(
         continue
       }
       try {
-        const row = JSON.parse(localStorage.getItem(key(uid)) ?? 'null')
-        if (row && Number.isFinite(row.time)) people.set(uid, {
-          name: nameOf(row.name), avatar: emoteUrl(row.avatar), time: row.time,
-        })
+        const row = readSaved(uid, localStorage.getItem(key(uid)))
+        if (row) people.set(uid, row)
       } catch { /* Discard invalid hints. */ }
     }
     if (next.size < watching.size || [...watching].some(uid => !next.has(uid))) {
@@ -150,12 +175,20 @@ export function useUidBank(
       setPublicChecks(prev => new Map([...prev].filter(([uid]) => next.has(uid))))
     }
     watching = next
+    if (!switching) rememberHosts(liveHosts())
     // Starring someone after a message may identify them, but isn't a new hit.
     for (const m of latest?.messages ?? []) {
       if (m.senderUid) remember(m.senderUid, m.sender, m.avatar, m.occurredAt)
     }
     if (dirty.size) publish()
     else setProfiles(new Map(people))
+  })
+
+  // A watched host may briefly join and leave during the lookup cooldown.
+  // Only admissions carry new profiles, never re-save the previous wall on a switch.
+  createEffect(liveHosts, hosts => {
+    rememberHosts(hosts)
+    publish()
   })
 
   // Ingest only event batches, never poll the merged history on energy ticks.
@@ -186,36 +219,46 @@ export function useUidBank(
     publish()
   }
 
-  function rememberHost(uid: string, name: string, avatar?: string) {
-    remember(uid, name, avatar, 0)
+  function participant(uid: string, details?: UidDetails) {
+    const fp = details?.footprint
+    if (!fp || fp.uid !== uid) return
+    const avatar = fp.recentEvents.find(e => e.senderUid === uid && !e.retracted && profileAvatar(e.senderAvatar))?.senderAvatar
+    return { name: profileName(fp.names[0]), avatar: profileAvatar(avatar), time: fp.lastSeenAt }
+  }
+
+  function rememberDetails(uid: string, details: UidDetails) {
+    const person = participant(uid, details)
+    if (person) remember(uid, person.name, person.avatar, person.time)
+    const host = details.profile
+    if (host?.uid === uid) remember(uid, host.name, host.avatar, 0)
     publish()
   }
 
-  function rememberFootprint(fp: DDUidFootprint) {
-    const face = fp.recentEvents.find(e => e.senderUid === fp.uid && !e.retracted && e.senderAvatar)?.senderAvatar
-    remember(fp.uid, fp.names[0], face, fp.lastSeenAt)
-    publish()
-  }
-
-  function displayName(uid: string, rooms: ReadonlyMap<string, RoomLabel>, fp?: DDUidFootprint) {
-    for (const room of rooms.values()) if (room.ownerUid === uid && room.name) return room.name
-    return profiles().get(uid)?.name || (fp?.uid === uid ? nameOf(fp.names[0]) : undefined)
+  function displayProfile(uid: string, details?: UidDetails) {
+    const cached = profiles().get(uid)
+    const verified = cached?.time ? cached : undefined
+    const person = participant(uid, details)
+    const host = details?.profile?.uid === uid ? details.profile : undefined
+    const following = followedHosts().get(uid)
+    const live = liveHosts()?.get(uid)
+    return {
+      name: verified?.name ?? person?.name ?? host?.name ?? following?.name ?? live?.name ?? cached?.name,
+      avatar: verified?.avatar ?? person?.avatar ?? host?.avatar ?? following?.avatar ?? live?.avatar ?? cached?.avatar,
+    }
   }
 
   async function identify(uid: string, signal: AbortSignal, force = false) {
     const identity = account
     if (!identity || owner() !== identity || signal.aborted || !watching.has(uid)) return
-    const profile = people.get(uid)
-    if (!force && ((profile?.name && profile.avatar) || Date.now() - (checkedAt.get(uid) ?? 0) < 60_000)) return
+    if (!force && checkedAt.has(uid) && Date.now() - checkedAt.get(uid)! < 60_000) return
     const current = () => !signal.aborted && watching.has(uid) && owner() === identity && account === identity
     check(uid, 'loading')
     try {
-      const fp = await lookup(uid, AbortSignal.any([signal, AbortSignal.timeout(12_000)]))
+      const details = await lookup(uid, AbortSignal.any([signal, AbortSignal.timeout(12_000)]))
       if (!current()) return
-      if (fp && fp.uid !== uid) throw Error('UID 不匹配')
       checkedAt.set(uid, Date.now())
-      if (fp) rememberFootprint(fp)
-      check(uid, !fp ? 'empty' : people.get(uid)?.name ? 'ready' : 'unnamed')
+      rememberDetails(uid, details)
+      check(uid, !details.footprint ? 'empty' : people.get(uid)?.name ? 'ready' : 'unnamed')
     } catch {
       if (current()) check(uid, 'failed')
     }
@@ -243,12 +286,13 @@ export function useUidBank(
       const result = await response.json()
       if (!current()) return
       if (result?.uid !== uid) throw Error()
-      const name = nameOf(result.name)
-      if (name) {
-        remember(uid, name, undefined, Date.now())
+      const name = profileName(result.name)
+      const avatar = profileAvatar(result.avatar)
+      if (name || avatar) {
+        remember(uid, name, avatar, Date.now())
         publish()
       }
-      check(uid, name ? 'ready' : 'empty', true)
+      check(uid, name || avatar ? 'ready' : 'empty', true)
     } catch {
       if (current()) check(uid, 'failed', true)
     } finally {
@@ -263,6 +307,6 @@ export function useUidBank(
     }
   }
 
-  return { owner, profiles, recent, observe, identify, hydrate, rememberHost, rememberFootprint,
-    displayName, checks, publicChecks, verifyPublicName }
+  return { owner, recent, observe, identify, hydrate, rememberDetails, displayProfile,
+    checks, publicChecks, verifyPublicName }
 }

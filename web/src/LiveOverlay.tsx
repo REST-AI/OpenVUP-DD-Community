@@ -253,6 +253,7 @@ export function LiveOverlay(props: {
       </Show>
       <span class="sr-only">{joined()} / {props.labels.size} 路弹幕已连接</span>
       <SuperChatStack
+        matchOpenReceipt
         messages={groupSuperChats()}
         labels={props.labels}
         filterRoomId={props.collaborationRoomIds ? undefined : props.singleRoomId}

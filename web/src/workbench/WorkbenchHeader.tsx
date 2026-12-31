@@ -34,6 +34,7 @@ import { navigateMenu } from './header-menu.ts'
 import { DesktopAccountMenu } from '../DesktopAccountMenu.tsx'
 import { WindowControls } from '../WindowControls.tsx'
 import { StudioInlineRoomStrip } from '../StudioWorkspace.tsx'
+import { historyRoomName } from '../history-room.ts'
 import { GiftIcon } from '../GiftIcon.tsx'
 import { DEFAULT_GIFT_OVERLAY, formatGiftGroupCompactAmount } from '../gift-display.ts'
 import { fixtureBase, roomLimit } from './room-sources.ts'
@@ -380,7 +381,7 @@ export function WorkbenchHeader(props: {
                   <ul class="topbar-hidden-gifts-list">
                     <For each={hiddenGiftGroups().slice(0, 6)} keyed={g => g.key}>
                       {group => {
-                        const roomName = createMemo(() => liveLabels().get(group().roomId)?.name ?? `房 ${group().roomId}`)
+                        const roomName = createMemo(() => historyRoomName(group().latestEvent, liveLabels().get(group().roomId), props.liveRooms.followedRooms()))
                         const amt = createMemo(() => formatGiftGroupCompactAmount(group()))
                         return (
                           <li class="topbar-hidden-gift-item">

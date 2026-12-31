@@ -840,6 +840,7 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
               uid={uid()}
               compact
               roomMap={props.roomMap}
+              followedRooms={props.followedRooms}
               setup={props.setup}
               bank={props.uidBank}
               loadFootprint={props.loadUidFootprint}

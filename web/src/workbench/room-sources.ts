@@ -44,7 +44,7 @@ export function biliRoom(
     id: 'bili-' + channel.id,
     name,
     url: channel.playback,
-    bili: { ...channel, name },
+    bili: { ...channel, name, ...(name !== channel.name ? { ownerName: channel.ownerName ?? channel.name } : {}) },
     ...(playbackMeta ? {
       playbackSession: playbackMeta.session,
       publicPlayback: {

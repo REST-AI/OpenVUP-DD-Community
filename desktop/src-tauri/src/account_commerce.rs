@@ -329,7 +329,25 @@ struct Quote {
     revision: u64,
     route: AccountRoute,
     data: Value,
+    approval: Option<ScApproval>,
 }
+
+// An ordinary tier quote cannot be used to pay. The user-approved quote is
+// redeemable once, for exactly this request and only for the immediate handoff.
+struct ScApproval {
+    at: Instant,
+    request: Value,
+    account: String,
+}
+
+impl ScApproval {
+    fn allows(&self, request: &Value, account: &str) -> bool {
+        self.at.elapsed() < Duration::from_secs(5)
+            && self.request == *request
+            && self.account == account
+    }
+}
+
 static QUOTES: Mutex<VecDeque<Quote>> = Mutex::new(VecDeque::new());
 static TRANSACTION: Mutex<()> = Mutex::new(());
 const TTL: Duration = Duration::from_secs(180);
@@ -391,6 +409,7 @@ fn issue(conn: Connection, sc: bool) -> Result<Value, String> {
         revision: auth.revision,
         route: conn.route,
         data,
+        approval: None,
     });
     Ok(visible)
 }
@@ -486,7 +505,7 @@ impl Journal {
 }
 
 #[cfg(any(target_os = "macos", windows))]
-fn confirm(app: &AppHandle, summary: &str) -> bool {
+fn confirm_gift(app: &AppHandle, summary: &str) -> bool {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let Some(window) = app.get_webview_window("main") else {
         return false;
@@ -507,7 +526,7 @@ fn confirm(app: &AppHandle, summary: &str) -> bool {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn confirm(_: &AppHandle, _: &str) -> bool {
+fn confirm_gift(_: &AppHandle, _: &str) -> bool {
     false
 }
 
@@ -540,19 +559,27 @@ fn check_offer<'a>(
         .ok_or_else(|| STALE.into())
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Gift,
+    ReviewSc,
+    SendSc,
+}
+
 fn submit(
     app: &AppHandle,
     uid: &str,
     room: &str,
-    sc: bool,
+    step: Step,
     payload: &Value,
 ) -> Result<Value, String> {
+    let sc = step != Step::Gift;
     let _locked = TRANSACTION.try_lock().map_err(|_| BUSY)?;
     let (token, index) = payload["quoteVersion"]
         .as_str()
         .and_then(|s| s.split_once('.'))
         .ok_or(STALE)?;
-    let quote = {
+    let mut quote = {
         let mut quotes = QUOTES.lock().map_err(|_| BUSY)?;
         let pos = quotes
             .iter()
@@ -591,7 +618,8 @@ fn submit(
     let selected = quote.data[offer_key(sc)]
         .get(index.parse::<usize>().map_err(|_| INVALID)?)
         .ok_or(INVALID)?;
-    let draft = purchase::prepare(sc, &quote.data, selected, payload, &valid()?)?;
+    let buyer = valid()?;
+    let draft = purchase::prepare(sc, &quote.data, selected, payload, &buyer)?;
     let journal = Journal::new(
         app,
         uid,
@@ -599,10 +627,63 @@ fn submit(
         sc,
     );
     if let Some(last) = journal.previous(&payload["clientRequestId"])? {
+        if step == Step::ReviewSc {
+            return Err(BUSY.into());
+        }
         return Ok(last);
     }
-    if !confirm(app, &draft.summary) {
-        return Err("已取消本次消费，没有提交。".into());
+    match step {
+        Step::Gift => {
+            if !confirm_gift(app, &draft.summary) {
+                return Err("已取消本次消费，没有提交。".into());
+            }
+        }
+        Step::ReviewSc => {
+            if quote.approval.is_some() || !cfg!(any(target_os = "macos", windows)) {
+                return Err(STALE.into());
+            }
+            let detail = purchase::sc_review(&quote.data, selected, payload, &buyer)?;
+            let approved = crate::sc_review::show(
+                app,
+                payload["clientRequestId"].as_str().ok_or(INVALID)?,
+                detail,
+                TTL.saturating_sub(quote.created.elapsed()),
+            )?;
+            if !approved {
+                return Ok(Value::Null);
+            }
+            if valid()? != buyer {
+                return Err(STALE.into());
+            }
+            quote.token = uuid::Uuid::new_v4().simple().to_string();
+            let version = format!("{}.{index}", quote.token);
+            let mut request = payload.clone();
+            request
+                .as_object_mut()
+                .ok_or(INVALID)?
+                .remove("reviewTheme");
+            request["quoteVersion"] = json!(version);
+            quote.approval = Some(ScApproval {
+                at: Instant::now(),
+                request,
+                account: buyer,
+            });
+            let mut quotes = QUOTES.lock().map_err(|_| BUSY)?;
+            if quotes.len() >= 8 {
+                quotes.pop_front();
+            }
+            quotes.push_back(quote);
+            return Ok(json!(version));
+        }
+        Step::SendSc => {
+            if !quote
+                .approval
+                .as_ref()
+                .is_some_and(|a| a.allows(payload, &buyer))
+            {
+                return Err(STALE.into());
+            }
+        }
     }
     let account = valid()?;
     let conn = Connection::connect(app, room, uid)?;
@@ -714,6 +795,10 @@ fn lookup(
 }
 
 pub fn invoke(app: &AppHandle, op: &str, payload: &Value) -> Result<Value, String> {
+    if op == "cancelSuperChatReview" {
+        crate::sc_review::cancel(payload["clientRequestId"].as_str().ok_or(INVALID)?);
+        return Ok(Value::Null);
+    }
     if op == "help" {
         return open::that_detached(HELP)
             .map(|_| Value::Null)
@@ -729,8 +814,14 @@ pub fn invoke(app: &AppHandle, op: &str, payload: &Value) -> Result<Value, Strin
         .ok_or(LOGIN)?;
     match op {
         "gifts" | "tiers" => issue(Connection::connect(app, room, uid)?, op == "tiers"),
+        "reviewSuperChat" => submit(app, uid, room, Step::ReviewSc, payload),
         "sendGift" | "sendSuperChat" => {
-            let result = submit(app, uid, room, op == "sendSuperChat", payload);
+            let step = if op == "sendSuperChat" {
+                Step::SendSc
+            } else {
+                Step::Gift
+            };
+            let result = submit(app, uid, room, step, payload);
             Ok(result.unwrap_or_else(|reason| {
                 json!({
                     "notSubmitted": reason,

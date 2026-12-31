@@ -16,6 +16,8 @@ import { maxHighlightUids } from '../src/danmaku-setup.ts'
 import { createFollowedAccounts, FollowingError } from './followed-accounts.ts'
 import { createAnchorSearch, SearchBusy } from './anchor-search.ts'
 import { createHandoff } from './dd-handoff.ts'
+import { profileAvatar, profileName } from '../src/uid-profile.ts'
+import { createRoomSources } from './dd-room-sources.ts'
 import { createDDEventEngine } from './dd-event-engine.ts'
 import { classifyValueTier, type DDEvent, type DDEventKind, type DDValueTier } from '../src/dd-events.ts'
 import type { LiveGift } from '../src/live-danmaku.ts'
@@ -32,7 +34,7 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
   readApi?: RoomApiRead; lifetime?: AbortSignal
   subscribe?: ReturnType<typeof createRoomSubscriptions>;
   verifySession?: typeof session; setupDirectory?: string; requireLogin?: boolean
-  readChannel?: typeof readChannel; roomStatus?: typeof roomStatus; roomAvatar?: typeof roomAvatar; watchIntervalMs?: number; titleIntervalMs?: number
+  readChannel?: typeof readChannel; roomStatus?: typeof roomStatus; roomAvatar?: (id: string) => Promise<string | null>; watchIntervalMs?: number; titleIntervalMs?: number
 } = {}) {
   services.clipper?.onRenew((id, avoid) => renewPlayback(id, avoid, services.readApi))
   const searchAnchors = createAnchorSearch(undefined, undefined, undefined, services.readApi, services.lifetime)
@@ -42,8 +44,12 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
   let profileReads = 0
   let profileRetryAt = 0
   const qualityReads = new Map<string, { until: number; result: ReturnType<typeof readChannel> }>()
-  const avatarCache = new Map<string, { pending: Promise<string | null>; expires: number }>()
-  const queryAvatar = services.roomAvatar ?? ((id: string) => roomAvatar(id, services.readApi))
+  const avatarCache = new Map<string, { pending: ReturnType<typeof roomAvatar>; expires: number }>()
+  async function queryAvatar(id: string) {
+    if (!services.roomAvatar) return roomAvatar(id, services.readApi)
+    const avatar = await services.roomAvatar(id)
+    return avatar ? { avatar, uid: undefined } : null
+  }
   function readAvatar(id: string) {
     const previous = avatarCache.get(id)
     if (previous && previous.expires > Date.now()) return previous.pending
@@ -74,15 +80,28 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
   const subscribeRoom = services.subscribe ?? createRoomSubscriptions(connect)
   const roomOwners = new Map<string, string>()
   const channelTitles = new Map<string, string>()
-  const createEngineScope = () => {
-    const engine = createDDEventEngine()
+  const createEngineScope = (sources = createRoomSources()) => {
+    const engine = createDDEventEngine(sources)
     const titles = createRoomTitleMonitor(engine, roomOwners, services.readApi, services.titleIntervalMs)
-    return { id: randomUUID(), engine, titles, streams: 0 }
+    return { id: randomUUID(), engine, sources, titles, streams: 0 }
   }
   type EngineScope = ReturnType<typeof createEngineScope>
   const localEngine = createEngineScope()
   const handoff = createHandoff(localEngine.engine, services.lifetime)
   const accountEngines = new Map<string, EngineScope>()
+
+  // /channels can finish before an account opens its first event stream.
+  // A directory lookup alone must not allocate an engine or evict other viewers' history.
+  const pendingSources = new Map<string, ReturnType<typeof createRoomSources>>()
+  function sourcesFor(accountId: string | undefined) {
+    if (accountId === undefined) return localEngine.sources
+    const sources = accountEngines.get(accountId)?.sources ?? pendingSources.get(accountId)
+    if (sources) return sources
+    const pending = createRoomSources()
+    pendingSources.set(accountId, pending)
+    if (pendingSources.size > maxViewerStreams) pendingSources.delete(pendingSources.keys().next().value!)
+    return pending
+  }
 
   function engineFor(accountId: string | undefined): EngineScope | undefined {
     if (accountId === undefined) return localEngine
@@ -97,7 +116,8 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       if (!idle) return undefined
       accountEngines.delete(idle[0])
     }
-    const scope = createEngineScope()
+    const scope = createEngineScope(pendingSources.get(accountId))
+    pendingSources.delete(accountId)
     accountEngines.set(accountId, scope)
     return scope
   }
@@ -334,7 +354,6 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       send('snapshot', { engineId: scope.id, ...engine.getInitialSnapshot(rooms, highlightUids) })
     }
 
-    for (const roomId of rooms) engine.setRoomOwner(roomId, roomOwners.get(roomId))
     scope.titles.watch(rooms, signal, id => {
       send('replay', { engineId: scope.id, events: [], latestSeq: 0, roomStats: { [id]: engine.getRoomStats(id) } })
     })
@@ -541,8 +560,9 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
         const rows = await anchorActivity([uid], AbortSignal.any(signals), services.readApi)
         const row = rows?.[uid]
         if (row && normalizeBiliUid(row.uid) !== uid) return json(response, 502, { error: '公开资料与 UID 不符' })
-        const name = typeof row?.uname === 'string' ? row.uname.trim().slice(0, 64) : ''
-        return json(response, 200, name ? { uid, name } : { uid })
+        const name = profileName(row?.uname)
+        const avatar = profileAvatar(row?.face) ?? profileAvatar(row?.uface)
+        return json(response, 200, { uid, name, avatar })
       } catch (error) {
         if (response.destroyed) return
         if (error instanceof UpstreamError && error.limited) {
@@ -622,7 +642,8 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
         const uid = normalizeBiliUid(decodeURIComponent(suffix.slice(4)))
         if (!uid) return json(response, 400, { error: '请输入有效的 B 站 UID' })
         const footprint = ddEngine.getUidFootprint(uid, parseHighlightParam())
-        return json(response, 200, footprint ? { found: true, footprint } : { found: false })
+        const profile = scope.sources.profile(uid)
+        return json(response, 200, { found: Boolean(footprint), footprint, profile })
       }
 
       if (suffix === 'room-stats') {
@@ -704,7 +725,10 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       return json(response, 404, { error: '接口不存在' })
     }
     if (url.pathname === `${liveApi}directory`) {
-      return json(response, 200, { rooms: await getDirectory(url.searchParams.get('quickJoin') === '1') })
+      const rooms = await getDirectory(url.searchParams.get('quickJoin') === '1')
+      const sources = sourcesFor(identity?.user.id)
+      for (const room of rooms) sources.remember(room)
+      return json(response, 200, { rooms })
     }
     const selection = url.searchParams.get('rooms')
     const ids = selection ? [...new Set(selection.split(','))] : []
@@ -740,8 +764,11 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       const renewal = !verifyQualities && (avoidHost || qn) ? { avoidHost, qn } : undefined
       if (renewal) qualityReads.delete(ids[0])
       const rooms = await inBatches(input, verifyQualities ? readQualityRoom : room => channel(room, false, renewal))
+      const scope = identity?.status === 200 ? accountEngines.get(identity.user.id) : localEngine
+      const sources = sourcesFor(identity?.user.id)
       for (const room of rooms) {
-        const scope = identity?.status === 200 ? accountEngines.get(identity.user.id) : localEngine
+        // readChannel resolves short input IDs. Only index the canonical result.
+        sources.remember(room)
         if (!verifyQualities && room.live && room.title) {
           // A fresh admission supersedes a prior visit's baseline. Do not
           // allocate statistics for candidates that never enter the wall.
@@ -756,7 +783,6 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
         roomOwners.delete(room.id)
         roomOwners.set(room.id, room.ownerUid)
         if (roomOwners.size > 512) roomOwners.delete(roomOwners.keys().next().value!)
-        scope?.engine.setRoomOwner(room.id, room.ownerUid)
       }
       const unique = new Map(rooms.filter(room => room.name || room.live !== null).map(room =>
         [room.id, { ...room, name: room.name || '关注的主播' }]))
@@ -770,7 +796,12 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
     }
     if (url.pathname === `${liveApi}avatars`) {
       if (!ids.length) return json(response, 200, { avatars: {} })
-      const entries = await inBatches(ids, async id => [id, await readAvatar(id)] as const)
+      const sources = sourcesFor(identity?.user.id)
+      const entries = await inBatches(ids, async id => {
+        const face = await readAvatar(id)
+        if (face?.uid) sources.rememberAvatar(id, face.uid, face.avatar)
+        return [id, face?.avatar] as const
+      })
       const avatars = Object.fromEntries(entries.filter((entry): entry is [string, string] => Boolean(entry[1])))
       return json(response, 200, { avatars })
     }
