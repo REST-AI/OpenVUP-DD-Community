@@ -10,6 +10,10 @@ export type CommercePanelProps = {
   targetRoomId: string | undefined
   composerRoomId: string | undefined
   targetRemoved: boolean
+  followFocus?: boolean
+  onToggleFollowFocus?: (follow: boolean) => void
+  anchorButtonRef?: () => HTMLElement | undefined
+  enterDirection?: 'left' | 'right' | 'none'
   onSelectTarget: (biliId: string) => void
   onClose: () => void
 }

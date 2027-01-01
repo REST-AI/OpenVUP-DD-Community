@@ -1,3 +1,4 @@
+import { RoomRetry } from '../RoomRetry.tsx'
 import { NumberField } from '../NumberField.tsx'
 import { createMemo, For, Show } from 'solid-js'
 import { ChoiceSelect, choices } from '../ChoiceSelect.tsx'
@@ -451,7 +452,19 @@ export function ControlPanel(props: {
                 <p class="restricted-note">滚动弹幕已隐藏，按 D 或点击顶栏弹幕按钮恢复。</p>
               </Show>
               <Show when={danmakuStatus()}>
-                {status => <p class={status().className} role="status">{status().text}</p>}
+                {status => (
+                  <div class="restricted-note" role="status" data-testid="danmaku-connections">
+                    {status().summary}
+                    <For each={status().problems}>
+                      {item => (
+                        <div>
+                          {item.name} · {item.state.reason ?? '弹幕暂不可用'}{' '}
+                          <RoomRetry state={item.state} name={item.name} />
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                )}
               </Show>
               <SwitchRow
                 label="显示醒目留言卡片和回溯条"

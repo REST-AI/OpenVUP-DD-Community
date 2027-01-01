@@ -583,6 +583,12 @@ export async function fetchGiftContext(roomId: string, accountUid: string, sessi
   return buildDemoGiftContext(roomId, accountUid)
 }
 
+export function canSendGift(session: CommerceSession) {
+  const { bridge } = session
+  return session.mode === 'demo' || (typeof bridge?.sendGift === 'function'
+    && (import.meta.env?.DEV || (typeof bridge.reviewGift === 'function' && typeof bridge.cancelGiftReview === 'function')))
+}
+
 export async function submitGiftOrder(
   req: SendGiftRequest,
   meta: { roomName: string; gift: CommerceGiftItem },
@@ -590,7 +596,7 @@ export async function submitGiftOrder(
 ): Promise<GiftOrderReceipt | PreflightFailure> {
   const bridge = checkedBridge(session)
   if (bridge) {
-    if (!bridge.sendGift) throw new Error('桌面端暂不支持赠送。')
+    if (!bridge.sendGift || !canSendGift(session)) throw new Error('桌面端暂不支持赠送。')
     return bridge.sendGift(req)
   }
   if (import.meta.env?.PROD) throw new Error('当前窗口无法连接消费服务。')
@@ -628,6 +634,9 @@ export async function submitGiftOrder(
     accountUid: req.accountUid,
     giftId: req.giftId,
     giftName: meta.gift.name,
+    bagBatchId: req.bagBatchId,
+    category: meta.gift.category,
+    platformGiftId: meta.gift.platformGiftId,
     quantity: req.quantity,
     actualCost: isBag ? 0 : meta.gift.unitPrice * req.quantity,
     unitLabel: meta.gift.unitLabel,

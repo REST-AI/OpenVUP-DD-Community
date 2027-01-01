@@ -323,14 +323,52 @@ impl Probe {
             endpoint,
             reply,
         });
+        let started = Instant::now();
+        let failed = |detail: &'static str, fault| {
+            if endpoint == "nav" {
+                super::events::trace::response(
+                    None,
+                    None,
+                    Some(detail),
+                    None,
+                    started.elapsed(),
+                    "webview",
+                    None,
+                );
+            }
+            Err(fault)
+        };
         if self.window.navigate(url).is_err() {
             self.request.lock().unwrap().take();
-            return Err(Fault::Unavailable);
+            return failed("navigation", Fault::Unavailable);
         }
-        let deadline = Instant::now() + Duration::from_secs(12);
+        let deadline = started + Duration::from_secs(12);
         while Instant::now() < deadline && current() {
             match result.recv_timeout(Duration::from_millis(150)) {
                 Ok(Some(value)) => {
+                    if endpoint == "nav" {
+                        let detail = match value["detail"].as_str() {
+                            Some("missing") => Some("missing"),
+                            Some("invalid-json") => Some("invalid-json"),
+                            Some("oversize") => Some("oversize"),
+                            Some("empty") => Some("empty"),
+                            Some("invalid-identity") => Some("invalid-identity"),
+                            _ if value["rawCode"] == 0 && !value["isLogin"].is_boolean() => {
+                                Some("invalid-login")
+                            }
+                            Some("invalid-type") => Some("invalid-type"),
+                            _ => None,
+                        };
+                        super::events::trace::response(
+                            None,
+                            value.get("rawCode"),
+                            detail,
+                            None,
+                            started.elapsed(),
+                            "webview",
+                            value["isLogin"].as_bool(),
+                        );
+                    }
                     crate::diagnostics::record(
                         "webview.api",
                         serde_json::json!({"operation":endpoint,"probe":self.id,"ageMs":self.age_ms(),
@@ -344,18 +382,20 @@ impl Probe {
                     self.verified.set(endpoint == "nav" && result.is_ok());
                     return result;
                 }
-                Ok(None) => return Err(Fault::InvalidResponse),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Fault::Unavailable),
+                Ok(None) => return failed("no-result", Fault::InvalidResponse),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return failed("no-response", Fault::Unavailable)
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
         self.request.lock().unwrap().take();
         self.retire();
-        Err(if current() {
-            Fault::Unavailable
+        if current() {
+            failed("timeout", Fault::Unavailable)
         } else {
-            Fault::Cancelled
-        })
+            Err(Fault::Cancelled)
+        }
     }
 }
 
@@ -406,7 +446,7 @@ fn checked_response(value: Value) -> Result<Value, Fault> {
     match value.get("code").and_then(Value::as_i64) {
         Some(0) => Ok(value),
         Some(-101) => Err(Fault::Expired),
-        Some(-352 | -412 | -509 | -799) => Err(Fault::Limited),
+        Some(-352 | -412 | -509 | -799 | 429) => Err(Fault::Limited),
         Some(_) => Err(Fault::Rejected),
         None => Err(Fault::InvalidResponse),
     }

@@ -138,3 +138,25 @@ test('recording SSE keeps large numbers and multiline payloads and drains a comp
     assert.ok(JSON.parse(json).id.endsWith(':'+String(i+1)))
   }
 })
+
+test('the bundled Pulse worker and portable fallback preserve OP8 status and invalid types', {skip:!process.env.OPENVUP_DD_CORE_EXE},async t=>{
+  const core = createDecoder(process.env.OPENVUP_DD_CORE_EXE)
+  t.after(()=>core.close())
+  for (const mode of [false, true, 'all']) {
+    for (const body of ['{"code":0}','{"code":-101}','{}','{"code":"0"}','{"code":null}','{"code":false}','{"code":0.5}','{']) {
+      const packet = frame(8,body)
+      const results = []
+      let replays = 0
+      const reader = createFrameReader({
+        native:(frames,archive)=>core.decode(packFrames(frames),archive),
+        decodeLocal(frame,archive) { replays++; return decodeRoomFrame(frame,archive) },
+        consume:events=>results.push(...events),active:()=>true,archive:()=>mode,overflow:()=>assert.fail(),
+      })
+      reader.push(packet)
+      await new Promise(done=>reader.end(done))
+      assert.deepEqual(results,decodeRoomFrame(packet,mode))
+      assert.equal(results.length,1)
+      assert.equal(replays,Number(!Number.isSafeInteger(results[0][1])))
+    }
+  }
+})

@@ -1,3 +1,4 @@
+import type { LiveUpdate } from './live-danmaku.ts'
 import type { LoadUidDetails } from './uid-profile.ts'
 import type { FollowedRooms } from './history-room.ts'
 import type { UidBank } from './use-uid-bank.ts'
@@ -38,6 +39,7 @@ export const TAB_ORDER: readonly { id: StudioInspectorTab; label: string }[] = [
 ]
 
 export type StudioInspectorProps = {
+  connection?: LiveUpdate
   apple?: boolean
   room: Room
   roomMap: ReadonlyMap<string, RoomLabel>

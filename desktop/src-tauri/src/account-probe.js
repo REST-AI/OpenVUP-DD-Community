@@ -1,10 +1,17 @@
 (function project(expected, endpoint) {
   if (location.href !== expected) return null;
   const raw = document.querySelector('pre')?.textContent ?? document.body?.textContent;
-  if (!raw || raw.length > 2097152) return null;
+  const invalid = detail => endpoint === 'nav' ? {code:null, detail} : null;
+  if (!raw || raw.length > 2097152) return invalid(raw ? 'oversize' : 'empty');
   let envelope;
-  try { envelope = JSON.parse(raw); } catch { return null; }
-  if (!Number.isSafeInteger(envelope?.code)) return null;
+  try { envelope = JSON.parse(raw); } catch { return invalid('invalid-json'); }
+  if (!Number.isSafeInteger(envelope?.code)) {
+    if (endpoint !== 'nav') return null;
+    const code = envelope?.code;
+    const rawCode = typeof code === 'boolean' || typeof code === 'number'
+      || (typeof code === 'string' && /^-?\d{1,16}$/.test(code)) ? code : null;
+    return { code: null, rawCode, detail: code === undefined ? 'missing' : code === null ? 'null' : 'invalid-type' };
+  }
   const data = envelope.data;
   const nav = endpoint === 'nav'
     ? { rawCode: envelope.code, isLogin: typeof data?.isLogin === 'boolean' ? data.isLogin : null }
@@ -37,7 +44,7 @@
       const uid = decimal(data.mid, 20);
       const name = string(data.uname, 64);
       const avatar = asset(data.face);
-      return uid && name ? { code: 0, ...nav, account: { uid, name, ...(avatar ? { avatar } : {}) } } : null;
+      return uid && name ? { code: 0, ...nav, account: { uid, name, ...(avatar ? { avatar } : {}) } } : { code: null, ...nav, detail: 'invalid-identity' };
     }
     case 'following': {
       const pages = Number(data?.totalPage);

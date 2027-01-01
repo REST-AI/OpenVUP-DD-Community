@@ -1,3 +1,5 @@
+import { roomLabel } from './live-feed-store.ts'
+import { RoomRetry } from './RoomRetry.tsx'
 import { createViewMotion } from './view-motion.ts'
 import { createPanelContent } from './panel-presence.ts'
 import { HandoffButton } from './DanmakuHandoff.tsx'
@@ -130,6 +132,10 @@ export function StudioInspectorPane(props: StudioInspectorProps) {
           </span>
           <span class="studio-ins-status">
             <span class="studio-mini-spinner" aria-hidden="true" />
+            <Show when={biliId()}>
+              <span title={props.connection?.reason}>{roomLabel(props.connection)}</span>
+              <RoomRetry state={props.connection} name={props.room.name} />
+            </Show>
             <span>{headerStatusText()}</span>
           </span>
         </div>

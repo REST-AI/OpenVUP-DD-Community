@@ -204,13 +204,7 @@ pub fn control(app: &Shared, msg: Control) {
                     },
                 );
                 let app = app.clone();
-                tokio::spawn(async move {
-                    tokio::select! {
-                        biased;
-                        _=stop.cancelled()=>{},
-                        _=record(&app,&input,&stop,feeds,prefer_relay)=>{}
-                    }
-                });
+                tokio::spawn(async move { record(&app, &input, &stop, feeds, prefer_relay).await });
             }
         }
     }
@@ -232,14 +226,14 @@ async fn record(
     let bili = input.source_type == "bilibili";
     let mut delay = 2;
     let mut feed = if bili && prefer_relay {
-        tokio::time::timeout(Duration::from_secs(6), feeds.recv())
-            .await
-            .ok()
-            .flatten()
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            result = tokio::time::timeout(Duration::from_secs(6), feeds.recv()) => result.ok().flatten(),
+        }
     } else {
         None
     };
-    loop {
+    while !stop.is_cancelled() {
         let session = id();
         let (current, limit) = {
             let map = app.sources.lock().unwrap();
@@ -249,18 +243,24 @@ async fn record(
             (s.input.clone(), s.limit)
         };
         let shared = feed.is_some();
-        let attempt = ingest(app, &current, &session, stop, feed.take(), limit);
+        // Hold the child's working directory across cancellation. On Windows
+        // kill_on_drop requests termination but does not wait for handle release.
+        let mut running = None;
         let result = tokio::select! {
             biased;
+            _ = stop.cancelled() => None,
             Some(next) = feeds.recv(), if bili => {
-                if let Some(s) = app.sources.lock().unwrap().get_mut(&input.source_id).filter(|_| !stop.is_cancelled()) {
-                    s.ended = true;
-                }
                 feed = Some(next);
-                continue;
+                None
             }
-            result = attempt => result,
+            result = ingest(app, &current, &session, stop, feed.take(), limit, &mut running) => Some(result),
         };
+        if let Some((mut child, _dir)) = running {
+            // kill() also reaps the process. Already waited at normal EOF.
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill().await;
+            }
+        }
         {
             let mut map = app.sources.lock().unwrap();
             let Some(s) = map
@@ -269,6 +269,16 @@ async fn record(
             else {
                 return;
             };
+            // A new seq=0 can be admitted while the previous child exits.
+            // Check under the same lock as Port::push before resetting it.
+            if bili && feed.is_none() {
+                feed = feeds.try_recv().ok();
+            }
+            if feed.is_some() {
+                s.ended = true;
+                continue;
+            }
+            let Some(result) = result else { return };
             if s.session == session {
                 s.ended = true;
                 if result.is_ok() && !bili {
@@ -284,6 +294,7 @@ async fn record(
             report(input, "failed");
         }
         tokio::select! {
+            _ = stop.cancelled() => return,
             Some(next) = feeds.recv(), if bili => feed = Some(next),
             _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
         }
@@ -316,6 +327,7 @@ async fn ingest(
     stop: &CancellationToken,
     feed: Option<relay::Feed>,
     limit: u64,
+    running: &mut Option<(tokio::process::Child, Arc<TempDir>)>,
 ) -> io::Result<()> {
     use std::process::Stdio;
     let dir = Arc::new(session_dir(app.dvr_root.as_deref())?);
@@ -359,7 +371,7 @@ async fn ingest(
     } else {
         cmd.args(["-protocol_whitelist", "file,crypto"]);
     }
-    let mut proc = cmd
+    let child = cmd
         .arg("-i")
         .arg(if shared { "pipe:0" } else { &input.url })
         .args([
@@ -383,6 +395,7 @@ async fn ingest(
         ])
         .stdout(Stdio::piped())
         .spawn()?;
+    let (proc, _) = running.insert((child, dir.clone()));
     let pipe = proc.stdin.take();
     let writer = async {
         if let (Some(feed), Some(pipe)) = (feed, pipe) {
@@ -425,7 +438,15 @@ async fn ingest(
         let path = dir.path().join(fields[0]);
         let bytes = tokio::fs::metadata(&path).await?.len();
         let info = if index == 0 {
-            Some(media::probe(&path).await?)
+            // A replacement may cancel ingest while ffprobe has the first
+            // file open. Keep its directory pinned until that reader exits.
+            let first = path.clone();
+            let pin = dir.clone();
+            let probe = tokio::spawn(async move {
+                let _pin = pin;
+                media::probe(&first).await
+            });
+            Some(probe.await.map_err(io::Error::other)??)
         } else {
             None
         };

@@ -107,6 +107,10 @@ test('nav preserves the upstream code and only projects explicit sign-out', asyn
     })
     return JSON.parse(JSON.stringify(result))
   }
+  assert.deepEqual(nav(undefined,{}), {code:null,rawCode:null,detail:'missing'})
+  assert.deepEqual(nav('0',{}), {code:null,rawCode:'0',detail:'invalid-type'})
+  assert.deepEqual(nav('private-ticket',{secret:'discard'}), {code:null,rawCode:null,detail:'invalid-type'})
+  assert.deepEqual(nav(0,{isLogin:true,mid:'bad',uname:'test'}), {code:null,rawCode:0,isLogin:true,detail:'invalid-identity'})
   assert.deepEqual(nav(0,{isLogin:false}), {code:-101,rawCode:0,isLogin:false})
   assert.deepEqual(nav(-101,{}), {code:-101,rawCode:-101,isLogin:null})
   assert.deepEqual(nav(-352,{}), {code:-352,rawCode:-352,isLogin:null})

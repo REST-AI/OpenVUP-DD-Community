@@ -1,3 +1,5 @@
+import { roomLabel } from '../live-feed-store.ts'
+import { RoomRetry } from '../RoomRetry.tsx'
 import { createPanelContent } from '../panel-presence.ts'
 import { createViewMotion } from '../view-motion.ts'
 import { HandoffButton } from '../DanmakuHandoff.tsx'
@@ -241,7 +243,8 @@ export function DDEventMachineView(props: DDEventMachineProps) {
               const pulseSummary = createMemo(() => (pulse() ? formatPulseSummary(pulse()!.event) : undefined))
               const count = createMemo(() => props.engineSnapshot.countsByRoom[room().id] ?? 0)
               const roomBuckets = createMemo(() => props.engineSnapshot.energyByRoom[room().id] ?? [])
-              const phase = createMemo(() => props.engineSnapshot.states[room().id]?.phase)
+              const state = createMemo(() => props.engineSnapshot.states[room().id])
+              const phase = createMemo(() => state()?.phase)
 
               return (
                 <div
@@ -264,7 +267,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                         props.onSyncMainFocus(room().id)
                       }}
                       onDblClick={() => props.onOpenMainStudio(room().id)}
-                      title="单击筛选并同步主屏焦点 · 双击让主屏进入单房工坊态"
+                      title={state()?.reason ?? '单击筛选并同步主屏焦点 · 双击让主屏进入单房工坊态'}
                     >
                       <span
                         class={['dd-matrix-dot', phase() ? `is-${phase()}` : '']}
@@ -274,7 +277,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                       <span class="dd-matrix-info">
                         <strong>{room().name}</strong>
                         <small>
-                          {paidTotal() > 0 ? `${formatRmb(paidTotal())} · ` : ''}
+                          {roomLabel(state())} · {paidTotal() > 0 ? `${formatRmb(paidTotal())} · ` : ''}
                           {count()} 条
                         </small>
                       </span>
@@ -289,6 +292,7 @@ export function DDEventMachineView(props: DDEventMachineProps) {
                         <span class="dd-main-focus-badge is-studio">主工坊</span>
                       </Show>
                     </button>
+                    <RoomRetry state={state()} name={room().name} />
                     <Show
                       when={isMainStudio() ? props.onExitMainStudio : undefined}
                       fallback={(

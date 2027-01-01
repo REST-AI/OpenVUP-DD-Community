@@ -4,6 +4,7 @@ use super::{epoch_millis, numeric_id, HELP, INVALID, STALE};
 use serde_json::{json, Value};
 
 pub(super) struct Purchase {
+    pub charge_gold: u64,
     pub path: &'static str,
     pub form: Vec<(&'static str, String)>,
     pub receipt: Value,
@@ -25,7 +26,7 @@ fn positive(data: &Value, key: &str) -> Result<u64, String> {
 }
 
 // Keep user-controlled text on one line and prevent bidirectional overrides
-// from moving the price or the recipient in a system dialog.
+// from moving the price or the recipient in the review window.
 fn label(value: &str) -> String {
     value
         .chars()
@@ -38,25 +39,59 @@ fn label(value: &str) -> String {
         .collect()
 }
 
+pub(super) fn stock_validity(item: &Value) -> std::time::Duration {
+    item["bagExpiresAt"]
+        .as_u64()
+        .map_or(std::time::Duration::MAX, |end| {
+            std::time::Duration::from_millis(end.saturating_sub(epoch_millis()))
+        })
+}
+
 // Project the already validated quote for a separate, local-only document.
 // Names and message are text nodes. Numeric fields never use workbench labels.
-pub(super) fn sc_review(
+pub(super) fn review(
+    sc: bool,
     data: &Value,
     item: &Value,
     payload: &Value,
     account: &str,
 ) -> Result<Value, String> {
-    let amount = positive(item, "amount")?;
-    Ok(json!({
+    let mut detail = json!({
         "account": label(account), "uid": field(data, "accountUid")?,
         "anchor": label(field(data, "anchorName")?), "anchorUid": field(data, "anchorUid")?,
         "room": field(data, "roomId")?, "canonicalRoom": field(data, "canonicalRoomId")?,
-        "text": field(payload, "text")?,
-        "duration": field(item, "durationLabel")?,
-        "amount": amount, "batteries": amount.checked_mul(10).ok_or(INVALID)?,
-        "balance": data["gold"].as_u64().ok_or(INVALID)? as f64 / 100.,
         "theme": match payload["reviewTheme"].as_str() { Some("light") => "light", Some("black") => "black", _ => "dark" },
-    }))
+    });
+    if sc {
+        let amount = positive(item, "amount")?;
+        detail["kind"] = json!("sc");
+        detail["text"] = json!(field(payload, "text")?);
+        detail["duration"] = json!(field(item, "durationLabel")?);
+        detail["amount"] = json!(amount);
+        detail["batteries"] = json!(amount.checked_mul(10).ok_or(INVALID)?);
+    } else {
+        let quantity = positive(payload, "quantity")?;
+        detail["kind"] = json!("gift");
+        detail["category"] = item["category"].clone();
+        detail["gift"] = json!(label(field(item, "name")?));
+        detail["giftId"] = json!(field(item, "platformGiftId")?);
+        detail["quantity"] = json!(quantity);
+        if item["category"] == "bag" {
+            detail["batch"] = json!(field(item, "bagBatchId")?);
+            detail["stock"] = json!(positive(item, "bagStock")?);
+            detail["scope"] = json!(label(item["bagScopeLabel"].as_str().unwrap_or("范围未知")));
+            detail["expiry"] = item["bagExpiresAt"].clone();
+            detail["expiryLabel"] = item["bagExpiresLabel"].clone();
+            return Ok(detail);
+        }
+        let price = positive(item, "priceGold")?;
+        let total = price.checked_mul(quantity).ok_or(INVALID)?;
+        detail["unit"] = json!(price as f64 / 100.);
+        detail["amount"] = json!(total as f64 / 1000.);
+        detail["batteries"] = json!(total as f64 / 100.);
+    }
+    detail["balance"] = json!(data["gold"].as_u64().ok_or(INVALID)? as f64 / 100.);
+    Ok(detail)
 }
 
 pub(super) fn prepare(
@@ -159,9 +194,7 @@ pub(super) fn prepare(
             if !numeric_id(batch, 20)
                 || payload["bagBatchId"] != batch
                 || quantity > positive(item, "bagStock")?
-                || item["bagExpiresAt"]
-                    .as_u64()
-                    .is_some_and(|end| end <= epoch_millis())
+                || stock_validity(item).is_zero()
             {
                 return Err("背包批次无效、已过期或库存不足，不会补购。".into());
             }
@@ -240,6 +273,7 @@ pub(super) fn prepare(
     };
     let summary=format!("{payment}\n账号 {}（UID {uid}）\n收件主播 {}（UID {anchor}）· 房间 {room}\n{detail}\n\n确认后将立即向 B 站提交本次消费。",label(account),label(name));
     Ok(Purchase {
+        charge_gold: charge,
         path,
         form,
         receipt,

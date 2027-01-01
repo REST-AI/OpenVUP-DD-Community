@@ -113,6 +113,7 @@ fn fetch_batch(
         canceled,
         urls.len(),
         |profile, uid, client, active| {
+            trace::stage("nav");
             let nav_url = url(API, "/x/web-interface/nav", &[]);
             let nav = read(
                 client,
@@ -121,9 +122,8 @@ fn fetch_batch(
                 active,
                 generation,
             )?;
-            if nav["isLogin"] != true || decimal(&nav["mid"], 20).as_deref() != Some(uid) {
-                return Err(Fault::AccountChanged);
-            }
+            check_nav(&nav, uid)?;
+            trace::stage("metadata");
             let prepare = |target: Result<Url, Fault>| -> Result<_, Fault> {
                 if !active() {
                     return Err(Fault::Cancelled);
@@ -169,15 +169,15 @@ fn fetch_batch(
 }
 
 pub fn room_queries(
+    id: u64,
     app: &AppHandle,
     urls: &[String],
     generation: u64,
     canceled: &AtomicBool,
 ) -> Value {
-    match fetch_batch(app, urls, generation, canceled) {
-        Ok(results) => json!({"results":results}),
-        Err(fault) => json!({"error":fault_code(fault)}),
-    }
+    trace::run(id, generation, None, || {
+        fetch_batch(app, urls, generation, canceled)
+    })
 }
 
 #[cfg(test)]

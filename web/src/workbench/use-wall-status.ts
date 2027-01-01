@@ -1,5 +1,5 @@
 import { createMemo } from 'solid-js'
-import type { LiveUpdate } from '../live-danmaku.ts'
+import { connectionSummary } from '../live-feed-store.ts'
 import type { WallState } from './use-wall-state.ts'
 import type { AccountSession } from './use-account-session.ts'
 import type { LiveRooms } from './use-live-rooms.ts'
@@ -34,31 +34,16 @@ export function useWallStatus(deps: {
   const danmakuStatus = createMemo(() => {
     const labels = liveLabels()
     if (!labels.size) return null
-    const currentRoom = danmakuRoom()
     const states = danmakuStates()
-    if (currentRoom?.bili) {
-      const state = states[currentRoom.bili.id]
-      if (state?.phase === 'unavailable') {
-        return {
-          className: 'inline-alert',
-          text: `当前房间弹幕暂不可用${state.reason ? `（${state.reason}）` : ''}。`,
-        }
-      }
-      if (state?.phase === 'retrying') {
-        return {
-          className: 'restricted-note',
-          text: `当前房间弹幕正在重连${state.reason ? `（${state.reason}）` : ''}…`,
-        }
-      }
-      return null
-    }
-    const problemStates = [...labels.keys()].map(id => states[id])
-      .filter((state): state is LiveUpdate => state?.phase === 'unavailable' || state?.phase === 'retrying')
-    if (!problemStates.length) return null
-    const reason = problemStates.find(state => state.reason)?.reason
+    const current = danmakuRoom()?.bili?.id
+    const problems = [...labels.keys()].flatMap(id => {
+      const state = states[id]
+      return state?.phase === 'unavailable' || state?.phase === 'retrying'
+        ? [{ state, name: labels.get(id)?.name ?? id }] : []
+    })
     return {
-      className: 'restricted-note',
-      text: `${problemStates.length} / ${labels.size} 路弹幕正在重连或暂不可用${reason ? `（${reason}）` : ''}。`,
+      summary: connectionSummary(labels.keys(), states),
+      problems: problems.sort((a, b) => Number(b.state.roomId === current) - Number(a.state.roomId === current)),
     }
   })
 

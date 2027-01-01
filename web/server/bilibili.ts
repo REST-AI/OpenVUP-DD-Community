@@ -34,6 +34,7 @@ const wbiOrder = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
 type Packet = { op: number; payload: Buffer }
 type Guest = { mixin: string; buvid3: string; buvid4?: string; expiresAt: number }
 type RoomSink = {
+  deliveryGroup?: object
   gift?: (item: GiftEvent, roomSessionId?: string) => void
   lifecycle?: (cmd: 'PREPARING' | 'LIVE') => void
   audience?: (count: number | null, cappedDisplay?: string) => void
@@ -49,6 +50,8 @@ type RoomSink = {
 export class UpstreamError extends Error {
   readonly retryable: boolean
   readonly limited: boolean
+  retryAfterMs?: number
+  manual?: boolean
   constructor(message: string, retryable: boolean, limited = false) {
     super(message)
     this.retryable = retryable
@@ -99,7 +102,10 @@ export function decodeRoomFrame(frame: Buffer, archive: ArchiveMode): DecodedEve
     if (op !== 5 && op !== 8) continue
     const text = payload.toString('utf8')
     let value: unknown
-    try { value = parseBiliJson(text) } catch { continue }
+    try { value = parseBiliJson(text) } catch {
+      if (op === 8) events.push([8, undefined, 'invalid-json'])
+      continue
+    }
     if (op === 8) { events.push([8, (value as { code?: unknown } | null)?.code]); continue }
     const cmd = commandName(value)
     if (!cmd) continue
@@ -430,7 +436,10 @@ export type RoomBinding = Awaited<ReturnType<typeof binding>> & { ua?: string }
 export type RoomTransport = {
   read: RoomApiRead
   binding: (room: string, signal: AbortSignal) => Promise<RoomBinding>
-  observe?: (room: string, event: 'join' | 'login-notice' | 'close', code?: number) => void
+  observe?: (event: string, code?: number, detail?: string, delayMs?: number, scalar?: string | boolean | number) => void
+  captureClose?: () => (code?: number) => void
+  limited?: () => number
+  offerRetry?: (retry?: () => void) => string | undefined
   open: (options: RoomBinding) => WebSocket
 }
 
@@ -453,6 +462,7 @@ export function subscribeRoom(roomId: string, sink: RoomSink, signal: AbortSigna
   let watchdog: ReturnType<typeof setInterval> | undefined
   let retryDelay = initialRetryDelay
   let authFailures = 0
+  let failures = 0
   let snapshot: AbortController | undefined
   const state = (update: LiveUpdate) => sink.state({
     ...update,
@@ -468,47 +478,94 @@ export function subscribeRoom(roomId: string, sink: RoomSink, signal: AbortSigna
   }
   signal.addEventListener('abort', () => { clearTimeout(retry); release() }, { once: true })
 
-  function failed(reason: string, retryable = true) {
+  function failed(reason: string, retryable = true, error?: Partial<Pick<UpstreamError, 'limited' | 'manual' | 'retryAfterMs'>>) {
     release()
     if (signal.aborted) return
-    if (!retryable) {
-      state({ roomId, phase: 'unavailable', reason })
+    const limited = error?.limited
+    const floor = error?.retryAfterMs ?? 0
+    const automatic = retryable && (!account || failures < 5)
+    const delay = account
+      ? Math.max(floor, Math.round(Math.min(60_000, limited ? 15_000 * 2 ** failures : retryDelay) * (0.8 + 0.2 * Math.random())))
+      : retryDelay
+    const resume = () => {
+      if (signal.aborted) return
+      clearTimeout(retry)
+      failures = authFailures = 0
+      retryDelay = initialRetryDelay
+      void connect()
+    }
+    const retryId = (retryable || error?.manual) ? account?.offerRetry?.(resume) : undefined
+    account?.observe?.('decision', undefined, automatic ? 'backoff' : retryId ? 'manual' : 'stop', automatic ? delay : undefined)
+    if (!automatic) {
+      state({ roomId, phase: 'unavailable', reason, limited, retryId, blocked: !retryable })
       return
     }
-    retry = setTimeout(() => void connect(), retryDelay)
+    failures++
+    const deadline = Date.now() + delay
+    // Long Retry-After values must not wrap Node timers back to 1 ms.
+    function wake() {
+      if (signal.aborted) return
+      const remaining = deadline - Date.now()
+      if (remaining > 0 && delay > 2_147_483_647) retry = setTimeout(wake, Math.min(remaining, 2_147_483_647))
+      else void connect()
+    }
+    retry = setTimeout(wake, Math.min(delay, 2_147_483_647))
     retryDelay = Math.min(retryDelay * 2, 60_000)
-    state({ roomId, phase: 'retrying', reason })
+    state({ roomId, phase: 'retrying', reason, limited, retryId })
   }
 
   async function connect() {
     if (signal.aborted) return
+    account?.offerRetry?.()
     state({ roomId, phase: 'connecting' })
     try {
       const options = await (account?.binding ?? binding)(roomId, signal)
       if (signal.aborted) return
       const connection = account ? account.open(options) : new WebSocket(options.url)
       socket = connection
+      const recordClose = account?.captureClose?.()
       connection.binaryType = 'arraybuffer'
       let joined = false
       let joinedAt = 0
       let lastHeartbeat = Date.now()
       let lastSent = 0
       connection.addEventListener('open', () => {
-        if (socket === connection) connection.send(frame(7, JSON.stringify(options.auth)))
+        if (socket !== connection) return
+        account?.observe?.('auth')
+        connection.send(frame(7, JSON.stringify(options.auth)))
       })
       function rejected(reason: string) {
         authFailures++
-        failed(reason, Boolean(account) && authFailures === 1)
+        if (account && authFailures > 1) {
+          failed('进房未获确认，请核对 B 站登录和房间权限后重试', false, { manual: true })
+        } else failed(reason, Boolean(account))
       }
       function consume(events: DecodedEvent[]) {
         for (const [op, value, wireJSON] of events) {
           if (socket !== connection || signal.aborted) return
           if (op === 3 && joined) {
             lastHeartbeat = Date.now()
-            if (lastHeartbeat - joinedAt >= 30_000) { retryDelay = initialRetryDelay; authFailures = 0 }
+            if (lastHeartbeat - joinedAt >= 30_000) { retryDelay = initialRetryDelay; failures = authFailures = 0 }
             state({ roomId, phase: 'joined', heartbeat: true })
           } else if (op === 8) {
-            account?.observe?.(roomId, 'join', typeof value === 'number' ? value : undefined)
+            if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+              const detail = wireJSON === 'invalid-json' ? wireJSON : value === undefined ? 'missing' : value === null ? 'null' : 'invalid-type'
+              const scalar = typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+                || (typeof value === 'string' && /^-?\d{1,16}$/.test(value)) ? value : undefined
+              account?.observe?.('unknown', undefined, detail, undefined, scalar)
+              failed('进房回执格式异常，原因未知')
+              return
+            }
+            account?.observe?.('join', value)
+            if (account && [-412, -509, -799, 429].includes(value)) {
+              failed('进房请求受限，稍后重试', true, { limited: true, retryAfterMs: account.limited?.() })
+              return
+            }
+            if (value === -352 || value === -403 || value === 403) {
+              const reason = value === -352 ? 'B 站可能需要验证，请前往确认后重试' : '进房被拒绝，请确认房间权限后重试'
+              failed(reason, false, { manual: true })
+              return
+            }
             if (value !== 0) { rejected('B 站没有确认进房'); return }
             if (joined) continue
             joined = true
@@ -522,11 +579,11 @@ export function subscribeRoom(roomId: string, sink: RoomSink, signal: AbortSigna
             }).catch(() => {})
           } else if (op === 5 && joined) {
             if (account && commandName(value) === 'LOG_IN_NOTICE') {
-              account.observe?.(roomId, 'login-notice')
+              account.observe?.('login-notice')
               rejected('B 站提示此房间未登录，正在核对接收身份')
               return
             }
-            deliverCommand(value, roomId, sink, wireJSON)
+            deliverCommand(value, String(options.auth.roomid), sink, wireJSON)
           }
         }
       }
@@ -539,12 +596,20 @@ export function subscribeRoom(roomId: string, sink: RoomSink, signal: AbortSigna
         if (event.data instanceof ArrayBuffer) reader.push(Buffer.from(event.data))
       })
       connection.addEventListener('close', event => {
-        if (socket === connection && !signal.aborted) account?.observe?.(roomId, 'close', event.code)
+        if (recordClose) recordClose(event.code)
+        else if (socket === connection && !signal.aborted) account?.observe?.('close', event.code)
         reader.end(() => failed('直播弹幕长连已断开'))
       })
-      connection.addEventListener('error', () => reader.end(() => failed('无法连接直播弹幕')))
+      connection.addEventListener('error', () => reader.end(() => {
+        account?.observe?.('unknown', undefined, 'socket-error')
+        failed('无法连接直播弹幕')
+      }))
       watchdog = setInterval(() => {
-        if (!joined && Date.now() - lastHeartbeat > 9000) failed('等待进房回执超时')
+        if (socket !== connection || signal.aborted) return
+        if (!joined && Date.now() - lastHeartbeat > 9000) {
+          account?.observe?.('unknown', undefined, 'no-ack')
+          failed('等待进房回执超时')
+        }
         else if (joined && Date.now() - lastHeartbeat > 70_000) failed('等待心跳超时')
         else if (joined && Date.now() - lastSent >= 30_000 && connection.readyState === WebSocket.OPEN) {
           lastSent = Date.now()
@@ -552,7 +617,8 @@ export function subscribeRoom(roomId: string, sink: RoomSink, signal: AbortSigna
         }
       }, 1000)
     } catch (error) {
-      failed(error instanceof UpstreamError ? error.message : '无法读取房间连接信息', !(error instanceof UpstreamError) || error.retryable)
+      if (error instanceof UpstreamError) failed(error.message, error.retryable, error)
+      else failed('无法读取房间连接信息')
     }
   }
   void connect()

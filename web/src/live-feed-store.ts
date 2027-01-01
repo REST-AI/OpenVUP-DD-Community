@@ -5,6 +5,25 @@ import { mergeSuperChatTiming, normalizeSuperChatTiming } from './superchat-stac
 import { liveApi, parseLiveGift, sanitizeBodyColorFields, type LiveGift, type LiveMessage, type LiveUpdate, type SuperChat } from './live-danmaku.ts'
 
 export const phaseLabel = { connecting: '连接中', joined: '已连接', retrying: '重连中', unavailable: '不可用' }
+
+export function roomLabel(state?: LiveUpdate) {
+  return state?.limited ? '受限' : phaseLabel[state?.phase ?? 'connecting']
+}
+
+export function connectionSummary(ids: Iterable<string>, states: Record<string, LiveUpdate>) {
+  const selected = new Set(ids)
+  const counts = new Map<string, number>()
+  for (const id of selected) {
+    const label = roomLabel(states[id])
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const summary = [`${counts.get('已连接') ?? 0} / ${selected.size} 路已连接`]
+  for (const label of ['连接中', '重连中', '受限', '不可用']) {
+    if (counts.has(label)) summary.push(`${counts.get(label)} 路${label}`)
+  }
+  return summary.join(' · ')
+}
+
 export type History = { messages: LiveMessage[]; total: number }
 export type Feed = History & { counts: Record<string, number>; byRoom: Record<string, History> }
 export const emptyFeed: Feed = { messages: [], counts: {}, total: 0, byRoom: {} }
@@ -385,7 +404,7 @@ export class LiveFeedStore {
       }
       current.onerror = () => {
         if (!active || source !== current) return
-        const patch: Partial<LiveFeedSnapshot> = { reconnecting: true }
+        const patch: Partial<LiveFeedSnapshot> = { reconnecting: true, states: {} }
         if (this.snapshot.audience !== emptyAudience) patch.audience = emptyAudience
         this.emit(patch)
       }

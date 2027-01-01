@@ -53,6 +53,66 @@
       cancel.textContent = '返回重核'
     }
   }
+  function renderGift(data, bag) {
+    const sheet = el('sheet')
+    document.title = 'OpenVUP DD · 核对赠送'
+    sheet.classList.add('gift')
+    sheet.setAttribute('aria-label', '核对赠送')
+    sheet.setAttribute('aria-description', '确认后立即向 B 站提交本次赠送，关闭或超时不发送。')
+    sheet.querySelector('.left').setAttribute('aria-label', '核对双方身份和礼物')
+    el('quoteCard').setAttribute('aria-label', '本次赠送')
+    el('text').textContent = data.gift
+    const quantity = document.createElement('strong')
+    quantity.textContent = ' × ' + number(data.quantity)
+    el('text').append(quantity)
+    const detail = document.createElement('span')
+    const blind = data.category === 'blindbox'
+    if (bag) {
+      sheet.classList.add('bag')
+      const expiry = data.expiry
+        ? new Date(data.expiry).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' }) + ' 到期'
+        : data.expiryLabel || '有效期未知'
+      detail.textContent = '批次 ' + data.batch + '\n' + expiry + ' · ' + data.scope
+      const note = document.createElement('span')
+      note.textContent = '仅扣库存，不自动补买'
+      note.className = 'stock-note'
+      el('wallet').append(note)
+      sheet.querySelector('.bill').setAttribute('aria-label', '本次赠送与剩余库存')
+      sheet.querySelector('.right').setAttribute('aria-label', '库存与确认')
+      sheet.querySelector('.payer').setAttribute('aria-label', '赠送账号')
+      el('uid').title = '赠送账号 UID'
+      el('share').setAttribute('aria-label', '赠送占本批库存的比例')
+      el('price').textContent = '背包 ×' + number(data.quantity)
+      approve.title = '仅扣减此批背包库存'
+    } else {
+      detail.textContent = number(data.unit) + ' 电池 / 个'
+      if (blind) detail.textContent += '\n奖品面值以开箱结果为准'
+    }
+    el('text').append(detail)
+    el('count').textContent = '#' + data.giftId
+    el('duration').parentElement.removeAttribute('title')
+    el('duration').textContent = bag ? '背包' : blind ? '盲盒' : '礼物'
+    approve.textContent = bag ? '确认赠送' : '确认支付并赠送'
+  }
+  function renderBill(data, bag) {
+    const available = bag ? data.stock : data.balance
+    const spend = bag ? data.quantity : data.batteries
+    if (!Number.isFinite(available) || !(spend > 0 && spend <= available)) throw Error('无效报价')
+    if (!bag) {
+      el('price').textContent = '¥' + number(data.amount)
+      el('payment').textContent = number(spend)
+    }
+    const after = available - spend
+    const balance = el('balance')
+    balance.textContent = (bag ? '库存 ' : '') + number(available) + ' → '
+    const strong = document.createElement('strong')
+    strong.textContent = number(after)
+    balance.append(strong)
+    el('wallet').title = bag ? '本批库存 ' + number(available) + ' → ' + number(after)
+      : '余额 ' + number(available) + ' → ' + number(after) + ' 电池（¥' + number(available / 10) + ' → ¥' + number(after / 10) + '）'
+    el('share').max = available
+    el('share').value = spend
+  }
   async function open() {
     const data = await invoke('read')
     if (!(data.remainingMs > 0) || settled) return close('cancel')
@@ -68,25 +128,20 @@
     el('anchorUid').textContent = data.anchorUid
     el('room').textContent = data.room
     if (data.canonicalRoom !== data.room) el('canonical').textContent = '→ ' + data.canonicalRoom
-    el('text').textContent = data.text
-    el('duration').textContent = data.duration.replace(/^(\d+)m$/, '$1 分钟')
-      .replace(/^(\d+)s$/, '$1 秒').replace(/^(\d+)h$/, '$1 小时')
-    el('price').textContent = '¥' + number(data.amount)
-    el('payment').textContent = number(data.batteries)
-    const afterBal = Math.max(0, data.balance - data.batteries)
-    const balEl = el('balance')
-    balEl.textContent = ''
-    balEl.append(document.createTextNode(number(data.balance) + ' → '))
-    const afterStrong = document.createElement('strong')
-    afterStrong.textContent = number(afterBal)
-    balEl.append(afterStrong)
-    el('wallet').title = `余额 ${number(data.balance)} → ${number(afterBal)} 电池（¥${number(data.balance / 10)} → ¥${number(afterBal / 10)}）`
-    el('share').max = Math.max(1, data.balance)
-    el('share').value = Math.min(data.balance, data.batteries)
-    approve.textContent = '确认支付'
+    const gift = data.kind === 'gift'
+    const bag = gift && data.category === 'bag'
+    if (gift) {
+      renderGift(data, bag)
+    } else {
+      el('text').textContent = data.text
+      el('duration').textContent = data.duration.replace(/^(\d+)m$/, '$1 分钟')
+        .replace(/^(\d+)s$/, '$1 秒').replace(/^(\d+)h$/, '$1 小时')
+      approve.textContent = '确认支付'
+    }
+    renderBill(data, bag)
     if (el('text').scrollHeight > el('text').clientHeight) {
       el('text').tabIndex = 0
-      el('count').textContent = data.text.length + ' 字 · 可滚动'
+      el('count').textContent = (gift ? el('count').textContent : data.text.length + ' 字') + ' · 可滚动'
     }
     updateTime()
     await invoke('ready')

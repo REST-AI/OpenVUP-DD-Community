@@ -81,7 +81,7 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
   const roomOwners = new Map<string, string>()
   const channelTitles = new Map<string, string>()
   const createEngineScope = (sources = createRoomSources()) => {
-    const engine = createDDEventEngine(sources)
+    const engine = createDDEventEngine(sources, services.lifetime)
     const titles = createRoomTitleMonitor(engine, roomOwners, services.readApi, services.titleIntervalMs)
     return { id: randomUUID(), engine, sources, titles, streams: 0 }
   }
@@ -235,6 +235,7 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
     }
     connections++
     const starts = rooms.map((roomId, index) => setTimeout(() => subscribeRoom(roomId, {
+      deliveryGroup: signal,
       ...(archive ? {
         includeUnknown: archive === 'all',
         event: ({ cmd, kind, payload, wireJSON }: RoomEvent) => send('room-event', {
@@ -787,7 +788,9 @@ export function createLiveMiddleware(connect?: typeof connectRoom, services: {
       const unique = new Map(rooms.filter(room => room.name || room.live !== null).map(room =>
         [room.id, { ...room, name: room.name || '关注的主播' }]))
       services.clipper?.channels([...unique.values()])
-      return json(response, 200, { rooms: [...unique.values()] })
+      const aliases = Object.fromEntries(rooms.flatMap((room, i) =>
+        input[i]?.id && input[i].id !== room.id && unique.has(room.id) ? [[input[i].id, room.id]] : []))
+      return json(response, 200, { rooms: [...unique.values()], ...(Object.keys(aliases).length ? { aliases } : {}) })
     }
     if (url.pathname === `${liveApi}statuses`) {
       // One identity check pair for a desktop watch list. Native I/O is still limited to five.

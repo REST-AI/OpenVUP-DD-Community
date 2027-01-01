@@ -116,7 +116,7 @@ export function LiveOverlay(props: {
   )
 
   const joined = createMemo(() =>
-    Object.values(snapshot().states).filter(item => item.phase === 'joined').length,
+    [...props.labels.keys()].filter(id => snapshot().states[id]?.phase === 'joined').length,
   )
 
   const focusEntries = createMemo(() => {
@@ -148,7 +148,7 @@ export function LiveOverlay(props: {
     })
     const warning = createPanelContent(() => {
       const phase = props.settings.overlay && statusPhase()
-      return phase ? { phase, reason: state()?.reason } : undefined
+      return phase ? { phase, limited: state()?.limited, reason: state()?.reason } : undefined
     })
     const giftDock = createPanelContent(() =>
       props.giftOverlayVisible && props.giftOverlayThreshold && props.giftOverlayThreshold !== 'off'
@@ -219,7 +219,7 @@ export function LiveOverlay(props: {
           {message => (
             <div class={'danmaku-layer-status is-' + message().phase} role="status"
               data-dd-panel={warning.phase()} inert={warning.leaving()}>
-              {message().phase === 'retrying' ? '弹幕重连中' : '弹幕暂不可用'}
+              {message().limited ? '弹幕受限' : message().phase === 'retrying' ? '弹幕重连中' : '弹幕暂不可用'}
               {message().reason ? ' · ' + message().reason : ''}
             </div>
           )}

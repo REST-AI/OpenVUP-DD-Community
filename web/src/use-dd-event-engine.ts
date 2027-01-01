@@ -99,6 +99,7 @@ export function useDDEventEngine(
 
         current.onerror = () => {
           if (!alive || source !== current) return
+          source = undefined
           current.close()
           store.setConnectionState(false, true)
           reconnectTimer = window.setTimeout(connect, 4000)
@@ -166,7 +167,7 @@ export function useDDEventEngine(
           if (!alive || source !== current) return
           try {
             const update = JSON.parse((event as MessageEvent).data) as LiveUpdate
-            if (update && Object.hasOwn(phaseLabel, update.phase)) {
+            if (update && ids.includes(update.roomId) && Object.hasOwn(phaseLabel, update.phase)) {
               lastActivity = Date.now()
               store.setRoomState(update)
             }

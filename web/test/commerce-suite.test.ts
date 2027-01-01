@@ -618,3 +618,24 @@ test('checking an older SC display can advance its status but never delete a new
   assert.deepEqual(JSON.parse([...storage.values()][0]), original)
   assert.deepEqual(seen, ['display_ended', 'uncertain'])
 })
+
+test('a different batch, gift or recipient cannot unlock a pending gift receipt', async () => {
+  const original: GiftOrderReceipt = {
+    ...giftReceipt(), category: 'bag', bagBatchId: '98', platformGiftId: '1002', canonicalRoomId: '1101',
+    anchorUid: '7708', isBag: true, unitLabel: '背包', actualCost: 0,
+  }
+  const orders = new CommerceOrders<GiftOrderReceipt>('gift')
+  let status = ''
+  orders.watch('demo', original.accountUid, original.roomId, value => { status = value?.status ?? '' })
+  await orders.run('demo', 'submit', original, async () => null)
+  const confirmed = { ...original, status: 'confirmed' as const }
+  for (const change of [
+    { bagBatchId: '99' }, { platformGiftId: '1001' }, { anchorUid: '7709' },
+    { canonicalRoomId: '1102' }, { category: 'catalog' as const }, { bagBatchId: undefined },
+  ]) {
+    await orders.run('demo', 'query', original, async () => ({ ...confirmed, ...change }))
+    assert.equal(status, 'uncertain')
+  }
+  await orders.run('demo', 'query', original, async () => confirmed)
+  assert.equal(status, 'confirmed')
+})

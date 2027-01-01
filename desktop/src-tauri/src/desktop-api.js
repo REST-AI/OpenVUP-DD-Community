@@ -10,8 +10,28 @@
   }
   Object.defineProperty(window, 'openvupDDClips', {value: (operation, jobId, index) =>
     invoke('dd_clip_library', {operation, jobId, index})});
+  // Capture before the component can swap the send button for an armed one.
+  // Consume the activation synchronously, once, while the click is dispatching.
+  const controls = Object.freeze(/*DD_CONTROLS*/{});
+  let activation;
+  window.addEventListener?.('click', event => {
+    activation = undefined;
+    if (!event.isTrusted || event.detail > 1) return;
+    const button = event.target.closest?.('button[data-testid]');
+    const id = button?.dataset.testid;
+    if (!button?.disabled && Object.hasOwn(controls, id)) activation = { event, id };
+  }, true);
   const commerceRequest = async (operation, payload) => {
     try {
+      if (operation === 'sendGift' || operation === 'sendSuperChat') {
+        const click = activation;
+        activation = undefined;
+        if (!click?.event.eventPhase || !document.hasFocus()) {
+          const {clientRequestId, roomId, accountUid} = payload;
+          return {clientRequestId, roomId, accountUid, notSubmitted: '请从当前窗口重新核对。'};
+        }
+        return await invoke('dd_commerce', {operation, payload, control: controls[click.id]});
+      }
       return await invoke('dd_commerce', {operation, payload});
     } catch (error) {
       throw new Error(typeof error === 'string' ? error : '桌面消费连接中断，请核对原始记录。');
@@ -21,6 +41,10 @@
     ? Object.freeze({
       getGiftContext: (roomId, accountUid) => commerceRequest('gifts', {roomId, accountUid}),
       getSuperChatConfig: (roomId, accountUid) => commerceRequest('tiers', {roomId, accountUid}),
+      reviewGift: payload => commerceRequest('reviewGift', {
+        ...payload, reviewTheme: document.documentElement.dataset.theme,
+      }),
+      cancelGiftReview: clientRequestId => commerceRequest('cancelGiftReview', {clientRequestId}),
       sendGift: payload => commerceRequest('sendGift', payload),
       reviewSuperChat: payload => commerceRequest('reviewSuperChat', {
         ...payload, reviewTheme: document.documentElement.dataset.theme,

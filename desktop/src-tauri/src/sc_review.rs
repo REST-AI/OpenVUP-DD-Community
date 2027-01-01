@@ -11,7 +11,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-const UNAVAILABLE: &str = "无法打开醒目留言核对页，本次未提交。";
+const UNAVAILABLE: &str = "无法打开消费核对页，本次未提交。";
 const EXPIRED: &str = "本次核对已过期，请重新核对。";
 const MIN_VIEW: Duration = Duration::from_millis(400);
 
@@ -197,6 +197,14 @@ pub fn show(
     detail: Value,
     remaining: Duration,
 ) -> Result<bool, String> {
+    if remaining <= MIN_VIEW {
+        return Err(EXPIRED.into());
+    }
+    let title = if detail["kind"] == "gift" {
+        "OpenVUP DD · 核对赠送"
+    } else {
+        "OpenVUP DD · 核对醒目留言"
+    };
     let parent = app.get_webview_window("main").ok_or(UNAVAILABLE)?;
     crate::require_commerce_workbench(&parent)?;
     let label = format!("sc-review-{}", uuid::Uuid::new_v4().simple());
@@ -233,7 +241,7 @@ pub fn show(
         _ => (556., 306.),
     };
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("sc-review.html".into()))
-        .title("OpenVUP DD · 核对醒目留言")
+        .title(title)
         .inner_size(width, height)
         .center()
         .prevent_overflow()

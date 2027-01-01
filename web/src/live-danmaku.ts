@@ -48,7 +48,7 @@ export type LiveChannel = LiveRoom & {
   live: boolean | null; playback?: string; currentQn?: number; qualityOptions?: BiliQuality[]; hasQualityChoices?: boolean
 }
 export type RoomPhase = 'connecting' | 'joined' | 'retrying' | 'unavailable'
-export type LiveUpdate = { roomId: string; phase: RoomPhase; authMode?: 'guest' | 'verifying' | 'authenticated' | 'expired'; heartbeat?: true; reason?: string }
+export type LiveUpdate = { roomId: string; canonicalId?: string; phase: RoomPhase; limited?: boolean; blocked?: boolean; retryId?: string; authMode?: 'guest' | 'verifying' | 'authenticated' | 'expired'; heartbeat?: true; reason?: string }
 export type FanMedal = { name: string; level: number }
 export type LiveEmote = { token: string; url: string }
 export type LiveComment = { text: string; sender?: string; senderUid?: string; avatar?: string; medal?: FanMedal; emotes?: LiveEmote[]; messageId?: string

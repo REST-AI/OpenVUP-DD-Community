@@ -2109,7 +2109,8 @@ test('renders SSE gifts distinctly on both watchboard and standalone wall withou
   await page.getByRole('button', { name: '接入 16 个在播房间' }).click()
 
   // Room 1003 received only a gift and room 1001's SC stays out of ordinary counts: 2 heard rooms, 3 ordinary messages (2 / 1 / 0).
-  await expect(page.getByText(/^(?:正在重连 · )?3 \/ 3 路已连接 · 2 路收到弹幕 · 3 条$/)).toBeVisible()
+  // route.fulfill closes this finite SSE after the batch. History remains, joined does not.
+  await expect(page.getByText(/^正在重连 · 0 \/ 3 路已连接 · 3 路连接中 · 2 路收到弹幕 · 3 条$/)).toBeVisible()
   const roomsAside = page.getByRole('complementary', { name: '弹幕来源' })
   await expect(roomsAside.getByRole('button', { name: /测试一台/ }).locator('.danmaku-count')).toHaveText('2')
   await expect(roomsAside.getByRole('button', { name: /测试二台/ }).locator('.danmaku-count')).toHaveText('1')

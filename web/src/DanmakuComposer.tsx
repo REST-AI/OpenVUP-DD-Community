@@ -1,6 +1,6 @@
 import { createPanelContent, createPanelPresence } from './panel-presence.ts'
 import { receiptKind, ReceiptIcon } from './ComposerFlight.tsx'
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { Gift, Repeat, Send, Smile, Square, SuperChatIcon, X } from './icons.tsx'
 import { Toggle, ToggleGroup } from '@ui-sdk/solid/toggle'
 import type { RoomEmoteItem, SendDanmakuResult } from './live-danmaku.ts'
@@ -48,6 +48,12 @@ export function DanmakuComposer(props: ComposerProps) {
   const [roomPickerOpen, setRoomPickerOpen] = createSignal(false)
   const [commerceTargetId, setCommerceTargetId] = createSignal<string | undefined>(undefined)
   const [commerceTargetRemoved, setCommerceTargetRemoved] = createSignal(false)
+  const [giftFollowFocus, setGiftFollowFocus] = createSignal(true)
+  const [scFollowFocus, setScFollowFocus] = createSignal(false)
+  const [commerceSwitchDir, setCommerceSwitchDir] = createSignal<'left' | 'right' | 'none'>('none')
+  const [bubbleGlide, setBubbleGlide] = createSignal<'left' | 'right' | ''>('')
+  let bubbleGlideTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(bubbleGlideTimer))
 
   const commerceAccount = createMemo(() =>
     resolveCommerceAccount(props.desktopMode, props.desktopAccountStatus),
@@ -62,14 +68,62 @@ export function DanmakuComposer(props: ComposerProps) {
     setCommerceTargetRemoved(!biliId)
   }
 
+  function selectGiftRecipient(biliId: string) {
+    setGiftFollowFocus(false)
+    setScFollowFocus(false)
+    lockRecipient(biliId)
+  }
+
+  function selectScRecipient(biliId: string) {
+    setScFollowFocus(false)
+    setGiftFollowFocus(false)
+    lockRecipient(biliId)
+  }
+
+  function toggleGiftFollowFocus(follow: boolean) {
+    setGiftFollowFocus(follow)
+    if (follow) {
+      lockRecipient(targetBiliId())
+    }
+  }
+
+  function toggleScFollowFocus(follow: boolean) {
+    setScFollowFocus(follow)
+    if (follow) {
+      lockRecipient(targetBiliId())
+    }
+  }
+
   createEffect(
-    () => ({ open: props.open, active: inCommerce(), locked: commerceTargetId(), rooms: props.rooms }),
-    ({ open, active, locked, rooms }) => {
+    () => ({
+      open: props.open,
+      active: inCommerce(),
+      mode: tab(),
+      giftFollow: giftFollowFocus(),
+      scFollow: scFollowFocus(),
+      focusTarget: targetBiliId(),
+      locked: commerceTargetId(),
+      rooms: props.rooms,
+    }),
+    ({ open, active, mode, giftFollow, scFollow, focusTarget, locked, rooms }) => {
       if (!open && active) setTab('none')
       if (!open || !active) {
         setCommerceTargetId(undefined)
         setCommerceTargetRemoved(false)
-      } else if (!rooms.some(room => room.biliId === locked && room.live !== false)) {
+        setGiftFollowFocus(true)
+        setScFollowFocus(false)
+        setCommerceSwitchDir('none')
+        return
+      }
+      const following = (mode === 'gift' && giftFollow) || (mode === 'superchat' && scFollow)
+      if (following) {
+        if (focusTarget !== locked) {
+          setCommerceTargetId(focusTarget)
+          setCommerceTargetRemoved(!focusTarget || !rooms.some(room => room.biliId === focusTarget && room.live !== false))
+          return
+        }
+      }
+      if (!rooms.some(room => room.biliId === locked && room.live !== false)) {
         // Rejoining the wall or starting a new stream must not revive a quote.
         setCommerceTargetRemoved(true)
       }
@@ -77,8 +131,23 @@ export function DanmakuComposer(props: ComposerProps) {
   )
 
   function openCommerceTab(next: 'gift' | 'superchat') {
-    if (!inCommerce()) lockRecipient(targetBiliId())
-    setTab(tab() === next ? 'none' : next)
+    const prev = tab()
+    if (!inCommerce()) {
+      setGiftFollowFocus(true)
+      setScFollowFocus(false)
+      setCommerceSwitchDir('none')
+      lockRecipient(targetBiliId())
+    } else if (prev !== next) {
+      const dir = next === 'superchat' ? 'right' : 'left'
+      setCommerceSwitchDir(dir)
+      setBubbleGlide(dir)
+      clearTimeout(bubbleGlideTimer)
+      bubbleGlideTimer = setTimeout(() => setBubbleGlide(''), 360)
+      if (next === 'superchat') setScFollowFocus(false)
+    } else {
+      setCommerceSwitchDir('none')
+    }
+    setTab(prev === next ? 'none' : next)
   }
 
   function rawRoomName(id?: string) {
@@ -598,7 +667,11 @@ export function DanmakuComposer(props: ComposerProps) {
                   targetRoomId={commerceTargetId()}
                   composerRoomId={targetBiliId()}
                   targetRemoved={commerceTargetRemoved()}
-                  onSelectTarget={lockRecipient}
+                  followFocus={giftFollowFocus()}
+                  onToggleFollowFocus={toggleGiftFollowFocus}
+                  anchorButtonRef={() => giftToggleRef}
+                  enterDirection={commerceSwitchDir()}
+                  onSelectTarget={selectGiftRecipient}
                   onClose={() => {
                     setTab('none')
                     giftToggleRef?.focus()
@@ -614,7 +687,11 @@ export function DanmakuComposer(props: ComposerProps) {
                   targetRoomId={commerceTargetId()}
                   composerRoomId={targetBiliId()}
                   targetRemoved={commerceTargetRemoved()}
-                  onSelectTarget={lockRecipient}
+                  followFocus={scFollowFocus()}
+                  onToggleFollowFocus={toggleScFollowFocus}
+                  anchorButtonRef={() => scToggleRef}
+                  enterDirection={commerceSwitchDir()}
+                  onSelectTarget={selectScRecipient}
                   onClose={() => {
                     setTab('none')
                     scToggleRef?.focus()
@@ -752,7 +829,15 @@ export function DanmakuComposer(props: ComposerProps) {
                 role="group"
                 aria-label="直播间消费入口"
                 data-testid="commerce-island"
+                data-active={tab() === 'gift' ? 'gift' : tab() === 'superchat' ? 'sc' : 'none'}
               >
+                <span
+                  class={['composer-commerce-bubble', {
+                    'is-gliding-right': bubbleGlide() === 'right',
+                    'is-gliding-left': bubbleGlide() === 'left',
+                  }]}
+                  aria-hidden="true"
+                />
                 <button
                   ref={el => { giftToggleRef = el }}
                   type="button"

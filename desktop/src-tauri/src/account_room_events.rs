@@ -6,6 +6,8 @@ use std::{io::Read, sync::atomic::AtomicBool};
 
 #[path = "account_room_queries.rs"]
 mod queries;
+#[path = "account_room_trace.rs"]
+pub(super) mod trace;
 pub use queries::room_queries;
 
 const LIVE_ORIGIN: &str = "https://live.bilibili.com";
@@ -67,8 +69,16 @@ fn room_headers(
     device: Option<&str>,
     generation: u64,
 ) -> Result<HeaderValue, Fault> {
-    let cookies = profile.cookies_for_request(target)?;
+    let cookies = profile
+        .cookies_for_request(target)
+        .inspect_err(|_| trace::credentials("credentials-unavailable"))?;
     headers(&cookies, uid, device).inspect_err(|error| {
+        let reason = match error {
+            Fault::Expired => "missing-session",
+            Fault::AccountChanged => "account-mismatch",
+            _ => "invalid-credentials",
+        };
+        trace::credentials(reason);
         profile.retire();
         let present = |field: &str| {
             cookies
@@ -80,11 +90,7 @@ fn room_headers(
             json!({
                 "generation":generation,"probe":profile.id,"ageMs":profile.age_ms(),
                 "sessionPresent":present("SESSDATA"),"uidPresent":present("DedeUserID"),
-                "reason":match error {
-                    Fault::Expired => "missing-session",
-                    Fault::AccountChanged => "account-mismatch",
-                    _ => "invalid-credentials",
-                }
+                "reason":reason
             }),
         );
     })
@@ -139,7 +145,10 @@ fn read(
             matches!(k.as_ref(), "id" | "room_id" | "roomid" | "room_ids") && numeric_id(v, 12)
         })
         .map(|(_, v)| v.into_owned());
-    let trace = |http: Option<u16>, code: Option<i64>| {
+    let started = Instant::now();
+    let trace = |http: Option<u16>, raw: Option<&Value>, detail, retry, login| {
+        trace::response(http, raw, detail, retry, started.elapsed(), "native", login);
+        let code = raw.and_then(Value::as_i64);
         crate::diagnostics::record(
             "room.http",
             json!({"endpoint":path,"room":room,"generation":generation,"http":http,"code":code}),
@@ -160,46 +169,87 @@ fn read(
         client.observe(&host, &response);
     }
     let response = response.map_err(|_| {
-        trace(None, None);
+        trace(None, None, Some("no-response"), None, None);
         Fault::Unavailable
     })?;
     let status = response.status();
-    if !status.is_success() {
-        trace(Some(status.as_u16()), None);
+    let retry = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(trace::retry_after);
+    // Keep status and business code together, even for a non-2xx response.
+    // Never treat an error page or a malformed response as sign-out.
+    let mut bytes = Vec::new();
+    let read = response.take(MAX_ROOM_DATA + 1).read_to_end(&mut bytes);
+    if !active() {
+        return Err(Fault::Cancelled);
     }
+    let decoded = match read {
+        Err(_) => Err("read-error"),
+        Ok(_) if bytes.len() as u64 > MAX_ROOM_DATA => Err("oversize"),
+        Ok(_) => serde_json::from_slice::<Value>(&bytes).map_err(|_| "invalid-json"),
+    };
+    trace(
+        Some(status.as_u16()),
+        decoded.as_ref().ok().and_then(|v| v.get("code")),
+        decoded.as_ref().err().copied().or_else(|| {
+            let body = decoded.as_ref().ok()?;
+            if body["code"] != 0 {
+                return None;
+            }
+            let data = &body["data"];
+            if !data.is_object() && !data.is_array() {
+                return Some("missing-data");
+            }
+            match path.as_str() {
+                "/x/web-interface/nav" if !data["isLogin"].is_boolean() => Some("invalid-login"),
+                "/x/web-interface/nav"
+                    if data["isLogin"] == true && decimal(&data["mid"], 20).is_none() =>
+                {
+                    Some("invalid-identity")
+                }
+                "/room/v1/Room/room_init" if decimal(&data["room_id"], 12).is_none() => {
+                    Some("invalid-room")
+                }
+                "/x/frontend/finger/spi" if !data["b_3"].as_str().is_some_and(device_id) => {
+                    Some("invalid-device")
+                }
+                "/xlive/web-room/v1/index/getDanmuInfo"
+                    if !data["token"].is_string() || !data["host_list"].is_array() =>
+                {
+                    Some("invalid-ticket")
+                }
+                _ => None,
+            }
+        }),
+        retry,
+        decoded
+            .as_ref()
+            .ok()
+            .and_then(|v| v["data"]["isLogin"].as_bool()),
+    );
     if matches!(status.as_u16(), 403 | 412 | 429) {
         return Err(Fault::Limited);
     }
     if !status.is_success() {
         return Err(Fault::Unavailable);
     }
-    let mut bytes = Vec::new();
-    response
-        .take(MAX_ROOM_DATA + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| {
-            trace(Some(status.as_u16()), None);
+    let mut body = decoded.map_err(|reason| {
+        if reason == "read-error" {
             Fault::Unavailable
-        })?;
-    if !active() {
-        return Err(Fault::Cancelled);
-    }
-    if bytes.len() as u64 > MAX_ROOM_DATA {
-        trace(Some(status.as_u16()), None);
-        return Err(Fault::InvalidResponse);
-    }
-    let mut body: Value = serde_json::from_slice(&bytes).map_err(|_| {
-        trace(Some(status.as_u16()), None);
-        Fault::InvalidResponse
+        } else {
+            Fault::InvalidResponse
+        }
     })?;
-    trace(Some(status.as_u16()), body["code"].as_i64());
     match body["code"].as_i64() {
         Some(0) if body["data"].is_object() || body["data"].is_array() => Ok(body["data"].take()),
         Some(-101) if path == "/x/web-interface/nav" && body["data"]["isLogin"] == true => {
             Err(Fault::InvalidResponse)
         }
         Some(-101) => Err(Fault::Expired),
-        Some(-352 | -412 | -509 | -799) => Err(Fault::Limited),
+        Some(-352 | -412 | -509 | -799 | 429) => Err(Fault::Limited),
+        None | Some(0) => Err(Fault::InvalidResponse),
         _ => Err(Fault::Rejected),
     }
 }
@@ -442,7 +492,9 @@ fn with_room_identity<T>(
     if !active() {
         return Err(Fault::Cancelled);
     }
+    trace::stage("lease");
     let mut profile = session::lease(app, &root, generation)?;
+    trace::lease(profile.reusable());
     crate::diagnostics::record(
         "room.batch",
         json!({
@@ -460,6 +512,7 @@ fn with_room_identity<T>(
         |lease| {
             let native = client.verify_nav_natively();
             let opening = std::mem::take(&mut fresh);
+            trace::stage(if opening { "precheck" } else { "final-check" });
             let result = lease
                 .verify_with(&uid, &active, Some(canceled), |probe| {
                     if !native {
@@ -491,6 +544,18 @@ fn with_room_identity<T>(
     )
 }
 
+fn check_nav(nav: &Value, uid: &str) -> Result<(), Fault> {
+    match nav["isLogin"].as_bool() {
+        Some(false) => return Err(Fault::Expired),
+        None => return Err(Fault::InvalidResponse),
+        Some(true) => {}
+    }
+    if decimal(&nav["mid"], 20).ok_or(Fault::InvalidResponse)? != uid {
+        return Err(Fault::AccountChanged);
+    }
+    Ok(())
+}
+
 fn issue(
     app: &AppHandle,
     room: &str,
@@ -510,37 +575,50 @@ fn issue(
                 let cookies = room_headers(profile, target.clone(), uid, device, generation)?;
                 read(client, target, cookies, active, generation)
             };
+            trace::stage("nav");
             let nav = get(url(API, "/x/web-interface/nav", &[]), None)?;
-            if nav["isLogin"] != true || decimal(&nav["mid"], 20).as_deref() != Some(uid) {
-                return Err(Fault::AccountChanged);
-            }
+            check_nav(&nav, uid)?;
+            trace::stage("room-init");
             let init = get(
                 url(LIVE_API, "/room/v1/Room/room_init", &[("id", room)]),
                 None,
             )?;
             let real = decimal(&init["room_id"], 12).ok_or(Fault::InvalidResponse)?;
+            trace::resolved(&real);
+            trace::stage("sign");
             let target = ticket_endpoint(&nav, &real, epoch_millis() / 1000)?;
+            trace::stage("device");
             let cookies = profile.cookies_for_request(target.clone())?;
             let device = match cookie_field(&cookies, "buvid3")? {
                 Some(id) if device_id(id) => id.to_owned(),
                 Some(_) => return Err(Fault::InvalidResponse),
-                None => get(url(API, "/x/frontend/finger/spi", &[]), None)?["b_3"]
-                    .as_str()
-                    .filter(|id| device_id(id))
-                    .ok_or(Fault::InvalidResponse)?
-                    .to_owned(),
+                None => {
+                    trace::stage("spi");
+                    get(url(API, "/x/frontend/finger/spi", &[]), None)?["b_3"]
+                        .as_str()
+                        .filter(|id| device_id(id))
+                        .ok_or(Fault::InvalidResponse)?
+                        .to_owned()
+                }
             };
+            trace::stage("getDanmuInfo");
             let data = get(target, Some(&device))?;
+            trace::stage("validate-ticket");
             binding(&data, &real, uid, &device, epoch_millis())
         },
     )
 }
 
-pub fn room_ticket(app: &AppHandle, room: &str, generation: u64, canceled: &AtomicBool) -> Value {
-    match issue(app, room, generation, canceled) {
-        Ok(ticket) => json!({"ticket":ticket}),
-        Err(fault) => json!({"error":fault_code(fault)}),
-    }
+pub fn room_ticket(
+    id: u64,
+    app: &AppHandle,
+    room: &str,
+    generation: u64,
+    canceled: &AtomicBool,
+) -> Value {
+    trace::run(id, generation, Some(room), || {
+        issue(app, room, generation, canceled)
+    })
 }
 
 fn fault_code(fault: Fault) -> &'static str {

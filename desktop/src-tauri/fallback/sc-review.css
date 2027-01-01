@@ -499,3 +499,29 @@ section:focus-visible { outline-offset: -3px; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
   button:enabled:active { transform: none; }
 }
+
+/* The trusted gift receipt shares the SC sheet, including its local-only art. */
+.gift .dur .ic, .bag .bat-cost { display: none; }
+.gift #text { min-height: 60px; margin-block: auto; font-size: 15px; font-weight: 650; }
+.gift #text strong { color: var(--tone); white-space: nowrap; }
+.gift #text > span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.gift .price-row { flex-wrap: wrap; gap: 6px; }
+.gift #price { font-size: 27px; overflow-wrap: anywhere; }
+.gift #balance, .gift #count { overflow-wrap: anywhere; }
+.gift .dur { flex: none; color: var(--tone); }
+.stock-note { color: var(--muted); font: 500 11px/1.4 system-ui, sans-serif; }
+.gift #quoteCard { padding-inline: 16px; min-height: 110px; }
+.gift #count { font-size: 11px; }
+
+@media (max-height: 365px) and (max-width: 459px) {
+  .gift .left { gap: 5px; padding-block: 7px; }
+  .gift .right { padding-block: 8px; gap: 5px; }
+  .gift #text { font-size: 13px; }
+  .gift #quoteCard { min-height: 104px; padding-block: 6px; }
+}

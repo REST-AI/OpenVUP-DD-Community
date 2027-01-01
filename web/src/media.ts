@@ -1,3 +1,4 @@
+import { biliResume, biliWindow } from './bili-live.ts'
 import { playbackTap } from './dvr-playback.ts'
 import Hls, { ErrorDetails, ErrorTypes } from 'hls.js'
 import { attachDesktopVideoSurface, type DesktopVideoSurface } from './desktop-video-surface.ts'
@@ -87,7 +88,19 @@ export class RoomMedia {
       this.started = true
       hls.startLevel = index
       hls.loadLevel = index
-      hls.startLoad()
+      const details = this.tap && hls.levels[index]?.details
+      const live = details && biliWindow(details)
+      if (live) {
+        hls.config.backBufferLength = Math.max(hls.config.backBufferLength, live.history)
+        // Do not jump into a chain of dependent frames before it is buffered.
+        hls.config.liveSyncMode = 'buffered'
+        if (this.preferLiveEdge && live.start !== undefined) {
+          // Allow the initial GOP to reach the sync point without raising
+          // the target latency or the steady-state live distance.
+          hls.config.maxBufferLength = hls.config.maxMaxBufferLength = live.ahead
+        }
+      }
+      hls.startLoad(live?.start)
       if (this.wantsPlay) void this.play()
     } else if (hls.manualLevel !== index) {
       // The queue limits new downloads. Keep playing existing buffers and
@@ -136,7 +149,11 @@ export class RoomMedia {
     if (!this.wantsPlay || this.disposed || this.snapshot.state === 'error') return
     // A finite playlist can also expose a sync position near its last
     // segment. Seeking there would turn a stall into end-of-playback.
-    let position = this.hls?.latestLevelDetails?.live ? this.hls.liveSyncPosition : null
+    const details = this.hls?.latestLevelDetails
+    let position = details?.live ? this.hls?.liveSyncPosition : null
+    if (this.tap && details && typeof position === 'number') {
+      position = biliResume(details, this.video.buffered, position)
+    }
     if (this.snapshot.native && this.video.seekable?.length) {
       const range = this.video.seekable.length - 1
       position = Math.max(this.video.seekable.start(range), this.video.seekable.end(range) - 3)
@@ -217,7 +234,10 @@ export class RoomMedia {
       }
     }
     const hls = new Hls({
-      ...(tap ? { fLoader: PlaybackLoader } : {}),
+      // For queued Bili live starts the interstitial controller can reattach
+      // the primary timeline after the first keyframe. This restarts the
+      // transmuxer and inserts a second init before dependent video frames.
+      ...(tap ? { fLoader: PlaybackLoader, interstitialsController: undefined } : {}),
       autoStartLoad: false,
       testBandwidth: false,
       maxBufferLength: 4,
@@ -231,6 +251,10 @@ export class RoomMedia {
     })
     this.hls = hls
 
+    if (tap) hls.on(Hls.Events.LEVEL_LOADED, (_event, { details }) => {
+      const live = biliWindow(details)
+      if (live) hls.config.backBufferLength = Math.max(hls.config.backBufferLength, live.history)
+    })
     hls.on(Hls.Events.FRAG_LOADED, (_event, { part, frag, payload }) => {
       const stats = (part ?? frag).stats
       if (!stats.aborted && stats.loading.end > stats.loading.start && payload.byteLength) {

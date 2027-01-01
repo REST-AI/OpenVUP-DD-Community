@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import {
-  openCommerceSession, fetchGiftContext, fetchSuperChatConfig, resolveCommerceAccount, submitGiftOrder, validateGiftSelection,
+  canSendGift, openCommerceSession, fetchGiftContext, fetchSuperChatConfig, resolveCommerceAccount, submitGiftOrder, validateGiftSelection,
 } from '../src/commerce-client.ts'
 
 const desktop = readFileSync(new URL('../../desktop/src-tauri/src/desktop-api.js', import.meta.url), 'utf8')
@@ -52,6 +52,9 @@ test('production commerce ignores dev injection, frames and non-workbench locati
     const session = openCommerceSession()
     assert.equal(session.mode, 'bridge')
     assert.ok(session.bridge && Object.isFrozen(session.bridge))
+    assert.equal(canSendGift(session), true)
+    assert.equal(canSendGift({ mode: 'bridge', bridge: { sendGift: session.bridge.sendGift } }), false)
+    assert.equal(canSendGift({ mode: 'bridge', bridge: { ...session.bridge, cancelGiftReview: undefined } }), false)
     await fetchGiftContext('100', '', session)
     await fetchSuperChatConfig('100', '20', session)
     await session.bridge.queryGiftOrder!('gift-test', '100', '20')

@@ -77,6 +77,14 @@ fn bag_does_not_require_a_wallet_and_never_purchases_shortfalls() {
     p["giftId"] = json!("bag:45");
     p["bagBatchId"] = json!("45");
     let gift = purchase::prepare(false, &data, &item, &p, "买家").unwrap();
+    item["bagScopeLabel"] = json!("本房可用");
+    let review = purchase::review(false, &data, &item, &p, "买家").unwrap();
+    assert_eq!(review["stock"], 3);
+    assert_eq!(review["scope"], "本房可用");
+    assert_eq!(review["batch"], "45");
+    assert!(review["balance"].is_null() && review["batteries"].is_null());
+    assert!(purchase::stock_validity(&json!({"bagExpiresAt":1})).is_zero());
+    assert!(purchase::stock_validity(&item) > TTL);
     let form: HashMap<_, _> = gift.form.into_iter().collect();
     assert!(gift.path.ends_with("/sendBagMultiUser"));
     assert_eq!(form["price"], "0");
@@ -258,16 +266,16 @@ fn sc_review_projects_the_quote_and_grants_only_that_request() {
     let payload = json!({"clientRequestId":"sc-example","roomId":"9","accountUid":"101",
         "tierId":"8","text":"你好\n<测试>","amount":30,"quoteVersion":"one-use.0",
         "anchorName":"wrong","balance":50000,"durationLabel":"1h"});
-    let review = purchase::sc_review(&data, &tier, &payload, "小林").unwrap();
+    let review = purchase::review(true, &data, &tier, &payload, "小林").unwrap();
     assert_eq!(
         review,
         json!({
-            "account":"小林", "uid":"101", "anchor":"主播", "anchorUid":"301",
+            "kind":"sc", "account":"小林", "uid":"101", "anchor":"主播", "anchorUid":"301",
             "room":"9", "canonicalRoom":"99", "text":"你好\n<测试>",
             "duration":"1m", "amount":30, "batteries":300, "balance":300.0, "theme":"dark"
         })
     );
-    let mut approval = ScApproval {
+    let mut approval = PurchaseApproval {
         at: Instant::now(),
         request: payload.clone(),
         account: "小林".into(),
@@ -289,4 +297,91 @@ fn sc_review_projects_the_quote_and_grants_only_that_request() {
     }
     approval.at -= Duration::from_secs(6);
     assert!(!approval.allows(&payload, "小林"));
+}
+
+#[test]
+fn gift_review_projects_integer_gold_and_locks_each_purchase_field() {
+    let (mut item, mut payload) = flower();
+    let data = context();
+    item["category"] = json!("blindbox");
+    payload["giftName"] = json!("伪造礼物");
+    payload["amount"] = json!(0);
+    payload["reviewTheme"] = json!("light");
+    let review = purchase::review(false, &data, &item, &payload, "买家").unwrap();
+    assert_eq!(
+        review,
+        json!({
+            "kind":"gift", "account":"买家", "uid":"101", "anchor":"主播", "anchorUid":"301",
+            "room":"9", "canonicalRoom":"99", "gift":"花", "giftId":"123", "quantity":3,
+            "category":"blindbox", "unit":0.29, "batteries":0.87, "amount":0.087, "balance":300.0, "theme":"light"
+        })
+    );
+    payload.as_object_mut().unwrap().remove("reviewTheme");
+    payload["quoteVersion"] = json!("approved.0");
+    let approval = PurchaseApproval {
+        at: Instant::now(),
+        request: payload.clone(),
+        account: "买家".into(),
+    };
+    assert!(approval.allows(&payload, "买家"));
+    for key in [
+        "clientRequestId",
+        "roomId",
+        "accountUid",
+        "giftId",
+        "quantity",
+        "expectedUnitPrice",
+        "bagBatchId",
+        "quoteVersion",
+    ] {
+        let mut changed = payload.clone();
+        changed[key] = json!(42);
+        assert!(!approval.allows(&changed, "买家"));
+    }
+    payload["clientRequestId"] = json!("sc-other");
+    assert!(purchase::prepare(false, &data, &item, &payload, "买家").is_err());
+}
+
+#[test]
+fn gift_activation_matches_the_actual_order_total() {
+    let direct = CONTROLS["gift-send-btn"].as_str();
+    let armed = CONTROLS["gift-confirm-armed-btn"].as_str();
+    assert!(!inline_allowed(false, 0, None));
+    assert!(inline_allowed(false, 0, direct));
+    assert!(inline_allowed(false, 99_999, direct));
+    assert!(!inline_allowed(false, 100_000, direct));
+    assert!(inline_allowed(false, 100_000, armed));
+    assert!(!inline_allowed(false, 99_999, armed));
+    assert!(!inline_allowed(true, 100_000, armed));
+    assert!(!inline_allowed(true, 30_000, direct));
+    assert!(!inline_allowed(true, 30_000, None));
+    let confirm = CONTROLS["sc-commit-btn"].as_str();
+    assert!(inline_allowed(true, 30_000, confirm));
+    assert!(!inline_allowed(false, 30_000, confirm));
+    assert!(!workbench_script().contains("/*DD_CONTROLS*/"));
+}
+
+#[test]
+fn gift_reads_overlap_and_optional_auth_errors_block_the_quote() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reads = gift_reads(
+        || {
+            for _ in 0..2 {
+                rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            }
+            1
+        },
+        || {
+            tx.send(()).unwrap();
+            2
+        },
+        || {
+            tx.send(()).unwrap();
+            3
+        },
+    );
+    assert_eq!(reads.unwrap(), (1, 2, 3));
+    assert!(Connection::optional(Err(STALE.into())).is_err());
+    assert!(Connection::optional(Err(LOGIN.into())).is_err());
+    assert_eq!(Connection::optional(Err(NETWORK.into())), Ok(None));
 }

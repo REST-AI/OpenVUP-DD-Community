@@ -207,6 +207,25 @@ mod tests {
     }
 
     #[test]
+    fn op8_missing_or_invalid_code_requests_portable_replay() {
+        for (body, expected) in [
+            (r#"{"code":0}"#, "[[8,0]]"),
+            (r#"{"code":-101}"#, "[[8,-101]]"),
+            (r#"{}"#, "null"),
+            (r#"{"code":"0"}"#, "null"),
+            (r#"{"code":false}"#, "null"),
+            (r#"{"code":null}"#, "null"),
+            (r#"{"code":0.5}"#, "null"),
+            ("{", "null"),
+        ] {
+            let packet = wrap(&wrap(&frame(1, 8, body.as_bytes())));
+            let mut out = Vec::new();
+            serve(&packet[..], &mut out).unwrap();
+            assert_eq!(out, wrap(expected.as_bytes()), "{body}");
+        }
+    }
+
+    #[test]
     fn enforces_sdk_frame_and_shared_decompression_budgets() {
         let raw = br#"{"cmd":"DANMU_MSG"}"#;
         let once = frame(2, 5, &compress(&frame(0, 5, raw)));

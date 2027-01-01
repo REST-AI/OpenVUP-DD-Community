@@ -14,6 +14,11 @@ function matches(request: Receipt, result: Receipt): boolean {
     || (request.orderId !== request.clientRequestId && result.orderId !== request.orderId)) return false
   if ('giftId' in request) {
     return 'giftId' in result && request.giftId === result.giftId && request.quantity === result.quantity
+      && (request.bagBatchId === undefined || request.bagBatchId === result.bagBatchId)
+      && (request.canonicalRoomId === undefined || request.canonicalRoomId === result.canonicalRoomId)
+      && (request.anchorUid === undefined || request.anchorUid === result.anchorUid)
+      && (request.platformGiftId === undefined || request.platformGiftId === result.platformGiftId)
+      && (request.category === undefined || request.category === result.category)
       && request.isBag === result.isBag && request.unitLabel === result.unitLabel
       && (result.status === 'rejected' || request.actualCost === result.actualCost)
       && ['confirmed', 'broadcast_delayed', 'rejected', 'uncertain'].includes(result.status)
@@ -182,7 +187,7 @@ export class CommerceOrders<T extends Receipt> {
       ])
       if (response) result = response
       else if (action === 'submit') {
-        // The OS confirmation can outlive the panel timeout. A late result may
+        // A platform response can outlive the panel timeout. A late result may
         // resolve only this same, still-unresolved request, never a newer one.
         void request.then(late => {
           const pending = this.pending.get(key)

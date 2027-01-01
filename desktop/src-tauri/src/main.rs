@@ -294,10 +294,12 @@ async fn dd_commerce(
     app: AppHandle,
     operation: String,
     payload: Value,
+    control: Option<String>,
 ) -> Result<Value, String> {
     require_commerce_workbench(&window)?;
+    let control = control.filter(|_| window.is_focused().unwrap_or(false));
     tauri::async_runtime::spawn_blocking(move || {
-        account::commerce::invoke(&app, &operation, &payload)
+        account::commerce::invoke(&app, &operation, &payload, control.as_deref())
     })
     .await
     .map_err(|_| "消费连接中断，请核对原始记录。".to_string())?
@@ -427,7 +429,7 @@ fn open_workbench(app: &AppHandle, label: &str, url: Url) -> tauri::Result<()> {
             "arch": std::env::consts::ARCH,
         });
         builder
-            .initialization_script(include_str!("desktop-api.js"))
+            .initialization_script(account::commerce::workbench_script())
             .initialization_script(format!(
                 "if (window === window.top && location.origin === 'http://127.0.0.1:5341' \
                  && ['/', '/index.html'].includes(location.pathname)) {{ \

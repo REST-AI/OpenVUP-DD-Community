@@ -52,7 +52,7 @@ async function startup(child, exited) {
 test('starts the packaged DD loopback service and releases its port on host EOF', { timeout: 25_000 }, async t => {
   const child = spawn(node, [join(payload, 'service.mjs'), '--ephemeral-port'], {
     cwd: payload,
-    env: { ...process.env, NODE_OPTIONS: '', DD_REQUIRE_LOGIN: '1', DD_SETUP_DIR: '' },
+    env: { ...process.env, NODE_OPTIONS: '', OPENVUP_DD_GUEST_EVENTS: '', DD_REQUIRE_LOGIN: '1', DD_SETUP_DIR: '' },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
   })
@@ -135,6 +135,58 @@ test('starts the packaged DD loopback service and releases its port on host EOF'
       assert.deepEqual(JSON.parse(jobs.body),{jobs:[]})
       child.stdin.write(JSON.stringify({type:'source',generation:2,mode:'expired'}) + '\n')
       assert.equal((await exchange(origin,'/api/dd/clips/jobs',{headers})).status,503)
+    }
+  })
+
+  await t.test('room retry needs the current private session and a single-use attempt ID', async () => {
+    const headers = { Cookie: 'dd_workbench=' + 'a'.repeat(32) }
+    const send = message => child.stdin.write(JSON.stringify(message) + '\n')
+    const output = createInterface({ input: child.stdout, crlfDelay: Infinity })
+    const bindings = []
+    output.on('line', line => {
+      const message = JSON.parse(line)
+      if (message.type !== 'bind') return
+      bindings.push(message.id)
+      send({...message, type:'binding', error:'denied'})
+    })
+    send({type:'source', generation:3, mode:'account'})
+    const stream = await fetch(origin + liveApi + 'feed?rooms=123', { headers, signal:AbortSignal.timeout(5000) })
+    assert.equal(stream.status, 200)
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffered = ''
+    async function nextAttempt() {
+      while (true) {
+        const end = buffered.indexOf('\n\n')
+        if (end < 0) {
+          const chunk = await reader.read()
+          assert.equal(chunk.done, false)
+          buffered += chunk.value
+          continue
+        }
+        const event = buffered.slice(0,end)
+        buffered = buffered.slice(end+2)
+        if (!event.startsWith('event: room\ndata: ')) continue
+        const state = JSON.parse(event.split('data: ')[1])
+        if (state.phase === 'unavailable') return state.retryId
+      }
+    }
+    try {
+      const retry = liveApi + 'retry?room=123'
+      const attempt = await nextAttempt()
+      assert.ok(attempt)
+      const post = { method:'POST', headers:{...headers, 'X-DD-Retry':attempt} }
+      assert.equal((await exchange(origin,retry,{method:'POST',headers})).status,400)
+      assert.equal((await exchange(origin,retry,{method:'POST',headers:{...post.headers,Cookie:'dd_workbench=invalid'}})).status,403)
+      assert.notEqual((await exchange(origin,retry,{method:'POST',headers:{'X-DD-Retry':attempt}})).status,204)
+      assert.equal((await exchange(origin,retry,post)).status,204)
+      const second = await nextAttempt()
+      assert.notEqual(second,attempt)
+      assert.equal((await exchange(origin,retry,post)).status,409)
+      assert.equal(new Set(bindings).size,2)
+      assert.equal(bindings.length,2)
+    } finally {
+      await reader.cancel()
+      output.close()
     }
   })
 

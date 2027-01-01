@@ -163,15 +163,16 @@ fn verified(
     app: &AppHandle,
     candidate: &Candidate,
     active: &impl Fn() -> bool,
-) -> Result<Identity, Fault> {
+) -> Result<(Identity, web::Probe), Fault> {
     if !active() {
         return Err(Fault::Cancelled);
     }
-    let identity = identity(&probe(app, &candidate.root)?, active)?;
+    let client = probe(app, &candidate.root)?;
+    let identity = identity(&client, active)?;
     if identity.uid != candidate.uid {
         return Err(Fault::AccountChanged);
     }
-    Ok(identity)
+    Ok((identity, client))
 }
 
 pub fn list_accounts(app: &AppHandle) -> Result<Value, &'static str> {
@@ -206,7 +207,9 @@ pub fn list_accounts(app: &AppHandle) -> Result<Value, &'static str> {
             let active = &active;
             batch
                 .iter()
-                .map(|candidate| scope.spawn(move || verified(app, candidate, active)))
+                .map(|candidate| {
+                    scope.spawn(move || verified(app, candidate, active).map(|(id, _)| id))
+                })
                 .collect::<Vec<_>>()
                 .into_iter()
                 .map(|worker| worker.join().unwrap_or(Err(Fault::Unavailable)))
@@ -277,7 +280,7 @@ pub fn select_account(app: &AppHandle, uid: &str) -> Result<(), &'static str> {
             .into_iter()
             .find(|candidate| candidate.uid == uid)
             .ok_or(Fault::Expired)?;
-        let identity = verified(app, &candidate, &|| true)?;
+        let (identity, client) = verified(app, &candidate, &|| true)?;
         let mut account = state.lock().unwrap();
         if candidate.id == account.profiles.active && account.phase == "ready" {
             account.identity = Some(identity);
@@ -285,6 +288,7 @@ pub fn select_account(app: &AppHandle, uid: &str) -> Result<(), &'static str> {
         }
         let catalog = account.profiles.clone();
         activate(&mut account, catalog, candidate, identity)?;
+        account.session.adopt_profile_probe(client);
         drop(account);
         begin(app, false, false);
         Ok(())
@@ -307,7 +311,11 @@ fn reserve(app: &AppHandle) -> Result<(u32, PathBuf), Fault> {
     Ok((id, profile_root(&account.directory, id)))
 }
 
-fn scanned_identity(app: &AppHandle, id: u32, root: &Path) -> Result<Identity, Fault> {
+fn scanned_identity(
+    app: &AppHandle,
+    id: u32,
+    root: &Path,
+) -> Result<(Identity, web::Probe), Fault> {
     let client = probe(app, root)?;
     let label = (1u64 << 63) | u64::from(id);
     let window = web::show_login(app, root, label)?;
@@ -347,10 +355,15 @@ fn scanned_identity(app: &AppHandle, id: u32, root: &Path) -> Result<Identity, F
         result
     };
     dismiss_login(app, label);
-    result
+    result.map(|identity| (identity, client))
 }
 
-fn commit_scan(app: &AppHandle, id: u32, root: &Path, identity: Identity) -> Result<(), Fault> {
+fn commit_scan(
+    app: &AppHandle,
+    id: u32,
+    root: &Path,
+    (identity, client): (Identity, web::Probe),
+) -> Result<(), Fault> {
     let state = state(app);
     let mut account = state.lock().unwrap();
     let mut catalog = account.profiles.clone();
@@ -382,6 +395,7 @@ fn commit_scan(app: &AppHandle, id: u32, root: &Path, identity: Identity) -> Res
         },
         identity,
     )?;
+    account.session.adopt_profile_probe(client);
     drop(account);
     begin(app, false, false);
     Ok(())
@@ -391,7 +405,7 @@ pub fn add_account(app: &AppHandle) -> Result<(), &'static str> {
     let _work = Work::start(app, true).map_err(Fault::message)?;
     let (id, root) = reserve(app).map_err(Fault::message)?;
     let result =
-        scanned_identity(app, id, &root).and_then(|identity| commit_scan(app, id, &root, identity));
+        scanned_identity(app, id, &root).and_then(|verified| commit_scan(app, id, &root, verified));
     if result.is_err() {
         let _ = clear_retired(app, id, &root);
     }

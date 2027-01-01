@@ -1,7 +1,7 @@
 // The native host owns this process. Its private stdin closes when the app exits.
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { createTicketBroker, createAccountSubscriptions, workbenchSession } from './room-event-source.mjs'
+import { createRoomCooldown, createTicketBroker, createAccountSubscriptions, workbenchSession } from './room-event-source.mjs'
 import { createAccountRoomApi } from './room-api.mjs'
 import { parseBiliJson } from '../web/server/bilibili-json.ts'
 import { openAccountSocket } from '../web/server/account-room-socket.ts'
@@ -46,7 +46,6 @@ function connectRoom(room, sink, signal) {
 const local = { requireLogin: false, verifySession: async () => ({ status:401 }) }
 const publicMiddleware = createLiveMiddleware(connectRoom, local)
 const writeParent = value => process.stdout.write(JSON.stringify(value) + '\n')
-const broker = createTicketBroker(writeParent)
 let workbenchKey
 let source
 const privateResponses = new Set()
@@ -61,7 +60,9 @@ function changeSource(generation, mode) {
   privateResponses.clear()
   const controller = new AbortController()
   let subscribe
-  const roomApi = mode === 'account' ? createAccountRoomApi(writeParent, generation, controller.signal) : undefined
+  const cooldown = createRoomCooldown()
+  const broker = createTicketBroker(writeParent, cooldown, controller.signal)
+  const roomApi = mode === 'account' ? createAccountRoomApi(writeParent, generation, controller.signal, cooldown) : undefined
   if (mode === 'account') {
     subscribe = createAccountSubscriptions({generation, broker, lifetime:controller.signal, read:roomApi.read, decode, open:openAccountSocket, observe:entry => writeParent({type:'socketTrace',...entry}), prepare:() => decoder?.prepare()})
   } else if (mode !== 'guest') {
@@ -70,7 +71,7 @@ function changeSource(generation, mode) {
   }
   const connect = (room,sink,signal) => connectRoom(room,sink,AbortSignal.any([signal,controller.signal]))
   const clipper = mode === 'guest' || mode === 'account' ? createClipper(true) : undefined
-  source = {generation, mode, controller, roomApi, clipper, middleware:createLiveMiddleware(connect, {
+  source = {generation, mode, controller, roomApi, broker, retry:subscribe?.retry, clipper, middleware:createLiveMiddleware(connect, {
     clipper,
     ...local, subscribe, readApi:mode === 'guest' ? undefined : roomApi?.read ?? (async () => { throw Error('B 站账号尚未就绪') }),
     lifetime:controller.signal,
@@ -85,7 +86,7 @@ control.on('line', line => {
   if (msg?.type === 'workbench' && !workbenchKey && /^[a-f0-9]{32}$/.test(msg.key)) workbenchKey = msg.key
   else if (msg?.type === 'source') changeSource(msg.generation, msg.mode)
   else if (msg?.type === 'roomData') source?.roomApi?.accept(msg)
-  else if (msg?.type === 'binding') broker.accept(msg)
+  else if (msg?.type === 'binding') source?.broker.accept(msg)
 })
 function middleware(req, res, next) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname
@@ -115,6 +116,12 @@ function middleware(req, res, next) {
     res.writeHead(source.mode === 'expired' ? 401 : 503, {'Content-Type':'application/json', 'Cache-Control':'no-store'})
     res.end(JSON.stringify({authMode:source.mode, error:source.mode === 'expired' ? 'B 站登录已失效' : '正在核对 B 站账号'}))
     return
+  }
+  if (path === '/api/dd/live/retry') {
+    const room = new URL(req.url, 'http://127.0.0.1').searchParams.get('room')
+    const token = req.headers['x-dd-retry']
+    if (req.method !== 'POST' || typeof token !== 'string') return res.writeHead(400).end()
+    return res.writeHead(source.retry?.(room, token) ? 204 : 409).end()
   }
   privateResponses.add(res)
   res.once('close', () => privateResponses.delete(res))

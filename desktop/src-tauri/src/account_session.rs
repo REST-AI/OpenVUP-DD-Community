@@ -11,6 +11,21 @@ pub(super) struct Session {
     uncertain: bool,
 }
 
+impl Session {
+    // Only after activate() has installed a fresh generation. The incoming probe
+    // belongs to that profile, never to the previous account. The normal lease
+    // still rechecks its UID before and after reading followings. Recreating a
+    // WebView immediately on the same macOS data store can lose its first load.
+    pub(super) fn adopt_profile_probe(&mut self, client: web::Probe) {
+        if self.idle.is_empty() && !self.checking && !self.uncertain && client.reusable() {
+            self.idle.push(client);
+        } else {
+            // The account lock is held. Window destruction can dispatch to the UI.
+            tauri::async_runtime::spawn_blocking(move || drop(client));
+        }
+    }
+}
+
 impl Account {
     pub(super) fn next_generation(&mut self) {
         self.generation += 1;

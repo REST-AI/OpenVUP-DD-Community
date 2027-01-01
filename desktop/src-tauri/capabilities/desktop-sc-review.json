@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-sc-review",
-  "description": "只有随应用打包的醒目留言核对页可读取和回应当前一笔核对，不能发起消费。",
+  "description": "只有随应用打包的礼物与醒目留言核对页可读取和回应当前一笔核对，不能发起消费。",
   "windows": ["sc-review-*"],
   "local": true,
   "permissions": ["allow-dd-sc-review"]

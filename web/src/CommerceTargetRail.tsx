@@ -5,6 +5,16 @@ import type { ComposerRoom } from './composer-types.ts'
 import type { CommerceAccountView, CommerceMode } from './commerce-types.ts'
 import { BILI_OFFICIAL_ORDER_URL, formatCommerceRoomLabel } from './commerce-client.ts'
 
+export function ArtToMark() {
+  return (
+    <svg viewBox="0 0 58 40" fill="currentColor" aria-hidden="true">
+      <path d="M23.1 4.6C23.5 3.6 24.8 3.6 25.1 4.6L19.1 29.8C18.6 32.0 19.6 33.1 21.1 33.1C22.3 33.1 23.6 32.2 24.9 30.8C25.3 30.4 26.0 30.9 25.6 31.5C23.6 34.1 21.1 35.6 18.6 35.6C15.5 35.6 13.9 33.6 14.7 30.0L20.4 6.2C20.6 5.4 22.8 5.2 23.1 4.6Z" />
+      <path d="M7.6 16.5C14.8 14.9 22.8 13.9 30.8 13.3C31.5 13.25 31.6 14.2 30.9 14.35C22.9 15.25 15.1 16.3 8.1 17.75C7.3 17.9 7.0 16.65 7.6 16.5Z" />
+      <path fill-rule="evenodd" d="M43.4 13.8C50.2 13.8 53.6 18.6 51.8 25.0C50.0 31.4 44.2 35.4 37.6 35.4C30.8 35.4 27.4 30.6 29.2 24.2C31.0 17.8 36.8 13.8 43.4 13.8ZM43.0 14.9C38.4 14.9 34.4 18.4 33.0 24.2C31.6 30.0 33.8 34.3 38.0 34.3C42.6 34.3 46.6 30.8 48.0 25.0C49.4 19.2 47.2 14.9 43.0 14.9Z" />
+    </svg>
+  )
+}
+
 export function CommerceTargetRail(props: {
   account: CommerceAccountView
   rooms: readonly ComposerRoom[]
@@ -14,6 +24,8 @@ export function CommerceTargetRail(props: {
   balanceText: string
   compact?: boolean
   editorial?: boolean
+  showRoomId?: boolean
+  showAccount?: boolean
   batteryBalance?: string
   targetLocked?: boolean
   hasDraft?: (roomId: string) => boolean
@@ -103,11 +115,7 @@ export function CommerceTargetRail(props: {
           </>
         )}>
           <span class="sc-art-to" aria-hidden="true">
-            <svg viewBox="0 0 58 40" fill="currentColor">
-              <path d="M23.1 4.6C23.5 3.6 24.8 3.6 25.1 4.6L19.1 29.8C18.6 32.0 19.6 33.1 21.1 33.1C22.3 33.1 23.6 32.2 24.9 30.8C25.3 30.4 26.0 30.9 25.6 31.5C23.6 34.1 21.1 35.6 18.6 35.6C15.5 35.6 13.9 33.6 14.7 30.0L20.4 6.2C20.6 5.4 22.8 5.2 23.1 4.6Z" />
-              <path d="M7.6 16.5C14.8 14.9 22.8 13.9 30.8 13.3C31.5 13.25 31.6 14.2 30.9 14.35C22.9 15.25 15.1 16.3 8.1 17.75C7.3 17.9 7.0 16.65 7.6 16.5Z" />
-              <path fill-rule="evenodd" d="M43.4 13.8C50.2 13.8 53.6 18.6 51.8 25.0C50.0 31.4 44.2 35.4 37.6 35.4C30.8 35.4 27.4 30.6 29.2 24.2C31.0 17.8 36.8 13.8 43.4 13.8ZM43.0 14.9C38.4 14.9 34.4 18.4 33.0 24.2C31.6 30.0 33.8 34.3 38.0 34.3C42.6 34.3 46.6 30.8 48.0 25.0C49.4 19.2 47.2 14.9 43.0 14.9Z" />
-            </svg>
+<ArtToMark />
           </span>
         </Show>
 
@@ -155,11 +163,15 @@ export function CommerceTargetRail(props: {
                 </span>
                 <Show when={differentRecipient()}>
                   <span class="sc-lock-badge" title="本次锁定，切换画面不会改变收件人" data-testid="commerce-lock-note">
+                    <span class="sr-only">本次锁定</span>
                     <Lock size={7} strokeWidth={2.6} aria-hidden="true" />
                   </span>
                 </Show>
               </span>
               <span class="commerce-target-name">{targetLabel()}</span>
+              <Show when={props.showRoomId && !props.targetRemoved && targetRoom()}>
+                <span class="commerce-target-id mono">{props.targetRoomId}</span>
+              </Show>
             </Show>
             <Show when={canChoose()}><ChevronDown size={11} strokeWidth={1.9} aria-hidden="true" /></Show>
           </button>
@@ -222,6 +234,15 @@ export function CommerceTargetRail(props: {
       </div>
 
       <div class="commerce-guard-right">
+        <Show when={props.showAccount}>
+          <span class="commerce-account-chip" data-testid="commerce-account-name"
+            title={props.account.reason ?? `${props.account.name} · UID ${props.account.uid}`}>
+            <Show when={props.account.avatar} fallback={<User size={12} aria-hidden="true" />}>
+              {src => <img class="commerce-mini-avatar" src={src()} alt="" referrerpolicy="no-referrer" />}
+            </Show>
+            <span>{props.account.name}</span>
+          </span>
+        </Show>
         <Show when={props.mode === 'demo'}>
           <span class="commerce-demo-pill" title="当前未连接真实交易后端，仅演示状态与核对流程，不扣真实费用" data-testid="commerce-demo-badge">
             模拟
@@ -249,29 +270,6 @@ export function restoreCommerceFocus(target: HTMLElement | undefined) {
       target.focus({ preventScroll: true })
     }
   })
-}
-
-export function CommerceConfirmationTarget(props: {
-  account: CommerceAccountView
-  rooms: readonly ComposerRoom[]
-  roomId: string
-  quote: { anchorName?: string; anchorUid?: string; canonicalRoomId?: string } | null
-  balance: string
-  demo: boolean
-}) {
-  const name = () => props.quote?.anchorName ?? props.rooms.find(room => room.biliId === props.roomId)?.name
-  return (
-    <>
-      <span>
-        <strong>{props.account.name}</strong>{props.demo ? '' : ` (UID ${props.account.uid})`} → <strong>{name()} {props.roomId}</strong>
-        <Show when={props.quote?.anchorUid}> (UID {props.quote?.anchorUid})</Show>
-        <Show when={props.quote?.canonicalRoomId && props.quote.canonicalRoomId !== props.roomId}>
-          {' '}· 长房号 {props.quote?.canonicalRoomId}
-        </Show>
-      </span>
-      <span>{props.balance}</span>
-    </>
-  )
 }
 
 export function orderReference(receipt: { orderId: string; clientRequestId: string }) {

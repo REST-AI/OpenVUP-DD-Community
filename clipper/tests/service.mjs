@@ -87,6 +87,7 @@ before(async () => {
     stdio: ['pipe', 'pipe', 'inherit'],
     env: {
       ...process.env,
+      TMPDIR: output, TMP: output, TEMP: output,
       DD_CLIP_TOKEN: key,
       DD_CLIP_OUTPUT: output,
       DD_CLIP_LIBRARY: output,
@@ -612,6 +613,32 @@ for (const format of ['mpegts', 'fmp4']) {
     }
   })
 }
+
+test('shared capture replacement reaps FFmpeg before removing its incomplete cache', async t => {
+  const dirs = () => readdirSync(output).filter(name => name.startsWith('dd-dvr-'))
+  control({ type: 'sources', sources: [] })
+  await until(() => dirs().length === 0)
+  const id = '171'
+  const source = { ...sources[0], sourceId: 'bili-' + id, roomId: id, sourceType: 'bilibili' }
+  control({ type: 'sources', sources: [source], preferRelay: true })
+  t.after(() => control({ type: 'sources', sources: [] }))
+  // Leave stdin open between replacements so FFmpeg is still writing.
+  const body = readFileSync(source.url)
+  let previous
+  for (const name of ['a', 'b', 'c', 'd']) {
+    const response = await fetch(origin + '/api/dd/dvr/fragment/' + id + '/' + name.repeat(32) + '/0', {
+      method: 'POST', headers: { 'x-dd-clipper': key, 'content-type': 'application/octet-stream' }, body,
+    })
+    assert.equal(response.status, 204)
+    previous = await until(() => {
+      const current = dirs()
+      return current.length === 1 && current[0] !== previous &&
+        readdirSync(join(output, current[0])).some(f => f.endsWith('.ts')) && current[0]
+    })
+  }
+  control({ type: 'sources', sources: [] })
+  await until(() => dirs().length === 0)
+})
 
 test('worker expands to 16 real inputs, then shrinks without resetting retained sessions', async () => {
   const inputs = Array.from({length:17}, (_,i) => ({...sources[0],sourceId:'lane-'+i}))

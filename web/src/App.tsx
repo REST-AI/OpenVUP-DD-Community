@@ -560,6 +560,7 @@ export function App() {
                       }}
                     />
                     <StudioInspectorPane
+                      connection={studioBiliId() ? ddEngine.snapshot().states[studioBiliId()!] : undefined}
                       apple={applePlatform}
                       room={activeStudio()}
                       roomMap={liveLabels()}

@@ -133,7 +133,7 @@ export class DDEventClientStore {
 
   setConnectionState(connected: boolean, reconnecting: boolean) {
     if (this.snapshot.connected === connected && this.snapshot.reconnecting === reconnecting) return
-    this.emit({ connected, reconnecting })
+    this.emit({ connected, reconnecting, ...(!connected ? { states: {} } : {}) })
   }
 
   setRoomState(update: LiveUpdate) {

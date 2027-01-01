@@ -80,7 +80,7 @@ function giftText(name: string, quantity: number, box?: string) {
   return `送出 ${name} ×${quantity}${box ? `（来自${box}）` : ''}`
 }
 
-export function createDDEventEngine(sources = createRoomSources()) {
+export function createDDEventEngine(sources = createRoomSources(), lifetime?: AbortSignal) {
   let nextSeq = 0
   const knownWatchedUids = new Set<string>()
   const sessions = createRoomSessions()
@@ -97,8 +97,8 @@ export function createDDEventEngine(sources = createRoomSources()) {
   const valueLedger: DDEvent[] = []
   const markers: DDTimelineMarker[] = []
 
-  const { subscribers, subscribeViewer, hasTap, lastRoomState } = createViewerSubscriptions(
-    ingestCommand, upsertSuperChat, addHighlightUids,
+  const { subscribers, subscribeViewer, hasTap, lastRoomState, historyRoom } = createViewerSubscriptions(
+    ingestCommand, upsertSuperChat, addHighlightUids, lifetime,
   )
   sources.retainWhile(id => roomBuffers.has(id) || hasTap(id))
   const {
@@ -711,15 +711,31 @@ export function createDDEventEngine(sources = createRoomSources()) {
 
   // Live corrections already emit the touched energy bucket and marker.
   // Sending a full history for all other rooms here can exhaust the SSE queue.
+  // History is stored once under the resolved ID, just like live delivery.
+  // A viewer who selected only the short ID must receive that ID on replay.
+  function roomRoutes(rooms: readonly string[]) {
+    const routes = new Map<string, string>()
+    for (const id of rooms) {
+      const real = historyRoom(id)
+      if (id === real || !routes.has(real)) routes.set(real, id)
+    }
+    return routes
+  }
+
+  function projectRoom<T extends { roomId: string }>(routes: Map<string, string>, item: T): T {
+    const roomId = routes.get(item.roomId)
+    return roomId && roomId !== item.roomId ? { ...item, roomId } : item
+  }
+
   function getRevisionSnapshot(rooms: readonly string[], changed: ReadonlySet<string>) {
     const paidTotalsByRoom: Record<string, number> = {}
     const countsByRoom: Record<string, number> = {}
     const roomStats: Record<string, DDRoomStats> = {}
-    for (const id of rooms) {
-      const total = getRoomTotal(id)
+    for (const [real, id] of roomRoutes(rooms)) {
+      const total = getRoomTotal(real)
       paidTotalsByRoom[id] = total?.paidRmb ?? 0
       countsByRoom[id] = total?.count ?? 0
-      if (changed.has(id) && hasRoomStats(id)) roomStats[id] = getRoomStats(id)
+      if (changed.has(id) && hasRoomStats(real)) roomStats[id] = getRoomStats(real)
     }
     return { paidTotalsByRoom, countsByRoom, roomStats }
   }
@@ -728,33 +744,36 @@ export function createDDEventEngine(sources = createRoomSources()) {
     const energy: Record<string, DDEnergyBucket[]> = {}
     const states: Record<string, LiveUpdate> = {}
     for (const id of rooms) {
-      const buckets = getRoomEnergy(id)
-      if (buckets.length) energy[id] = buckets
       const lastState = lastRoomState(id)
       if (lastState) states[id] = lastState
     }
-    const roomSet = new Set(rooms)
-    return { energy, states, ...getRevisionSnapshot(rooms, roomSet), markers: listMarkers().filter(m => roomSet.has(m.roomId)) }
+    const routes = roomRoutes(rooms)
+    for (const [real, id] of routes) {
+      const buckets = getRoomEnergy(real)
+      if (buckets.length) energy[id] = buckets.map(bucket => projectRoom(routes, bucket))
+    }
+    const markers = listMarkers().filter(m => routes.has(m.roomId)).map(m => projectRoom(routes, m))
+    return { energy, states, ...getRevisionSnapshot(rooms, new Set(rooms)), markers }
   }
 
   function getInitialSnapshot(rooms: readonly string[], highlightUids: ReadonlySet<string>) {
-    const roomSet = new Set(rooms)
+    const routes = roomRoutes(rooms)
     const recentHighValue = valueLedger
-      .filter(ev => roomSet.has(ev.roomId))
+      .filter(ev => routes.has(ev.roomId))
       .slice(0, 60)
-      .map(ev => projectForViewer(ev, highlightUids))
+      .map(ev => projectRoom(routes, projectForViewer(ev, highlightUids)))
     // Retain the active combo window even if the last 120 room records
     // contain nothing but chat. Keep this separate from the mixed history.
     const recentGifts: DDEvent[] = []
     const since = Date.now() - 70_000
     const recentByRoom: Record<string, DDEvent[]> = {}
-    for (const id of rooms) {
-      const ring = roomBuffers.get(id)
+    for (const [real, id] of routes) {
+      const ring = roomBuffers.get(real)
       if (!ring) continue
       const events = ring.valuesNewestFirst()
-      recentByRoom[id] = events.slice(0, 120).map(ev => projectForViewer(ev, highlightUids))
+      recentByRoom[id] = events.slice(0, 120).map(ev => projectRoom(routes, projectForViewer(ev, highlightUids)))
       const gifts = events.slice(120).filter(ev => ev.kind === 'gift' && ev.occurredAt >= since)
-      for (const gift of gifts.slice(0, 512)) recentGifts.push(projectForViewer(gift, highlightUids))
+      for (const gift of gifts.slice(0, 512)) recentGifts.push(projectRoom(routes, projectForViewer(gift, highlightUids)))
     }
     return {
       latestSeq: nextSeq,
@@ -766,11 +785,11 @@ export function createDDEventEngine(sources = createRoomSources()) {
   }
 
   function getReplaySince(afterSeq: number, rooms: readonly string[], highlightUids: ReadonlySet<string>) {
-    const roomSet = new Set(rooms)
+    const routes = roomRoutes(rooms)
     const seen = new Set<number>()
     const collected: DDEvent[] = []
-    for (const id of rooms) {
-      const ring = roomBuffers.get(id)
+    for (const real of routes.keys()) {
+      const ring = roomBuffers.get(real)
       if (!ring) continue
       for (const ev of ring.valuesChronological()) {
         if ((ev.revision ?? ev.seq) > afterSeq && !seen.has(ev.seq)) {
@@ -780,7 +799,7 @@ export function createDDEventEngine(sources = createRoomSources()) {
       }
     }
     for (const ev of valueLedger) {
-      if (roomSet.has(ev.roomId) && (ev.revision ?? ev.seq) > afterSeq && !seen.has(ev.seq)) {
+      if (routes.has(ev.roomId) && (ev.revision ?? ev.seq) > afterSeq && !seen.has(ev.seq)) {
         seen.add(ev.seq)
         collected.push(projectForViewer(ev, highlightUids))
       }
@@ -788,10 +807,10 @@ export function createDDEventEngine(sources = createRoomSources()) {
     for (const [id, revision] of scRevisions) {
       if (revision <= afterSeq) continue
       const ev = superChatsById.get(id)
-      if (ev && roomSet.has(ev.roomId) && !seen.has(ev.seq)) collected.push(projectForViewer(ev, highlightUids))
+      if (ev && routes.has(ev.roomId) && !seen.has(ev.seq)) collected.push(projectForViewer(ev, highlightUids))
     }
     for (const ev of revisedGifts.values()) {
-      if (ev.revision! > afterSeq && roomSet.has(ev.roomId) && !seen.has(ev.seq)) collected.push(projectForViewer(ev, highlightUids))
+      if (ev.revision! > afterSeq && routes.has(ev.roomId) && !seen.has(ev.seq)) collected.push(projectForViewer(ev, highlightUids))
     }
     collected.sort((a, b) => a.seq - b.seq)
     // Cap ordinary replay to newest 500 while preserving all S/A/B items
@@ -805,7 +824,7 @@ export function createDDEventEngine(sources = createRoomSources()) {
     if (trimmed.some(ev => ev.revision !== undefined)) {
       trimmed.sort((a, b) => (a.revision ?? a.seq) - (b.revision ?? b.seq))
     }
-    return { latestSeq: nextSeq, events: trimmed, ...getRoomSnapshot(rooms) }
+    return { latestSeq: nextSeq, events: trimmed.map(ev => projectRoom(routes, ev)), ...getRoomSnapshot(rooms) }
   }
 
   return {

@@ -2836,12 +2836,13 @@ dependencies = [
 
 [[package]]
 name = "openvup-dd"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "block2",
  "dd-clipper",
  "dispatch2",
  "flate2",
+ "httpdate",
  "md-5",
  "objc2",
  "objc2-app-kit",

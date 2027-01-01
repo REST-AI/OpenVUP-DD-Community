@@ -175,43 +175,34 @@ for (const scene of scenes) {
       const panel = composer.getByTestId(gift ? 'gift-dock-popover' : 'sc-composer-popover')
       const trigger = panel.getByTestId('commerce-target-trigger')
       await trigger.click()
-      const menu = panel.getByTestId('commerce-target-menu')
+      const menu = panel.getByTestId(gift ? 'gift-room-menu' : 'commerce-target-menu')
       await expect(menu).toBeVisible()
       await capture(page, info, 'namesake-picker')
       await checkWidth(panel)
       // The complete list can scroll vertically. Both namesakes must fit without scrolling sideways.
       expect(await menu.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
       for (const room of rooms.slice(1, 3)) {
-        const option = menu.getByTestId('commerce-target-option-' + room.id)
-        await checkName(option.locator('.commerce-target-opt-name'))
-        const id = option.locator('.commerce-target-opt-id')
-        await expect(id).toHaveText(room.id)
+        const option = menu.getByTestId((gift ? 'gift-room-option-' : 'commerce-target-option-') + room.id)
+        await checkName(option.locator('.gp-room-name'))
+        const id = option.locator('.gp-room-option-id')
+        await expect(id).toHaveText('#' + room.id)
         await fits(id)
       }
-      await menu.getByTestId('commerce-target-option-' + recipient.id).click()
+      await menu.getByTestId((gift ? 'gift-room-option-' : 'commerce-target-option-') + recipient.id).click()
       await expect(menu).toBeHidden()
-      const balance = panel.getByTestId('commerce-balance')
-      if (gift) {
-        const account = panel.getByTestId('commerce-account-name')
-        const id = trigger.locator('.commerce-target-id')
-        await expect(account).toHaveText('小林')
-        await expect(balance).toContainText('1860 电池')
-        await expect(id).toHaveText(recipient.id)
-        await checkName(trigger.locator('.commerce-target-name'))
-        for (const detail of [account, account.locator('span'), trigger, id, balance]) await fits(detail)
-      } else {
-        // SC editorial header displays calligraphic "to" + liver avatar & name only (no room ID clutter)
-        await expect(trigger).not.toContainText(recipient.id)
-        await expect(trigger).toHaveAttribute('title', new RegExp(recipient.id))
-        await expect(balance).toContainText('1,860')
-        await checkName(trigger.locator('.commerce-target-name'))
-        for (const detail of [trigger, balance]) await fits(detail)
-      }
+      const balance = panel.getByTestId(gift ? 'gift-balance' : 'commerce-balance')
+      const id = trigger.locator('.gp-room-id')
+      await expect(balance).toContainText('1,860')
+      await expect(id).toHaveText('#' + recipient.id)
+      await checkName(trigger.locator('.gp-room-name'))
+      for (const detail of [trigger, id, balance]) await fits(detail)
 
       if (gift) {
-        await panel.getByTestId('gift-qty-520').click()
-        await expect(panel.getByTestId('gift-qty-value')).toHaveText('520')
-        await fits(panel.getByTestId('gift-qty-value'))
+        await panel.getByTestId('gift-card-33988').click()
+        await expect(panel.getByTestId('gift-stage')).toBeVisible()
+        const qtyInput = panel.getByTestId('gift-qty-input')
+        await qtyInput.fill('1000')
+        await expect(qtyInput).toHaveValue('1000')
       } else {
         await panel.getByTestId('sc-tier-100').click()
         const draft = panel.getByTestId('sc-textarea')
@@ -221,31 +212,43 @@ for (const scene of scenes) {
         await expect(preview).toHaveText('¥100')
         await fits(preview)
       }
-      const price = gift ? '520 电池（¥52）' : '¥100'
-      const arm = panel.getByTestId(kind + '-arm-btn')
-      if (gift) await expect(arm).toContainText(price)
-      else await expect(arm).toContainText('发送')
+      const price = '¥100'
+      const arm = panel.getByTestId(gift ? 'gift-send-btn' : 'sc-arm-btn')
+      if (gift) {
+        await expect(arm).toContainText('赠送 · ¥100')
+      } else await expect(arm).toContainText('核对发送')
       await expect(arm).toBeEnabled()
       if (short) await arm.scrollIntoViewIfNeeded()
       await capture(page, info, 'price-and-action')
       await checkWidth(panel)
       if (!short) {
         await fits(panel)
-        if (gift) {
-          const account = panel.getByTestId('commerce-account-name')
-          const id = trigger.locator('.commerce-target-id')
-          for (const detail of [account, account.locator('span'), trigger, id, balance]) await fits(detail)
-        } else {
-          for (const detail of [trigger, balance]) await fits(detail)
-        }
+        for (const detail of [trigger, id, balance]) await fits(detail)
       }
+      await expect(panel.locator('.gp-to-mark svg')).toBeInViewport({ ratio: 1 })
       await fits(arm)
       await arm.click()
 
-      const confirm = panel.getByTestId(kind + '-confirm-bar')
-      const commit = panel.getByTestId(kind + '-commit-btn')
-      const cancel = confirm.getByRole('button', { name: gift ? '取消' : '返回' })
-      for (const text of ['小林', '9001', host, recipient.id, '8002', price]) await expect(confirm).toContainText(text)
+      if (gift) {
+        const armed = panel.getByTestId('gift-confirm-armed-btn')
+        await expect(armed).toContainText('再点确认 · ¥100')
+        await expect(trigger).toHaveClass(/is-arming/)
+        await capture(page, info, 'review-before-submit')
+        await checkWidth(panel)
+        if (!short) await fits(panel)
+        await fits(armed)
+        await page.keyboard.press('Escape')
+        await expect(armed).toBeHidden()
+        await expect(arm).toBeVisible()
+        return
+      }
+
+      const confirm = panel.getByTestId('sc-confirm-bar')
+      const commit = panel.getByTestId('sc-commit-btn')
+      await expect(trigger).toHaveClass(/is-arming/)
+      await expect(commit).toBeEnabled()
+      await panel.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)).then(() => undefined))
+      for (const text of ['小林', price, '1,000', '5 分钟', '1,860', '860']) await expect(confirm).toContainText(text)
       if (short) {
         const scrolls = await panel.evaluate(el => el.scrollHeight > el.clientHeight)
         if (scrolls) await expect(panel).toHaveCSS('overflow-y', /auto|scroll/)
@@ -254,13 +257,12 @@ for (const scene of scenes) {
       await capture(page, info, 'review-before-submit')
       await checkWidth(panel)
       if (!short) await fits(panel)
-      for (const detail of (gift ? [confirm, confirm.locator('.commerce-confirm-summary'), cancel, commit] : [confirm, cancel, commit])) {
+      for (const detail of [confirm, commit]) {
         await fits(detail)
       }
-      await expect(commit).toBeEnabled()
       await commit.click({ trial: true })
-      await cancel.click()
-      await expect(confirm).toBeHidden()
+      await page.keyboard.press('Escape')
+      await expect(confirm).toHaveCount(0)
     })
   }
 }

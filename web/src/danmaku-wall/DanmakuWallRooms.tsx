@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from 'solid-js'
 import { Toggle } from '@ui-sdk/solid/toggle'
-import { phaseLabel } from '../live-feed-store.ts'
+import { RoomRetry } from '../RoomRetry.tsx'
+import { connectionSummary, roomLabel } from '../live-feed-store.ts'
 import { createSolidFeedState } from './feed.ts'
 import {
   ordinaryMessageCount,
@@ -11,11 +12,9 @@ import {
 
 export function DanmakuWallStatus(props: DanmakuWallStatusProps) {
   const { feed, states, reconnecting } = createSolidFeedState(() => props.store)
-  const joined = createMemo(() =>
-    props.active
-      ? props.rooms.filter(room => states()[room.id]?.phase === 'joined').length
-      : 0,
-  )
+  const status = createMemo(() => props.active
+    ? connectionSummary(props.rooms.map(room => room.id), states())
+    : `0 / ${props.rooms.length} 路已连接`)
   const heard = createMemo(() =>
     props.rooms.filter(room => !!feed().counts[room.id]).length,
   )
@@ -24,7 +23,7 @@ export function DanmakuWallStatus(props: DanmakuWallStatusProps) {
   return (
     <p data-renderer={WALL_RENDERER}>
       {reconnecting() && props.active ? '正在重连 · ' : ''}
-      {joined()} / {props.rooms.length} 路已连接 · {heard()} 路收到弹幕 · {messageCount()} 条
+      {status()} · {heard()} 路收到弹幕 · {messageCount()} 条
     </p>
   )
 }
@@ -63,10 +62,11 @@ export function DanmakuWallRooms(props: DanmakuWallRoomsProps) {
                   <i style={{ background: color() }} />
                   <span>
                     <strong>{room().name}</strong>
-                    <small>{status() ? phaseLabel[status()!] : '已停止'}</small>
+                    <small>{status() ? roomLabel(states()[room().id]) : '已停止'}</small>
                   </span>
                   <span class="danmaku-count">{count()}</span>
                 </Toggle>
+                <RoomRetry state={props.active ? states()[room().id] : undefined} name={room().name} />
               </li>
             )
           }}

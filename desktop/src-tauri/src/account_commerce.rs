@@ -162,18 +162,27 @@ impl<'a> Connection<'a> {
             .header(REFERER, format!("{ORIGIN_URL}/{}", self.room))
     }
 
-    fn read(&self, path: &str, args: &[(&str, &str)]) -> Result<Value, String> {
+    fn prepare_read(&self, path: &str, args: &[(&str, &str)]) -> Result<RequestBuilder, String> {
         self.check()?;
         let mut req = self.headers(self.client.get(url(LIVE_API, path, args)));
         if self.auth.is_some() {
             req = req.header(COOKIE, self.credentials(path)?.0);
         }
+        Ok(req)
+    }
+
+    fn read(&self, path: &str, args: &[(&str, &str)]) -> Result<Value, String> {
+        let result = Self::send_read(self.prepare_read(path, args)?);
+        self.check()?;
+        result
+    }
+
+    fn send_read(req: RequestBuilder) -> Result<Value, String> {
         let mut body = req
             .send()
             .ok()
             .and_then(|r| json_body(r, 4 * 1024 * 1024))
             .ok_or(NETWORK)?;
-        self.check()?;
         match body["code"].as_i64() {
             Some(0) if body["data"].is_object() => Ok(body["data"].take()),
             Some(-101 | -111 | 3) => Err(LOGIN.into()),
@@ -183,19 +192,16 @@ impl<'a> Connection<'a> {
         }
     }
 
-    fn optional(&self, path: &str, args: &[(&str, &str)]) -> Result<Option<Value>, String> {
-        if self.auth.is_none() {
-            return Ok(None);
-        }
-        match self.read(path, args) {
+    fn optional(result: Result<Value, String>) -> Result<Option<Value>, String> {
+        match result {
             Ok(value) => Ok(Some(value)),
             Err(e) if e == LOGIN || e == STALE => Err(e),
             Err(_) => Ok(None),
         }
     }
 
-    fn wallet(&self) -> Result<Option<Value>, String> {
-        self.optional(
+    fn wallet_request(&self) -> Result<RequestBuilder, String> {
+        self.prepare_read(
             "/xlive/revenue/v1/wallet/myWallet",
             &[
                 ("platform", "pc"),
@@ -256,7 +262,11 @@ impl<'a> Connection<'a> {
                     return Err(STALE.into());
                 }
             }
-            let wallet = self.wallet()?;
+            let wallet = if self.auth.is_some() {
+                Self::optional(self.wallet_request().and_then(Self::send_read))?
+            } else {
+                None
+            };
             catalog::super_chat(
                 self.room,
                 self.uid,
@@ -266,7 +276,7 @@ impl<'a> Connection<'a> {
                 epoch_millis(),
             )?
         } else {
-            let list = self.read(
+            let list = self.prepare_read(
                 "/xlive/web-room/v1/giftPanel/roomGiftList",
                 &[
                     ("room_id", &room),
@@ -278,15 +288,41 @@ impl<'a> Connection<'a> {
                     ("build", "0"),
                 ],
             )?;
-            let bag = self.optional(
-                "/xlive/web-room/v1/gift/bag_list",
-                &[
-                    ("room_id", &room),
-                    ("mobi_app", "web"),
-                    ("t", &epoch_millis().to_string()),
-                ],
-            )?;
-            let wallet = self.wallet()?;
+            // The profile lease stays on its owner thread. Only read-only GETs
+            // with path-specific credentials leave it, after verifying the room.
+            let stock = || {
+                self.prepare_read(
+                    "/xlive/web-room/v1/gift/bag_list",
+                    &[
+                        ("room_id", &room),
+                        ("mobi_app", "web"),
+                        ("t", &epoch_millis().to_string()),
+                    ],
+                )
+            };
+            let (list, bag, wallet) = if self.auth.is_none() {
+                (Self::send_read(list)?, None, None)
+            } else if let Ok(_slot) = GIFT_READS.try_lock() {
+                let bag = stock();
+                let wallet = self.wallet_request();
+                self.check()?;
+                let (items, stock, balance) = gift_reads(
+                    || Self::send_read(list),
+                    || bag.and_then(Self::send_read),
+                    || wallet.and_then(Self::send_read),
+                )?;
+                self.check()?;
+                (items?, Self::optional(stock)?, Self::optional(balance)?)
+            } else {
+                // A concurrent refresh must still take fresh credentials per
+                // request and short-circuit on a failed catalog or lost login.
+                let items = Self::send_read(list)?;
+                self.check()?;
+                let stock = Self::optional(stock().and_then(Self::send_read))?;
+                self.check()?;
+                let balance = Self::optional(self.wallet_request().and_then(Self::send_read))?;
+                (items, stock, balance)
+            };
             catalog::gifts(
                 self.room,
                 self.uid,
@@ -318,6 +354,33 @@ impl<'a> Connection<'a> {
     }
 }
 
+// At most two extra workers, even during a burst of refreshes. Never cache
+// a wallet, stock or price across the review and the pre-dispatch reread.
+static GIFT_READS: Mutex<()> = Mutex::new(());
+
+fn gift_reads<T: Send>(
+    list: impl FnOnce() -> T,
+    bag: impl FnOnce() -> T + Send,
+    wallet: impl FnOnce() -> T + Send,
+) -> Result<(T, T, T), String> {
+    std::thread::scope(|scope| {
+        let stock = std::thread::Builder::new()
+            .spawn_scoped(scope, bag)
+            .map_err(|_| BUSY)?;
+        let balance = std::thread::Builder::new()
+            .spawn_scoped(scope, wallet)
+            .map_err(|_| BUSY)?;
+        let items = list();
+        let stock = stock.join();
+        let balance = balance.join();
+        Ok((
+            items,
+            stock.map_err(|_| NETWORK)?,
+            balance.map_err(|_| NETWORK)?,
+        ))
+    })
+}
+
 // Reads may complete out of order. Keep a bounded set of short-lived quotes;
 // submitting one invalidates its siblings even if the user cancels. Every
 // submission must match a fresh platform read after native confirmation.
@@ -329,23 +392,48 @@ struct Quote {
     revision: u64,
     route: AccountRoute,
     data: Value,
-    approval: Option<ScApproval>,
+    approval: Option<PurchaseApproval>,
 }
 
-// An ordinary tier quote cannot be used to pay. The user-approved quote is
+// An ordinary catalog quote cannot be used to pay. The user-approved quote is
 // redeemable once, for exactly this request and only for the immediate handoff.
-struct ScApproval {
+struct PurchaseApproval {
     at: Instant,
     request: Value,
     account: String,
 }
 
-impl ScApproval {
+impl PurchaseApproval {
     fn allows(&self, request: &Value, account: &str) -> bool {
         self.at.elapsed() < Duration::from_secs(5)
             && self.request == *request
             && self.account == account
     }
+}
+
+// The main-window startup script attaches the matching control only during
+// a trusted activation. A catalog quote by itself is not a submit action.
+static CONTROLS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    json!({
+        "sc-commit-btn": uuid::Uuid::new_v4().simple().to_string(),
+        "gift-send-btn": uuid::Uuid::new_v4().simple().to_string(),
+        "gift-confirm-armed-btn": uuid::Uuid::new_v4().simple().to_string(),
+    })
+});
+
+pub fn workbench_script() -> String {
+    include_str!("desktop-api.js").replace("/*DD_CONTROLS*/{}", &CONTROLS.to_string())
+}
+
+fn inline_allowed(sc: bool, charge_gold: u64, control: Option<&str>) -> bool {
+    let expected = if sc {
+        "sc-commit-btn"
+    } else if charge_gold >= 100_000 {
+        "gift-confirm-armed-btn"
+    } else {
+        "gift-send-btn"
+    };
+    control.is_some() && control == CONTROLS[expected].as_str()
 }
 
 static QUOTES: Mutex<VecDeque<Quote>> = Mutex::new(VecDeque::new());
@@ -504,32 +592,6 @@ impl Journal {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
-fn confirm_gift(app: &AppHandle, summary: &str) -> bool {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    let Some(window) = app.get_webview_window("main") else {
-        return false;
-    };
-    if crate::require_commerce_workbench(&window).is_err() {
-        return false;
-    }
-    app.dialog()
-        .message(summary)
-        .parent(&window)
-        .title("OpenVUP DD · 确认真实消费")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "确认本次消费".into(),
-            "取消".into(),
-        ))
-        .blocking_show()
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn confirm_gift(_: &AppHandle, _: &str) -> bool {
-    false
-}
-
 fn check_offer<'a>(
     quoted: &Value,
     current: &'a Value,
@@ -561,7 +623,8 @@ fn check_offer<'a>(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
-    Gift,
+    ReviewGift,
+    SendGift,
     ReviewSc,
     SendSc,
 }
@@ -572,8 +635,9 @@ fn submit(
     room: &str,
     step: Step,
     payload: &Value,
+    control: Option<&str>,
 ) -> Result<Value, String> {
-    let sc = step != Step::Gift;
+    let sc = matches!(step, Step::ReviewSc | Step::SendSc);
     let _locked = TRANSACTION.try_lock().map_err(|_| BUSY)?;
     let (token, index) = payload["quoteVersion"]
         .as_str()
@@ -627,27 +691,24 @@ fn submit(
         sc,
     );
     if let Some(last) = journal.previous(&payload["clientRequestId"])? {
-        if step == Step::ReviewSc {
+        if matches!(step, Step::ReviewGift | Step::ReviewSc) {
             return Err(BUSY.into());
         }
         return Ok(last);
     }
     match step {
-        Step::Gift => {
-            if !confirm_gift(app, &draft.summary) {
-                return Err("已取消本次消费，没有提交。".into());
-            }
-        }
-        Step::ReviewSc => {
+        Step::ReviewGift | Step::ReviewSc => {
             if quote.approval.is_some() || !cfg!(any(target_os = "macos", windows)) {
                 return Err(STALE.into());
             }
-            let detail = purchase::sc_review(&quote.data, selected, payload, &buyer)?;
+            let detail = purchase::review(sc, &quote.data, selected, payload, &buyer)?;
+            let remaining = TTL.saturating_sub(quote.created.elapsed());
+            let remaining = remaining.min(purchase::stock_validity(selected));
             let approved = crate::sc_review::show(
                 app,
                 payload["clientRequestId"].as_str().ok_or(INVALID)?,
                 detail,
-                TTL.saturating_sub(quote.created.elapsed()),
+                remaining,
             )?;
             if !approved {
                 return Ok(Value::Null);
@@ -663,7 +724,7 @@ fn submit(
                 .ok_or(INVALID)?
                 .remove("reviewTheme");
             request["quoteVersion"] = json!(version);
-            quote.approval = Some(ScApproval {
+            quote.approval = Some(PurchaseApproval {
                 at: Instant::now(),
                 request,
                 account: buyer,
@@ -675,12 +736,12 @@ fn submit(
             quotes.push_back(quote);
             return Ok(json!(version));
         }
-        Step::SendSc => {
-            if !quote
-                .approval
-                .as_ref()
-                .is_some_and(|a| a.allows(payload, &buyer))
-            {
+        Step::SendGift | Step::SendSc => {
+            let allowed = match &quote.approval {
+                Some(approval) => approval.allows(payload, &buyer),
+                None => inline_allowed(sc, draft.charge_gold, control),
+            };
+            if !allowed {
                 return Err(STALE.into());
             }
         }
@@ -710,7 +771,9 @@ fn submit(
     }
     let result = journal.dispatch_once(order.receipt, || {
         conn.check()?;
-        valid()?;
+        if valid()? != buyer || purchase::stock_validity(verified).is_zero() {
+            return Err(STALE.into());
+        }
         Ok(conn
             .client
             .execute(request)
@@ -794,9 +857,23 @@ fn lookup(
     Err("没有找到可核验的同账号原单，请核对 B 站消费记录。".into())
 }
 
-pub fn invoke(app: &AppHandle, op: &str, payload: &Value) -> Result<Value, String> {
-    if op == "cancelSuperChatReview" {
-        crate::sc_review::cancel(payload["clientRequestId"].as_str().ok_or(INVALID)?);
+pub fn invoke(
+    app: &AppHandle,
+    op: &str,
+    payload: &Value,
+    control: Option<&str>,
+) -> Result<Value, String> {
+    if matches!(op, "cancelSuperChatReview" | "cancelGiftReview") {
+        let prefix = if op == "cancelGiftReview" {
+            "gift-"
+        } else {
+            "sc-"
+        };
+        let request = payload["clientRequestId"]
+            .as_str()
+            .filter(|id| id.starts_with(prefix))
+            .ok_or(INVALID)?;
+        crate::sc_review::cancel(request);
         return Ok(Value::Null);
     }
     if op == "help" {
@@ -814,14 +891,15 @@ pub fn invoke(app: &AppHandle, op: &str, payload: &Value) -> Result<Value, Strin
         .ok_or(LOGIN)?;
     match op {
         "gifts" | "tiers" => issue(Connection::connect(app, room, uid)?, op == "tiers"),
-        "reviewSuperChat" => submit(app, uid, room, Step::ReviewSc, payload),
+        "reviewGift" => submit(app, uid, room, Step::ReviewGift, payload, None),
+        "reviewSuperChat" => submit(app, uid, room, Step::ReviewSc, payload, None),
         "sendGift" | "sendSuperChat" => {
             let step = if op == "sendSuperChat" {
                 Step::SendSc
             } else {
-                Step::Gift
+                Step::SendGift
             };
-            let result = submit(app, uid, room, step, payload);
+            let result = submit(app, uid, room, step, payload, control);
             Ok(result.unwrap_or_else(|reason| {
                 json!({
                     "notSubmitted": reason,

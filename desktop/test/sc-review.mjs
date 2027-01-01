@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const read = path => readFileSync(new URL('../src-tauri/' + path, import.meta.url), 'utf8')
 
-test('only the bundled SC review window may answer a payment question', () => {
+test('only the bundled gift and SC review window may answer a payment question', () => {
   const capabilities = JSON.parse(read('tauri.conf.json')).app.security.capabilities
     .map(name => JSON.parse(read('capabilities/' + name + '.json')))
   const reviewers = capabilities.filter(cap => cap.permissions.includes('allow-dd-sc-review'))
@@ -44,12 +44,53 @@ test('the workbench can start and cancel reviews but receives no approval comman
   const bridge = commerce(home)
   assert.ok(Object.isFrozen(bridge))
   assert.deepEqual(Object.keys(bridge).filter(key => /review|approve/i.test(key)).sort(),
-    ['cancelSuperChatReview', 'reviewSuperChat'])
+    ['cancelGiftReview', 'cancelSuperChatReview', 'reviewGift', 'reviewSuperChat'])
   const request = { clientRequestId: 'sc-example', text: '模拟输入', quoteVersion: 'old.0' }
   await bridge.reviewSuperChat(request)
   await bridge.cancelSuperChatReview(request.clientRequestId)
+  const gift = { clientRequestId: 'gift-example', quantity: 3, quoteVersion: 'old.1' }
+  await bridge.reviewGift(gift)
+  await bridge.cancelGiftReview(gift.clientRequestId)
   assert.deepEqual(calls, [
     ['dd_commerce', 'reviewSuperChat', { ...request, reviewTheme: 'light' }],
     ['dd_commerce', 'cancelSuperChatReview', { clientRequestId: 'sc-example' }],
+    ['dd_commerce', 'reviewGift', { ...gift, reviewTheme: 'light' }],
+    ['dd_commerce', 'cancelGiftReview', { clientRequestId: 'gift-example' }],
   ])
+})
+
+test('inline payment only forwards the current trusted control once', async () => {
+  const calls = []
+  let capture
+  const window = {
+    addEventListener(name, fn, capturing) {
+      assert.equal(name, 'click')
+      assert.equal(capturing, true)
+      capture = fn
+    },
+    __TAURI_INTERNALS__: { async invoke(_, args) { calls.push(args.control) } },
+  }
+  window.top = window
+  const controls = { 'gift-send-btn': 'low', 'gift-confirm-armed-btn': 'high', 'sc-commit-btn': 'sc' }
+  const script = read('src/desktop-api.js').replace('/*DD_CONTROLS*/{}', JSON.stringify(controls))
+  runInNewContext(script, { window, document: { hasFocus: () => true }, location: new URL('http://127.0.0.1:5341/') })
+  const bridge = window.openvupDDDesktopAccount.commerce
+  const request = { clientRequestId: 'gift-test', roomId: '1', accountUid: '2' }
+  function activate(testid, isTrusted = true, eventPhase = 3) {
+    capture({ isTrusted, eventPhase, detail: 1, target: { closest: () => ({ dataset: { testid } }) } })
+  }
+  for (const args of [['gift-send-btn', false], ['other'], ['gift-send-btn', true, 0]]) {
+    activate(...args)
+    assert.ok((await bridge.sendGift(request)).notSubmitted)
+  }
+  activate('gift-send-btn')
+  await bridge.sendGift(request)
+  assert.ok((await bridge.sendGift(request)).notSubmitted)
+  activate('gift-confirm-armed-btn')
+  await bridge.sendGift(request)
+  activate('sc-arm-btn')
+  assert.ok((await bridge.sendSuperChat(request)).notSubmitted)
+  activate('sc-commit-btn')
+  await bridge.sendSuperChat(request)
+  assert.deepEqual(calls, ['low', 'high', 'sc'])
 })

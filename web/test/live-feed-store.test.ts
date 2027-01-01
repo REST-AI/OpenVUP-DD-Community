@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { formatGiftText, parseLiveGift } from '../src/live-danmaku.ts'
 import { buildActiveSuperChatStack } from '../src/superchat-stack.ts'
-import { emptyFeed, emptyGiftFeed, LiveFeedStore } from '../src/live-feed-store.ts'
+import { connectionSummary, emptyFeed, emptyGiftFeed, LiveFeedStore } from '../src/live-feed-store.ts'
 
 class MockEventSource extends EventTarget {
   static readonly CONNECTING = 0
@@ -738,4 +738,28 @@ test('gift receipt identities in a quiet room survive a busy neighboring room', 
   const quiet = store.getSnapshot().gifts.byRoom['1001']!
   assert.equal(quiet.total, 1)
   assert.equal(quiet.items[0]?.amountRmb, 123)
+})
+
+test('joined counts reflect the selected rooms, disconnect and account generation', t => {
+  const env = installBrowserEnv(t)
+  const store = env.createStore()
+  const ids = ['1', '2', '3', '4']
+  const summary = () => connectionSummary(ids, store.getSnapshot().states)
+  store.setParams(ids.join(','), 'first')
+  const source = env.sources[0]!
+  for (const id of ['1', '2', '3', '5']) source.emit('room', { roomId: id, phase: 'joined' })
+  source.emit('room', { roomId: '4', phase: 'retrying', limited: true })
+  assert.equal(summary(), '3 / 4 路已连接 · 1 路受限')
+  source.emit('pulse', {})
+  source.emit('room', { roomId: '4', phase: 'joined' })
+  assert.equal(summary(), '4 / 4 路已连接')
+  assert.equal(connectionSummary([...ids, '5'], store.getSnapshot().states), '4 / 5 路已连接 · 1 路连接中')
+  source.onerror!(new Event('error'))
+  assert.deepEqual(store.getSnapshot().states, {})
+  source.onopen!(new Event('open'))
+  source.emit('room', { roomId: '4', phase: 'joined' })
+  assert.equal(summary(), '1 / 4 路已连接 · 3 路连接中')
+  store.setParams(ids.join(','), 'next')
+  source.emit('room', { roomId: '4', phase: 'joined' })
+  assert.deepEqual(store.getSnapshot().states, {})
 })

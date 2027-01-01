@@ -8,7 +8,7 @@ const errors = {
   rejected: 'B 站没有提供房间数据', unavailable: '暂时无法读取房间数据',
 }
 
-export function createAccountRoomApi(send, generation, lifetime) {
+export function createAccountRoomApi(send, generation, lifetime, cooldown) {
   const pending = new Set()
   let batch, scheduled
   function schedule() {
@@ -31,6 +31,12 @@ export function createAccountRoomApi(send, generation, lifetime) {
   function flush() {
     scheduled = undefined
     if (!pending.size || lifetime.aborted) return
+    if (cooldown?.blocked || cooldown?.remaining()) {
+      const reason = cooldown.blocked ? '请先在 B 站核对账号授权' : errors.limited
+      for (const job of pending) job.finish(new UpstreamError(reason, false, !cooldown.blocked))
+      pending.clear()
+      return
+    }
     const groups = new Map()
     // An SC visible at join can expire during a large watch-list refresh.
     const waiting = [...pending]
@@ -87,6 +93,7 @@ export function createAccountRoomApi(send, generation, lifetime) {
     },
     accept(reply) {
       if (!batch || reply.id !== batch.id || reply.generation !== generation) return
+      if (reply.scope === 'identity' || reply.error === 'expired') cooldown?.observe(reply)
       const results = reply.results
       if (Array.isArray(results) && results.length === batch.groups.length) complete(results)
       else complete(undefined, new UpstreamError(errors[reply.error] ?? errors.unavailable, reply.error === 'unavailable', reply.error === 'limited'))

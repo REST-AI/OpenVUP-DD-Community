@@ -1,3 +1,4 @@
+import { connectionSummary } from './live-feed-store.ts'
 import { createViewMotion } from './view-motion.ts'
 import { HandoffNotice } from './DanmakuHandoff.tsx'
 import { createEffect, createMemo, createSignal, Match, onSettled, Show, Switch } from 'solid-js'
@@ -223,12 +224,12 @@ export function DanmakuWall() {
         signal: AbortSignal.timeout(35_000),
       })
       if (!response.ok) throw new Error()
-      const { rooms: channels }: { rooms: LiveRoom[] } = await response.json()
+      const { rooms: channels, aliases }: { rooms: LiveRoom[]; aliases?: Record<string, string> } = await response.json()
       if (requestEpoch !== connectEpoch || (fromInitialQuery && syncedFromMain)) return
       if (!channels.length && !allowFallback) throw new Error()
       const byId = new Map(channels.map(channel => [channel.id, channel]))
       const resolved = allowFallback
-        ? ids.map(id => byId.get(id) ?? { id, name: `直播间 ${id}`, title: '' })
+        ? [...new Set(ids.map(id => aliases?.[id] ?? id))].map(id => byId.get(id) ?? { id, name: `直播间 ${id}`, title: '' })
         : channels
       connect(resolved, startedIdentity)
     } catch {
@@ -337,7 +338,7 @@ export function DanmakuWall() {
             <span class="events-topbar-status" role="status" data-testid="events-status-line">
               {ddEngine.snapshot().reconnecting ? '重连中 · ' : ''}
               {active()
-                ? `${rooms().length} 路已连 · 高能账本 ${ddEngine.snapshot().recentHighValue.length} 条 · 主副屏联动`
+                ? `${connectionSummary(rooms().map(room => room.id), ddEngine.snapshot().states)} · 高能账本 ${ddEngine.snapshot().recentHighValue.length} 条 · 主副屏联动`
                 : '等待主台同步或手动接入'}
             </span>
           </Show>

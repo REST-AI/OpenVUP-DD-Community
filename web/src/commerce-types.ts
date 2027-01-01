@@ -79,6 +79,11 @@ export type GiftOrderReceipt = {
   accountUid: string
   giftId: string
   giftName: string
+  platformGiftId?: string
+  canonicalRoomId?: string
+  anchorUid?: string
+  bagBatchId?: string
+  category?: GiftCategory
   quantity: number
   actualCost: number
   unitLabel: string
@@ -193,6 +198,8 @@ export type PreflightFailure = Pick<SendGiftRequest, 'clientRequestId' | 'accoun
 export type DesktopCommerceBridge = {
   openOfficialOrders?: () => Promise<void>
   getGiftContext?: (roomId: string, accountUid: string) => Promise<GiftContextData>
+  reviewGift?: (req: SendGiftRequest) => Promise<string | null>
+  cancelGiftReview?: (clientRequestId: string) => Promise<void>
   sendGift?: (req: SendGiftRequest) => Promise<GiftOrderReceipt | PreflightFailure>
   queryGiftOrder?: (orderId: string, roomId: string, accountUid: string) => Promise<GiftOrderReceipt>
   getSuperChatConfig?: (roomId: string, accountUid: string) => Promise<SuperChatConfigData>

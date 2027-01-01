@@ -60,61 +60,105 @@ export function playbackTap(room: string) {
   let seq = 0
   let last = -1
   let variant = ''
-  let init: ArrayBuffer | undefined
-  let pending = 0
+  let init: { frag: FragLoadedData['frag']; bytes: ArrayBuffer } | undefined
+  let early: FragLoadedData | undefined
+  type Batch = { id: string; seq: number; body: Blob; count: number }
+  let queued: Batch | undefined
+  let uploading = false
   let blocked = 0
-  let tail = Promise.resolve()
   const ctrl = new AbortController()
+  const mime = { type: 'application/octet-stream' }
+  async function upload(batch: Batch) {
+    uploading = true
+    try {
+      const res = await fetch('/api/dd/dvr/fragment/' + room + '/' + batch.id + '/' + batch.seq, {
+        method: 'POST',
+        body: batch.body,
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(6000)]),
+      })
+      if (!res.ok && batch.id === stream) {
+        stream = ''
+        blocked = Date.now() + (res.status === 503 ? 60_000 : 5000)
+      }
+    } catch {
+      if (batch.id === stream) {
+        stream = ''
+        blocked = Date.now() + 5000
+      }
+    } finally {
+      uploading = false
+      const next = queued
+      queued = undefined
+      if (next && next.id === stream && !ctrl.signal.aborted) void upload(next)
+    }
+  }
+
   function push({ part, frag, payload }: FragLoadedData) {
     if (frag.type !== 'main' || part || frag.encrypted || frag.stats.aborted || !payload.byteLength) return
     if (frag.sn === 'initSegment') {
-      init = payload.byteLength <= 1024 * 1024 ? payload.slice(0) : undefined
+      if (early && early.frag.initSegment !== frag) return
+      init = payload.byteLength <= 1024 * 1024 ? { frag, bytes: payload.slice(0) } : undefined
+      const first = early
+      early = undefined
       stream = ''
+      if (first && init) push(first)
       return
     }
+    early = undefined
     if (!selected.has(room) || Date.now() < blocked || ctrl.signal.aborted) {
       stream = ''
       return
     }
-    if (pending >= 2 || payload.byteLength > 11 * 1024 * 1024) {
+    // MSE can re-fetch a whole dependency chain after a buffer eviction.
+    // Replaying those bytes into FFmpeg would replace the running recorder.
+    const key = frag.level + '-' + frag.cc
+    if (stream && variant === key && frag.sn <= last) return
+    if (payload.byteLength > 11 * 1024 * 1024) {
       stream = ''
       return
     }
-    const key = frag.level + '-' + frag.cc
-    if (stream && variant === key && last === frag.sn) return
+    let header
     if (!stream || variant !== key || last + 1 !== frag.sn) {
+      // The init and first media requests run in parallel. A media-first
+      // response must survive transfer to the HLS worker until its own
+      // init arrives. Never prefix it with a previous rendition's header.
+      const map = frag.initSegment
+      if (map) {
+        header = map === init?.frag ? init.bytes : map.data
+        if (!header?.byteLength || header.byteLength > 1024 * 1024) {
+          stream = ''
+          queued = undefined
+          if (!header) early = { frag, part, payload: payload.slice(0), networkDetails: null }
+          return
+        }
+      }
       stream = crypto.randomUUID().replaceAll('-', '')
       variant = key
       seq = 0
     }
     last = frag.sn
-    const header = frag.initSegment && seq === 0 ? (frag.initSegment.data ?? init) : undefined
-    const body = new Blob(header ? [header, payload] : [payload], { type: 'application/octet-stream' })
-    const id = stream
-    const path = '/api/dd/dvr/fragment/' + room + '/' + id + '/' + seq++
-    pending++
-    tail = tail
-      .then(async () => {
-        if (id !== stream || ctrl.signal.aborted) return
-        const res = await fetch(path, {
-          method: 'POST',
-          body,
-          signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(6000)]),
-        })
-        if (!res.ok && id === stream) {
-          stream = ''
-          blocked = Date.now() + (res.status === 503 ? 60_000 : 5000)
-        }
-      })
-      .catch(() => {
-        if (id === stream) {
-          stream = ''
-          blocked = Date.now() + 5000
-        }
-      })
-      .finally(() => {
-        pending--
-      })
+    // Keep one POST in flight and one queued. The pipe consumes a byte
+    // stream, so consecutive startup fragments can share the queued POST.
+    // Bound both bytes (gateway limit) and the number of Blob parts.
+    if (queued?.id === stream) {
+      if (queued.count >= 12 || queued.body.size + payload.byteLength > 12 * 1024 * 1024) {
+        stream = ''
+        return
+      }
+      queued.body = new Blob([queued.body, payload], mime)
+      queued.count++
+      return
+    }
+    const body = new Blob(header ? [header, payload] : [payload], mime)
+    const batch = { id: stream, seq: seq++, body, count: 1 }
+    if (uploading) queued = batch
+    else void upload(batch)
   }
-  return { push, close: () => ctrl.abort() }
+  function close() {
+    ctrl.abort()
+    early = undefined
+    queued = undefined
+    init = undefined
+  }
+  return { push, close }
 }

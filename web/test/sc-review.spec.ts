@@ -79,3 +79,35 @@ for (const theme of ['dark', 'light', 'black']) {
     }
   })
 }
+
+test('the desktop bridge consumes a trusted inline activation once and blocks script clicks', async ({ page }) => {
+  const source = readFileSync(new URL('../../desktop/src-tauri/src/desktop-api.js', import.meta.url), 'utf8')
+  const controls = { 'gift-send-btn': 'low', 'gift-confirm-armed-btn': 'high', 'sc-commit-btn': 'sc' }
+  await page.route('http://127.0.0.1:5341/', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<button data-testid="gift-send-btn">送</button><button data-testid="gift-confirm-armed-btn">确认赠送</button><button data-testid="sc-commit-btn"><span>确认支付</span></button>',
+  }))
+  await page.goto('http://127.0.0.1:5341/')
+  await page.addScriptTag({ content: source.replace('/*DD_CONTROLS*/{}', JSON.stringify(controls)) })
+  await page.evaluate(() => {
+    const fixture = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (op: string, args: { control: string }) => Promise<void> }
+      openvupDDDesktopAccount: { commerce: Record<string, (payload: unknown) => Promise<unknown>> }
+    }
+    fixture.__TAURI_INTERNALS__ = {
+      async invoke(_, args) { sessionStorage.setItem('actions', (sessionStorage.getItem('actions') || '') + args.control) },
+    }
+    document.addEventListener('click', event => {
+      const button = (event.target as Element).closest('button')!
+      const send = fixture.openvupDDDesktopAccount.commerce[button.dataset.testid === 'sc-commit-btn' ? 'sendSuperChat' : 'sendGift']
+      void send({})
+      void send({})
+    })
+    document.querySelector('button')!.click()
+  })
+  expect(await page.evaluate(() => sessionStorage.getItem('actions'))).toBeNull()
+  await page.getByTestId('gift-send-btn').click()
+  await page.getByTestId('gift-confirm-armed-btn').click()
+  await page.locator('button span').click()
+  expect(await page.evaluate(() => sessionStorage.getItem('actions'))).toBe('lowhighsc')
+})

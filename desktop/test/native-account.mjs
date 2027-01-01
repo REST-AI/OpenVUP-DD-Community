@@ -54,6 +54,9 @@ await mkdir(crate, {recursive:true, mode:0o700})
 for (const entry of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'capabilities', 'fallback', 'icons', 'src', 'tauri.macos.conf.json']) {
   await cp(join(source, entry), join(crate, entry), {recursive:true})
 }
+// build.rs embeds this allowlist at compile time on every host.
+await mkdir(join(crate, 'nsis'))
+await copyFile(join(source, 'nsis', 'assets.sha256'), join(crate, 'nsis', 'assets.sha256'))
 // This synthetic account fixture must never check for or install a public DD build.
 await writeFile(join(crate, 'updater.pub'), '')
 for (const entry of ['Cargo.toml', 'src']) {
@@ -153,7 +156,7 @@ await edit('src/account.rs', text => {
     'const REFRESH_INTERVAL: Duration = Duration::from_secs(1);') + `
 pub fn fixture_ticket(app: &AppHandle) -> Value {
     let generation = state(app).lock().unwrap().generation;
-    room_ticket(app, "101", generation, &std::sync::atomic::AtomicBool::new(false))
+    room_ticket(1, app, "101", generation, &std::sync::atomic::AtomicBool::new(false))
 }
 `
 })
@@ -516,6 +519,21 @@ try {
   await drive('select-90099102')
   await until('switch back without transferring send authorization', state =>
     secondComplete(state) && !state.report.state.sendAuthorized && state.report.picker?.ok)
+  // Each switch must check the selected profile, then verify it around the
+  // followings read. No extra refresh, and no inherited grant from the old UID.
+  for (const uid of ['90099101', '90099102', '90099101', '90099102']) {
+    const before = await request('/__state')
+    const operation = 'select-' + uid
+    await drive(operation)
+    const switched = await until('fresh followings after ' + operation, state =>
+      state.report?.picker?.operation === operation && state.report.picker.ok
+      && (uid === '90099101' ? complete(state) : secondComplete(state)))
+    assert.equal(switched.report.state.sendAuthorized, uid === '90099101')
+    assert.equal(switched.navigationReads, before.navigationReads + 3)
+    assert.equal(switched.followingRequests.length, before.followingRequests.length + 2)
+    assert.equal(switched.posts.length, 0)
+  }
+  console.log('PASS repeated profile switches verify identity around each fresh followings read')
   await close()
   await boot()
   await until('restart restores selected second profile', secondComplete)

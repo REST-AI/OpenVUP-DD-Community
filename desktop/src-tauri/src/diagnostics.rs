@@ -39,6 +39,7 @@ impl Entry {
 #[serde(tag = "type", content = "entry")]
 enum Message {
     Record(Entry),
+    Room(Entry),
     Incident(Entry),
     ExitExpected(bool),
     Stop,
@@ -78,6 +79,48 @@ fn send(message: Message) {
 
 pub fn record(event: &'static str, data: Value) {
     send(Message::Record(Entry::new(event, data)));
+}
+
+pub fn safe_code_scalar(value: &Value) -> bool {
+    value.is_number()
+        || value.is_boolean()
+        || value.as_str().is_some_and(|s| {
+            let digits = s.strip_prefix('-').unwrap_or(s);
+            (1..=16).contains(&digits.len()) && digits.bytes().all(|c| c.is_ascii_digit())
+        })
+}
+
+pub fn room(event: &'static str, data: Value) {
+    send(Message::Room(Entry::new(event, data)));
+}
+
+// Separate from crash snapshots: keep the lead-up and recovery even on clean
+// shutdown. The single helper owns rotation and never follows a file symlink.
+const ROOM_BYTES: u64 = 256 * 1024;
+fn append_room(directory: &Path, entry: &Entry) -> io::Result<()> {
+    crate::local_data(directory)?;
+    let path = directory.join("room-current.jsonl");
+    let mut line = serde_json::to_vec(entry)?;
+    line.push(b'\n');
+    if line.len() as u64 > ROOM_BYTES {
+        return Err(io::Error::other("oversize room trace"));
+    }
+    if let Ok(meta) = path.symlink_metadata() {
+        if !meta.is_file() {
+            return Err(io::Error::other("invalid room trace"));
+        }
+        if meta.len() + line.len() as u64 > ROOM_BYTES {
+            fs::rename(&path, directory.join("room-previous.jsonl"))?;
+        }
+    }
+    let mut options = OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(&line)
 }
 
 pub fn incident(event: &'static str, data: Value) {
@@ -142,6 +185,9 @@ pub fn listen(directory: &Path, input: impl BufRead) -> io::Result<()> {
         // A hard exit may leave an incomplete final pipe frame.
         match serde_json::from_str::<Message>(&line) {
             Ok(Message::Record(entry)) => push(&mut buffer, entry),
+            Ok(Message::Room(entry)) => {
+                let _ = append_room(directory, &entry);
+            }
             Ok(Message::Incident(entry)) => {
                 push(&mut buffer, entry);
                 // Keep observing if this incident could not be saved (e.g. a full disk).
@@ -237,6 +283,49 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn room_trace_is_bounded_persistent_and_separate_from_incidents() {
+        for invalid in [
+            json!("secret"),
+            json!({"key":"private"}),
+            json!("12345678901234567"),
+            json!(null),
+        ] {
+            assert!(!safe_code_scalar(&invalid));
+        }
+        for valid in [json!(0), json!(true), json!("-352"), json!(1.5)] {
+            assert!(safe_code_scalar(&valid));
+        }
+        let dir = run(&[
+            Message::Room(Entry::new("room.socket", json!(0))),
+            Message::Stop,
+        ]);
+        assert!(dir.join("room-current.jsonl").is_file());
+        for i in 0..150 {
+            append_room(
+                &dir,
+                &Entry::new("room.attempt", json!({"id":i,"padding":"0".repeat(4096)})),
+            )
+            .unwrap();
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let mut last = None;
+        for name in ["room-previous.jsonl", "room-current.jsonl"] {
+            let data = fs::read_to_string(dir.join(name)).unwrap();
+            assert!(data.len() as u64 <= ROOM_BYTES);
+            for line in data.lines() {
+                let entry: Entry = serde_json::from_str(line).unwrap();
+                let id = entry.data["id"].as_u64().unwrap();
+                if let Some(previous) = last {
+                    assert_eq!(id, previous + 1);
+                }
+                last = Some(id);
+            }
+        }
+        assert_eq!(last, Some(149));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

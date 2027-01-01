@@ -36,6 +36,13 @@ enum Request {
         rooms: usize,
         event: String,
         code: Option<i64>,
+        id: Option<u64>,
+        detail: Option<String>,
+        scalar: Option<Value>,
+        #[serde(rename = "delayMs")]
+        delay_ms: Option<u64>,
+        #[serde(rename = "elapsedMs")]
+        elapsed_ms: Option<u64>,
     },
     ClearViews,
 }
@@ -80,7 +87,8 @@ pub fn listen(
                         room,
                         generation,
                     } => {
-                        let mut value = account::room_ticket(&app, &room, generation, &canceled);
+                        let mut value =
+                            account::room_ticket(id, &app, &room, generation, &canceled);
                         value["type"] = json!("binding");
                         value["room"] = json!(room);
                         (id, generation, value)
@@ -90,7 +98,8 @@ pub fn listen(
                         generation,
                         urls,
                     } => {
-                        let mut value = account::room_queries(&app, &urls, generation, &canceled);
+                        let mut value =
+                            account::room_queries(id, &app, &urls, generation, &canceled);
                         value["type"] = json!("roomData");
                         (id, generation, value)
                     }
@@ -183,13 +192,57 @@ pub fn listen(
                 rooms,
                 event,
                 code,
+                id,
+                detail,
+                scalar,
+                delay_ms,
+                elapsed_ms,
             }) if (1..=12).contains(&room.len())
                 && room.bytes().all(|v| v.is_ascii_digit())
-                && matches!(event.as_str(), "join" | "login-notice" | "close") =>
+                && matches!(
+                    event.as_str(),
+                    "join"
+                        | "login-notice"
+                        | "close"
+                        | "unknown"
+                        | "auth"
+                        | "request"
+                        | "decision"
+                        | "manual"
+                        | "reuse"
+                        | "release"
+                        | "failure"
+                        | "ticket"
+                ) =>
             {
-                crate::diagnostics::record(
+                let detail = detail.filter(|d| {
+                    matches!(
+                        d.as_str(),
+                        "initial"
+                            | "renew"
+                            | "backoff"
+                            | "manual"
+                            | "stop"
+                            | "invalid-type"
+                            | "missing"
+                            | "null"
+                            | "invalid-json"
+                            | "no-ack"
+                            | "socket-error"
+                            | "expired"
+                            | "denied"
+                            | "challenge"
+                            | "room-denied"
+                            | "limited"
+                            | "unavailable"
+                            | "unknown"
+                    )
+                });
+                let scalar = scalar.filter(crate::diagnostics::safe_code_scalar);
+                crate::diagnostics::room(
                     "room.socket",
-                    json!({"room":room,"generation":generation,"rooms":rooms,"event":event,"code":code}),
+                    json!({"room":room,"generation":generation,"rooms":rooms,"event":event,"code":code,
+                           "id":id,"detail":detail,"delayMs":delay_ms,"elapsedMs":elapsed_ms,"scalar":scalar}),
                 );
             }
             Ok(Request::ClearViews) => {
