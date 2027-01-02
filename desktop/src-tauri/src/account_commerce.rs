@@ -459,14 +459,15 @@ fn issue(conn: Connection, sc: bool) -> Result<Value, String> {
         data["canonicalRoomId"].as_str().ok_or(STALE)?,
         sc,
     );
-    if let Some(mut last) = journal.load()?.filter(unresolved) {
+    let last = journal.load()?;
+    if let Some(last) = last.as_ref().filter(|r| unresolved(r)) {
         if last["roomId"] != conn.room {
             data["sendDisabledReason"] = json!(format!(
                 "有待核对的原单，请在原房号 {} 查看。",
                 last["roomId"].as_str().unwrap_or_default()
             ));
         } else {
-            data["pendingOrder"] = last.take();
+            data["pendingOrder"] = last.clone();
         }
         return Ok(data);
     }
@@ -482,6 +483,11 @@ fn issue(conn: Connection, sc: bool) -> Result<Value, String> {
         .enumerate()
     {
         item["quoteVersion"] = json!(format!("{token}.{index}"));
+    }
+    if let Some(previous) =
+        last.filter(|r| sc && r["roomId"] == conn.room && receipt::delivered_during_review(r))
+    {
+        visible["lastDisplayedOrder"] = previous;
     }
     conn.check()?;
     let mut quotes = QUOTES.lock().map_err(|_| BUSY)?;
@@ -511,7 +517,7 @@ fn unresolved(r: &Value) -> bool {
     matches!(
         r["status"].as_str(),
         Some("uncertain" | "auditing" | "broadcast_delayed")
-    )
+    ) && !receipt::delivered_during_review(r)
 }
 
 impl Journal {
@@ -781,12 +787,14 @@ fn submit(
             .and_then(|r| json_body(r, 256 * 1024)))
     })?;
     if sc && result["status"] == "auditing" {
-        return Ok(check_message(&conn, &journal, result));
+        let checked = check_message(&conn, result);
+        let _ = journal.save(&checked);
+        return Ok(checked);
     }
     Ok(result)
 }
 
-fn check_message(conn: &Connection, journal: &Journal, original: Value) -> Value {
+fn check_message(conn: &Connection, original: Value) -> Value {
     let Some(id) = original["orderId"]
         .as_str()
         .filter(|v| !v.is_empty() && original["clientRequestId"] != *v)
@@ -796,9 +804,7 @@ fn check_message(conn: &Connection, journal: &Journal, original: Value) -> Value
     let Ok(data) = conn.read("/av/v1/SuperChat/getMessage", &[("order_id", id)]) else {
         return original;
     };
-    let result = receipt::checked(original, &data, epoch_millis());
-    let _ = journal.save(&result);
-    result
+    receipt::checked(original, &data, epoch_millis())
 }
 
 fn lookup(
@@ -808,8 +814,8 @@ fn lookup(
     sc: bool,
     request: &Value,
 ) -> Result<Value, String> {
-    let _locked = TRANSACTION.try_lock().map_err(|_| BUSY)?;
     let conn = Connection::connect(app, room, uid)?;
+    let locked = TRANSACTION.try_lock().map_err(|_| BUSY)?;
     let id = request["orderId"]
         .as_str()
         .filter(|v| !v.is_empty())
@@ -848,7 +854,19 @@ fn lookup(
                 Some("rejected" | "revise_required")
             )
         {
-            return Ok(check_message(&conn, &journal, result));
+            // A slow read must not block a new purchase. Only persist a reply
+            // if no other check or submission has replaced its exact input.
+            drop(locked);
+            let checked = check_message(&conn, result.clone());
+            let _guard = TRANSACTION.try_lock().map_err(|_| BUSY)?;
+            conn.check()?;
+            if journal.load()?.as_ref() != Some(&result) {
+                return Err(STALE.into());
+            }
+            if checked != result {
+                journal.save(&checked)?;
+            }
+            return Ok(checked);
         }
         // There is no verified gift lookup by a local request ID. Never
         // approximate a match using balance changes or another viewer's event.

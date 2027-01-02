@@ -639,3 +639,40 @@ test('a different batch, gift or recipient cannot unlock a pending gift receipt'
   await orders.run('demo', 'query', original, async () => confirmed)
   assert.equal(status, 'confirmed')
 })
+
+test('#183 legacy delivery is queryable without blocking a fresh order, unknown and undelivered orders remain locked', async t => {
+  const storage = installJournal(t)
+  const original = pendingSc()
+  const paid: SuperChatOrderReceipt = {
+    ...original, orderId: 'SC-42', messageId: '92', status: 'auditing', stages: buildSuperChatStages('auditing', '¥30'),
+  }
+  const key = 'openvup-dd:commerce-pending:v2:' + JSON.stringify(['bridge', 'superchat', 'uid', '101'])
+  for (const state of ['active', 'done'] as const) {
+    storage.clear()
+    const shown = structuredClone(paid)
+    shown.stages.display.state = state
+    storage.set(key, JSON.stringify(shown))
+    const orders = new CommerceOrders<SuperChatOrderReceipt>('superchat')
+    orders.restore('bridge', shown)
+    const results: string[] = []
+    orders.watch('bridge', 'uid', '101', (r, busy) => { if (!busy) results.push(r?.status ?? 'empty') })
+    await orders.run('bridge', 'query', shown, async () => ({ ...shown, messageId: '93', status: 'recalled' }))
+    assert.deepEqual(results, ['empty', 'auditing'])
+    let posts = 0
+    await orders.run('bridge', 'submit', original, async () => { posts++; return null })
+    await orders.run('bridge', 'submit', original, async () => { posts++; return null })
+    assert.equal(posts, 1)
+    assert.deepEqual(JSON.parse(storage.get(key)!), original)
+  }
+  for (const unsafe of [paid, { ...paid, orderId: paid.clientRequestId }, { ...paid, status: 'uncertain' as const }]) {
+    const entry = structuredClone(unsafe)
+    if (unsafe !== paid) entry.stages.display.state = 'done'
+    storage.set(key, JSON.stringify(entry))
+    let called = false
+    await new CommerceOrders<SuperChatOrderReceipt>('superchat').run('bridge', 'submit', original, async () => {
+      called = true
+      return null
+    })
+    assert.equal(called, false)
+  }
+})

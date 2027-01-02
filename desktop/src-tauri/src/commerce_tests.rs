@@ -385,3 +385,43 @@ fn gift_reads_overlap_and_optional_auth_errors_block_the_quote() {
     assert!(Connection::optional(Err(LOGIN.into())).is_err());
     assert_eq!(Connection::optional(Err(NETWORK.into())), Ok(None));
 }
+
+#[test]
+fn post_display_review_releases_only_delivered_sc_and_preserves_original_request() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let journal = || Journal {
+        root: root.join("101"),
+        key: "sc-99".into(),
+    };
+    let old = json!({
+        "clientRequestId":"sc-original","orderId":"1234567","accountUid":"101",
+        "roomId":"99","canonicalRoomId":"99","status":"auditing","messageId":"93",
+        "stages":{"submit":{"state":"done"},"charge":{"state":"done"},
+                  "audit":{"state":"warn"},"display":{"state":"active"}}
+    });
+    for state in ["active", "done"] {
+        let mut record = old.clone();
+        record["stages"]["display"]["state"] = json!(state);
+        journal().save(&record).unwrap();
+        assert_eq!(
+            journal().previous(&json!("sc-original")).unwrap(),
+            Some(record)
+        );
+        assert_eq!(journal().previous(&json!("sc-next")).unwrap(), None);
+    }
+    for (path, value) in [
+        ("/status", "uncertain"),
+        ("/orderId", "sc-original"),
+        ("/orderId", ""),
+        ("/stages/submit/state", "pending"),
+        ("/stages/charge/state", "warn"),
+        ("/stages/display/state", "pending"),
+        ("/stages/audit/state", "error"),
+    ] {
+        let mut record = old.clone();
+        *record.pointer_mut(path).unwrap() = json!(value);
+        journal().save(&record).unwrap();
+        assert_eq!(journal().previous(&json!("sc-next")).unwrap_err(), BUSY);
+    }
+    fs::remove_dir_all(root).unwrap();
+}

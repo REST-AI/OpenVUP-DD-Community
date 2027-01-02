@@ -1,3 +1,4 @@
+import { observedReceipt } from './sc-public-receipt.ts'
 import { createPanelContent } from './panel-presence.ts'
 import type { OwnReceipt } from './danmaku-entry.ts'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
@@ -58,6 +59,7 @@ export function LiveOverlay(props: {
   const key = createMemo(() => [...props.labels.keys()].sort().join(','))
   const flowInstanceKey = createMemo(() => `k:${key()}`)
   const snapshot = useLiveFeed(key, () => props.identity)
+  createEffect(() => observedReceipt(snapshot().superChats), match => { match?.onObserved() })
   createEffect(() => snapshot().feed, feed => props.onUidFeed?.(feed))
   createEffect(() => props.onUidFeed, observe => () => observe?.(emptyFeed))
   const groupScope = createMemo(() => props.collaborationRoomIds && [...props.collaborationRoomIds].sort().join(','))

@@ -1127,3 +1127,99 @@ test('#112 reduced motion and a remounted public card complete once', async ({ p
   await expect(mark).toHaveCount(0)
   expect(await page.evaluate(() => sessionStorage.getItem('count'))).toBe('1')
 })
+
+async function sendPostReviewSc(page: Page, mode: 'ended' | 'pending' | 'active') {
+  await installScDirectBridge(page)
+  const composer = await openComposerWithRooms(page)
+  await page.evaluate(mode => {
+    const bridge = window.openvupDDDesktopCommerce!
+    const send = bridge.sendSuperChat!
+    bridge.sendSuperChat = async req => {
+      const r = await send(req)
+      if ('notSubmitted' in r) throw Error('missing receipt')
+      r.status = 'auditing'
+      r.durationLabel = '5s'
+      r.stages.audit = { state: 'warn', label: '先展示后审核' }
+      r.stages.display.state = mode === 'ended' ? 'done' : mode
+      sessionStorage.setItem('saved-sc', JSON.stringify(r))
+      return r
+    }
+    bridge.querySuperChatOrder = async (id, room, uid) => {
+      const order = JSON.parse(sessionStorage.getItem('saved-sc')!)
+      if (order.orderId !== id || order.roomId !== room || order.accountUid !== uid) throw Error('wrong order')
+      sessionStorage.setItem('queries', String(Number(sessionStorage.getItem('queries')) + 1))
+      order.stages.display.state = 'done'
+      return order
+    }
+  }, mode)
+  await composer.getByTestId('open-sc-composer').click()
+  const sc = composer.getByTestId('sc-composer-popover')
+  await sc.getByTestId('sc-textarea').fill('短时留言')
+  await sc.getByTestId('sc-tier-2').click()
+  await sc.getByTestId('sc-arm-btn').click()
+  await sc.getByTestId('sc-commit-btn').click()
+  await expect(sc.getByTestId('sc-lifecycle-box')).toHaveAttribute('data-sc-status', 'submitting')
+  return sc
+}
+
+test('#183 expired five-second broadcast before receipt still lands, without claiming approval or creating a card', async ({ page }) => {
+  const sc = await sendPostReviewSc(page, 'ended')
+  await page.evaluate(() => {
+    const { accountUid, text, roomId, amount } = JSON.parse(sessionStorage.getItem('sent')!)
+    const { scFeed } = window as unknown as { scFeed: EventSource }
+    scFeed.dispatchEvent(new MessageEvent('superchat', { data: JSON.stringify({
+      id: `sc:${roomId}:921`, roomId, senderUid: accountUid, sender: '小林', amount, text,
+      occurredAt: Date.now() - 6000, durationSec: 5,
+    }) }))
+    window.dispatchEvent(new Event('receipt'))
+  })
+  await expect(sc.getByTestId('sc-sent-whisper')).toContainText('¥2 已公开上屏，审核待定')
+  await expect(page.locator('.sc-public-mark')).toHaveCount(0)
+  await sc.getByTestId('sc-sent-whisper').click()
+  await expect(sc.locator('blockquote')).toHaveText('短时留言')
+  await sc.getByTestId('sc-receipt-dismiss').click()
+  await expect(sc.getByTestId('sc-textarea')).toHaveValue('')
+  await sc.getByTestId('sc-textarea').fill('第二条')
+  await sc.getByTestId('sc-arm-btn').click()
+  await expect(sc.getByTestId('sc-commit-btn')).toBeEnabled()
+  expect(await page.evaluate(() => sessionStorage.getItem('count'))).toBe('1')
+})
+
+test('#183 active post-review receives a public badge and returns to editing, only the original order is read', async ({ page }) => {
+  const sc = await sendPostReviewSc(page, 'active')
+  await page.evaluate(() => window.dispatchEvent(new Event('receipt')))
+  await expect(sc.getByTestId('sc-receipt-dismiss')).toBeEnabled()
+  await publicSc(page, '921')
+  await expect(page.locator('.sc-public-mark')).toBeVisible()
+  await expect(sc.getByTestId('sc-sent-whisper')).toContainText('已公开上屏，审核待定')
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('queries'))).toBe('1')
+  await expect(sc.getByTestId('sc-textarea')).toBeEditable()
+  expect(await page.evaluate(() => sessionStorage.getItem('count'))).toBe('1')
+})
+
+test('#183 paid pending order is checked automatically, wrong message cannot assert public delivery', async ({ page }) => {
+  const sc = await sendPostReviewSc(page, 'pending')
+  await page.evaluate(() => window.dispatchEvent(new Event('receipt')))
+  await expect(sc.getByTestId('sc-textarea')).not.toBeEditable()
+  await publicSc(page, '920')
+  await expect(sc.getByTestId('sc-receipt-dismiss')).toBeEnabled()
+  await sc.locator('.sc-pay-order-pill').click()
+  await expect(sc.getByTestId('sc-sent-whisper')).toHaveCount(0)
+  await expect(page.locator('.sc-public-mark')).toHaveCount(0)
+  await expect(sc.locator('blockquote')).toHaveText('短时留言')
+  await sc.getByTestId('sc-receipt-dismiss').click()
+  await expect(sc.getByTestId('sc-textarea')).toHaveValue('')
+  expect(await page.evaluate(() => [sessionStorage.getItem('queries'), sessionStorage.getItem('count')])).toEqual(['1', '1'])
+})
+
+test('#183 checking the displayed order cannot clear an identical new draft', async ({ page }) => {
+  const sc = await sendPostReviewSc(page, 'ended')
+  await page.evaluate(() => window.dispatchEvent(new Event('receipt')))
+  await expect(sc.getByTestId('sc-receipt-dismiss')).toBeEnabled()
+  await expect(sc.getByTestId('sc-textarea')).toHaveValue('')
+  await sc.getByTestId('sc-textarea').fill('短时留言')
+  await sc.getByTestId('sc-query-order-btn').click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('queries'))).toBe('1')
+  await sc.getByTestId('sc-receipt-dismiss').click()
+  await expect(sc.getByTestId('sc-textarea')).toHaveValue('短时留言')
+})

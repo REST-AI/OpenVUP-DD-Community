@@ -233,6 +233,22 @@ pub(super) fn submitted(mut original: Value, envelope: &Value) -> Value {
     result(original, "auditing", message)
 }
 
+// Older releases persisted post-display reviews as "auditing". Delivery and
+// payment can be final even when the platform never returns an audit verdict.
+pub(super) fn delivered_during_review(r: &Value) -> bool {
+    r.get("giftId").is_none()
+        && r["status"] == "auditing"
+        && id(&r["orderId"]).is_some()
+        && r["orderId"] != r["clientRequestId"]
+        && r["stages"]["submit"]["state"] == "done"
+        && r["stages"]["charge"]["state"] == "done"
+        && r["stages"]["audit"]["state"] == "warn"
+        && matches!(
+            r["stages"]["display"]["state"].as_str(),
+            Some("active" | "done")
+        )
+}
+
 fn matches_message(receipt: &Value, data: &Value) -> bool {
     if id(&receipt["orderId"]).is_none()
         || receipt["orderId"] == receipt["clientRequestId"]
@@ -280,6 +296,9 @@ pub(super) fn checked(mut original: Value, data: &Value, now: u64) -> Value {
     }
     if let Some(message) = id(&data["id"]) {
         original["messageId"] = json!(message);
+    }
+    if original.get("firstCheckedAt").is_none() {
+        original["firstCheckedAt"] = original["updatedAt"].clone();
     }
     original["updatedAt"] = json!(now);
     // A message lookup can establish delivery, never a new charge or a refund.
@@ -330,7 +349,8 @@ pub(super) fn checked(mut original: Value, data: &Value, now: u64) -> Value {
         .as_u64()
         .is_some_and(|end| end > 0 && end <= now / 1000)
         || stages["display"]["state"] == "done";
-    if !ended
+    if !displayed
+        && !ended
         && data["start_time"]
             .as_u64()
             .is_some_and(|start| start > now / 1000)
@@ -494,6 +514,16 @@ mod tests {
             assert_eq!(removed["officialCheckUrl"], pending()["officialCheckUrl"]);
             assert_eq!(checked(removed.clone(), &message(2), 7000), removed);
         }
+    }
+
+    #[test]
+    fn a_delayed_start_time_cannot_relock_a_delivered_order() {
+        let shown = checked(paid(5), &message(0), 5_000);
+        let mut later = message(0);
+        later["start_time"] = json!(9);
+        let checked_again = checked(shown, &later, 6_000);
+        assert!(delivered_during_review(&checked_again));
+        assert_eq!(checked_again["stages"]["display"]["state"], "active");
     }
 
     #[test]

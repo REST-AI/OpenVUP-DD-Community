@@ -1,3 +1,4 @@
+import { deliveredDuringReview } from './commerce-orders.ts'
 import { createSignal } from 'solid-js'
 import type { SuperChatOrderReceipt } from './commerce-types.ts'
 import type { SuperChat } from './live-danmaku.ts'
@@ -14,15 +15,19 @@ type Marker = {
   visual: 'base' | 'mid' | 'high'
   origin: HTMLElement
   animated: boolean
+  onObserved: () => void
   onLanded?: () => void
 }
 const [marker, setMarker] = createSignal<Marker>()
 
 export function displayedMessageId(order: SuperChatOrderReceipt | null) {
-  if (order?.status !== 'displaying' || !order.messageId || !/^[1-9]\d*$/.test(order.messageId)
+  if (!order || !order.messageId || !/^[1-9]\d*$/.test(order.messageId)
     || order.orderId === order.clientRequestId || order.stages.submit.state !== 'done'
-    || order.stages.charge.state !== 'done' || order.stages.audit.state !== 'done'
-    || order.stages.display.state !== 'active') return
+    || order.stages.charge.state !== 'done') return
+  const approved = order.stages.audit.state === 'done'
+    && ((order.status === 'displaying' && order.stages.display.state === 'active')
+      || (order.status === 'display_ended' && order.stages.display.state === 'done'))
+  if (!approved && !deliveredDuringReview(order)) return
   return `sc:${order.roomId}:${order.messageId}`
 }
 
@@ -31,6 +36,7 @@ export function markOpenReceipt(
   order: SuperChatOrderReceipt,
   origin: HTMLElement,
   sender: string,
+  onObserved: () => void,
   onLanded?: () => void,
 ) {
   const visual: Marker['visual'] = order.amount >= 1000 ? 'high' : order.amount >= 100 ? 'mid' : 'base'
@@ -44,6 +50,7 @@ export function markOpenReceipt(
     visual,
     origin,
     animated: false,
+    onObserved,
     onLanded,
   }
   setMarker(next)
@@ -54,6 +61,12 @@ export function matchingReceipt(message: SuperChat) {
   const current = marker()
   if (current && current.id === message.id && current.roomId === message.roomId
     && current.uid === message.senderUid && current.amount === message.amount) return current
+}
+
+// Match retained history too. A short card can expire or leave the collapsed
+// stack before the native getMessage reply arrives.
+export function observedReceipt(messages: readonly SuperChat[]) {
+  if (marker() && messages.some(message => matchingReceipt(message))) return marker()
 }
 
 export function animateReceipt(current: Marker, badge: HTMLElement) {

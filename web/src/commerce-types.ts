@@ -128,6 +128,7 @@ export type SuperChatConfigData = {
   sendDisabledReason?: string
   warning?: string
   pendingOrder?: SuperChatOrderReceipt
+  lastDisplayedOrder?: SuperChatOrderReceipt
   mode: CommerceMode
   roomId: string
   accountUid: string
@@ -154,6 +155,7 @@ export type SuperChatOrderReceipt = {
   orderId: string
   /** The platform's getMessage id, distinct from the payment order id. */
   messageId?: string
+  firstCheckedAt?: number
   clientRequestId: string
   roomId: string
   roomName: string

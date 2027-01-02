@@ -9,7 +9,21 @@ function sameRequest(request: Receipt, result: Receipt | PreflightFailure) {
     && request.accountUid === result.accountUid && request.roomId === result.roomId
 }
 
-function matches(request: Receipt, result: Receipt): boolean {
+// Mirror the native journal, including 0.8.0 records. A display is not an
+// audit verdict, and a public broadcast alone can never release a payment.
+export function deliveredDuringReview(order: SuperChatOrderReceipt) {
+  return order.status === 'auditing' && order.orderId !== order.clientRequestId
+    && typeof order.orderId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(order.orderId) && order.orderId !== '0'
+    && order.stages.submit.state === 'done' && order.stages.charge.state === 'done'
+    && order.stages.audit.state === 'warn' && ['active', 'done'].includes(order.stages.display.state)
+}
+
+function needsResolution(order: Receipt) {
+  return order.status === 'uncertain' || order.status === 'broadcast_delayed'
+    || (order.status === 'auditing' && !deliveredDuringReview(order))
+}
+
+export function matches(request: Receipt, result: Receipt): boolean {
   if (!result.orderId || !sameRequest(request, result)
     || (request.orderId !== request.clientRequestId && result.orderId !== request.orderId)) return false
   if ('giftId' in request) {
@@ -23,7 +37,8 @@ function matches(request: Receipt, result: Receipt): boolean {
       && (result.status === 'rejected' || request.actualCost === result.actualCost)
       && ['confirmed', 'broadcast_delayed', 'rejected', 'uncertain'].includes(result.status)
   }
-  return 'amount' in result && request.amount === result.amount && request.text === result.text
+  return 'amount' in result && (!request.messageId || request.messageId === result.messageId)
+    && request.amount === result.amount && request.text === result.text
     && request.currencySymbol === result.currencySymbol && Boolean(result.stages?.submit && result.stages?.charge
       && result.stages?.audit && result.stages?.display)
     && ['auditing', 'revise_required', 'displaying', 'recalled', 'display_ended', 'rejected', 'uncertain'].includes(result.status)
@@ -77,7 +92,7 @@ export class CommerceOrders<T extends Receipt> {
     if (this.key('bridge', saved.accountUid, saved.roomId) !== key) {
       throw new Error('待核对记录与账号或房间不符。')
     }
-    return saved
+    return needsResolution(saved) ? saved : null
   }
 
   private read(mode: CommerceMode, key: string): T | null {
@@ -91,6 +106,7 @@ export class CommerceOrders<T extends Receipt> {
   restore(mode: CommerceMode, receipt: T) {
     if (mode !== 'bridge') return
     this.validatePending(receipt)
+    if (!needsResolution(receipt)) return
     const key = this.key(mode, receipt.accountUid, receipt.roomId)
     if (this.busy.has(key) || this.read(mode, key)) return
     if (useWebJournal(mode)) localStorage.setItem(key, JSON.stringify(receipt))
@@ -119,7 +135,7 @@ export class CommerceOrders<T extends Receipt> {
   }
 
   private storeResult(mode: CommerceMode, key: string, result: T) {
-    const unresolved = ['uncertain', 'auditing', 'broadcast_delayed'].includes(result.status)
+    const unresolved = needsResolution(result)
     if (unresolved) this.pending.set(key, result)
     else this.pending.delete(key)
     if (useWebJournal(mode)) {
@@ -148,7 +164,7 @@ export class CommerceOrders<T extends Receipt> {
       for (const observer of this.observers.get(key) ?? []) observer(value, busy, busy ? action : undefined)
     }
     const trackingDisplay = action === 'query' && 'stages' in original
-      && ['displaying', 'display_ended', 'recalled'].includes(original.status)
+      && (deliveredDuringReview(original) || ['displaying', 'display_ended', 'recalled'].includes(original.status))
     try {
       const current = this.read(mode, key)
       if (action === 'query' ? (current ? !matches(current, original) : !trackingDisplay) : current) {

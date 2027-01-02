@@ -25,7 +25,7 @@ import {
   type SuperChatConfirmationSnapshot,
   type SuperChatDraftEntry,
 } from './commerce-client.ts'
-import { superChatOrders } from './commerce-orders.ts'
+import { deliveredDuringReview, matches, superChatOrders } from './commerce-orders.ts'
 import { orderReference } from './CommerceTargetRail.tsx'
 import { useCommerceContext, useConfirmationGuard, type CommercePanelProps, type ConfirmationIdentity } from './use-commerce-context.ts'
 import {
@@ -66,6 +66,7 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
   const [confirmReady, setConfirmReady] = createSignal(false)
   const [reviewError, setReviewError] = createSignal<string | null>(null)
   const [composing, setComposing] = createSignal(false)
+  const [observedRequest, setObservedRequest] = createSignal<string>()
   const [sentNotice, setSentNotice] = createSignal<SuperChatOrderReceipt | null>(null)
   const [autoLockNotice, setAutoLockNotice] = createSignal<string | null>(null)
   const [submitting, setSubmitting] = createSignal(false)
@@ -99,6 +100,7 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
   let confirmReadyTimer: ReturnType<typeof setTimeout> | undefined
   let sweepTimer: ReturnType<typeof setTimeout> | undefined
   let receiptTimer: ReturnType<typeof setTimeout> | undefined
+  let deliveredRequestId: string | undefined
   let landedRequestId: string | undefined
 
   // Real-time rAF spring physics mutable state (zero solid signal churn at 120Hz)
@@ -190,15 +192,29 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
   createEffect(displayedId, id => {
     const order = untrack(receipt)
     if (id && orbitalOriginRef && order && order.clientRequestId !== landedRequestId) {
-      return markOpenReceipt(id, order, orbitalOriginRef, props.account.name, () => {
-        const current = receipt()
-        if (!current || current.clientRequestId !== order.clientRequestId || displayedMessageId(current) !== id
-          || receiptActions() || showDetails() || submitting() || current.accountUid !== accountUid() || current.roomId !== props.targetRoomId) return
-        setReceipt(null)
-        showSentWhisper(current)
-      })
+      const observed = () => setObservedRequest(order.clientRequestId)
+      return markOpenReceipt(id, order, orbitalOriginRef, props.account.name, observed, () => finishPublicReceipt(order))
     }
   })
+
+  function finishPublicReceipt(order: SuperChatOrderReceipt) {
+    const current = receipt()
+    if (!current || current.clientRequestId !== order.clientRequestId || !displayedMessageId(current)
+      || current.clientRequestId === landedRequestId || showDetails() || submitting()
+      || current.accountUid !== accountUid() || current.roomId !== props.targetRoomId) return
+    setReceipt(null)
+    showSentWhisper(current)
+  }
+
+  // A hidden, expired or displaced card has no animation completion callback.
+  createEffect(
+    () => ({ cur: receipt(), observed: observedRequest(), busy: submitting(), details: showDetails() }),
+    ({ cur, observed, busy, details }) => {
+      if (!cur || cur.clientRequestId !== observed || busy || details || cur.clientRequestId === landedRequestId) return
+      const timer = setTimeout(() => finishPublicReceipt(cur), 1650)
+      return () => clearTimeout(timer)
+    },
+  )
 
   // A payment receipt can arrive without the corresponding public event.
   // Keep the original order accessible even if that room's feed is offline.
@@ -243,6 +259,13 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
       stopLeverRaf()
     },
     data => {
+      const previous = data.lastDisplayedOrder
+      if (previous && previous.accountUid === accountUid() && previous.roomId === props.targetRoomId
+        && !receipt() && !submitting() && !confirmSnapshot() && deliveredDuringReview(previous)
+        && currentDraft().updatedAt <= (previous.firstCheckedAt ?? previous.updatedAt)
+        && currentDraft().text.trim() === previous.text) {
+        patchDraftForKey(currentDraftKey(), { text: '' })
+      }
       if (data.pendingOrder && !receipt() && !submitting()) {
         superChatOrders.restore(session.mode, data.pendingOrder)
       }
@@ -306,9 +329,13 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
         setReceipt(next)
         setJournalError(busy && !next)
         if (!next || busy) return
-        if ((next.status === 'displaying' || next.status === 'display_ended')
-          && currentDraft().text.trim() === next.text) {
-          patchDraftForKey(superChatDraftKey(uid, roomId), { text: '' })
+        if (deliveredRequestId !== next.clientRequestId
+          && (deliveredDuringReview(next) || next.status === 'displaying' || next.status === 'display_ended')) {
+          // A subsequent read of the old order must not erase a new identical draft.
+          deliveredRequestId = next.clientRequestId
+          if (currentDraft().text.trim() === next.text && currentDraft().updatedAt <= (next.firstCheckedAt ?? next.updatedAt)) {
+            patchDraftForKey(superChatDraftKey(uid, roomId), { text: '' })
+          }
         }
         refresh()
       })
@@ -490,7 +517,7 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
 
   const isLockedByPendingOrder = createMemo(() => {
     const cur = receipt()
-    return Boolean(cur && (cur.status === 'auditing' || cur.status === 'uncertain'))
+    return Boolean(cur && ((cur.status === 'auditing' && !deliveredDuringReview(cur)) || cur.status === 'uncertain'))
   })
 
   function armConfirmation(updatingTier = false) {
@@ -590,6 +617,55 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
       setLoadError('无法核对回执，请稍后重试。')
     }
   }
+
+  // Only retry reads of a paid platform order. Bound attempts by request,
+  // suspend while inspecting details, and never issue a purchase on a timer.
+  let pollingId = ''
+  let attempts = 0
+  createEffect(
+    () => ({ cur: receipt(), busy: submitting(), details: showDetails(), room: props.targetRoomId, uid: accountUid() }),
+    ({ cur, busy, details, room, uid }) => {
+      if (!cur || demo || !canQuery || busy || details || cur.status !== 'auditing'
+        || cur.roomId !== room || cur.accountUid !== uid || cur.stages.charge.state !== 'done'
+        || cur.orderId === cur.clientRequestId || deliveredDuringReview(cur)) return
+      if (pollingId !== cur.clientRequestId) {
+        pollingId = cur.clientRequestId
+        attempts = 0
+      }
+      const delay = [900, 2000, 5000][attempts]
+      if (!delay) return
+      const timer = setTimeout(() => {
+        if (receipt() !== cur || submitting() || showDetails()) return
+        attempts++
+        void refreshPendingOrder()
+      }, delay)
+      return () => clearTimeout(timer)
+    },
+  )
+
+  // A final audit read is passive. Never re-open an order or touch the draft
+  // when a reply arrives after dismissal, navigation or a newer submission.
+  let checkedRequest = ''
+  createEffect(
+    () => ({ order: receipt() ?? sentNotice(), busy: submitting(), details: showDetails(), room: props.targetRoomId, uid: accountUid() }),
+    ({ order, busy, details, room, uid }) => {
+      if (!order || demo || !canQuery || busy || details || !deliveredDuringReview(order)
+        || order.roomId !== room || order.accountUid !== uid || checkedRequest === order.clientRequestId) return
+      let cancelled = false
+      const timer = setTimeout(async () => {
+        if (!isCommerceSessionCurrent(session)) return
+        checkedRequest = order.clientRequestId
+        try {
+          const next = await querySuperChatOrderStatus(order.orderId, order.roomId, order.accountUid, session)
+          if (cancelled || !isCommerceSessionCurrent(session) || !next || !matches(order, next)
+            || !(deliveredDuringReview(next) || ['displaying', 'display_ended', 'recalled'].includes(next.status))) return
+          if (receipt() === order) setReceipt(next)
+          else if (sentNotice() === order) setSentNotice(next)
+        } catch { /* The original receipt remains available. */ }
+      }, 2100)
+      return () => { cancelled = true; clearTimeout(timer) }
+    },
+  )
 
   function handleTextareaKeyDown(event: KeyboardEvent) {
     if (composing() && event.key === 'Escape') event.stopPropagation()
@@ -753,11 +829,13 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
   const receiptStatus = createMemo(() => {
     const cur = receipt()
     if (!cur) return ''
-    return sending() ? 'submitting' : cur.status
+    if (sending()) return 'submitting'
+    if (deliveredDuringReview(cur)) return cur.stages.display.state === 'done' ? 'display_ended' : 'displaying'
+    return cur.status
   })
   const isPureRingStatus = createMemo(() => {
     const st = receiptStatus()
-    return st === 'submitting' || ((st === 'displaying' || st === 'display_ended') && !receiptActions() && !showDetails())
+    return st === 'submitting' || (receipt()?.status !== 'auditing' && (st === 'displaying' || st === 'display_ended') && !receiptActions() && !showDetails())
   })
 
   const viewAmount = () => receipt()?.amount ?? confirmSnapshot()?.amount ?? activeTier()?.amount
@@ -1041,7 +1119,7 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
                       onClick={revisitReceipt}
                     >
                       <Check size={11} aria-hidden="true" />
-                      <span>¥{order().amount} 已通过并公开上屏</span>
+                      <span>¥{order().amount} {order().status === 'recalled' ? '留言已撤回' : deliveredDuringReview(order()) ? '已公开上屏，审核待定' : '已通过并公开上屏'}</span>
                     </button>
                   )}
                 </Show>
@@ -1309,9 +1387,10 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
                 const orderLabel = () => demo ? `模拟单号 ${cur().orderId}` : orderReference(cur())
                 const title = () => demo
                   ? (cur().status === 'displaying' ? '模拟已上屏' : '模拟审核中')
-                  : superChatReceiptTitle(cur())
+                  : deliveredDuringReview(cur()) ? '留言已展示' : superChatReceiptTitle(cur())
                 const sub = () => {
                   if (demo) return '未真实发送或扣费'
+                  if (deliveredDuringReview(cur())) return `已付 ¥${cur().amount} · 审核待定`
                   if (st() === 'uncertain') return '已锁单防重发'
                   if (st() === 'auditing') return `已实付 ¥${cur().amount}`
                   if (st() === 'rejected' || st() === 'recalled') return '以官方账单为准'
@@ -1348,7 +1427,7 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
                     </Show>
 
                     <div class="sc-pay-actions">
-                      <Show when={isLockedByPendingOrder() || (!demo && ['displaying', 'display_ended'].includes(cur().status))}>
+                      <Show when={isLockedByPendingOrder() || (!demo && ['displaying', 'display_ended'].includes(st()))}>
                         <Show when={canQuery}>
                           <button
                             type="button"
@@ -1362,7 +1441,7 @@ export function SuperChatComposerPopover(props: CommercePanelProps) {
                         </Show>
                       </Show>
 
-                      <Show when={['rejected', 'recalled', 'revise_required', 'displaying', 'display_ended'].includes(cur().status)}>
+                      <Show when={['rejected', 'recalled', 'revise_required', 'displaying', 'display_ended'].includes(st())}>
                         <button
                           type="button"
                           class="sc-mini-btn is-primary"
